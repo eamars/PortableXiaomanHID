@@ -151,9 +151,11 @@ void face_part_tick(face_part_t *part, uint32_t now_ms) {
         return;
     }
     if (++part->step_at >= part->step_count) {
+        // Back to rest as the sequence moved: in cuts after cuts
+        const uint16_t fade_ms = part->steps[part->step_count - 1].fade_ms ? 90 : 0;
         part->step_count = 0;
         part->step_at = 0;
-        change(part, FACE_PART_REST, 90);
+        change(part, FACE_PART_REST, fade_ms);
         return;
     }
     const face_step_t *s = &part->steps[part->step_at];

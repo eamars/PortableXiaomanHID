@@ -21,6 +21,7 @@ Her look comes from her own pictures (`references/xiaoman/`), changed only with 
 - `tools/face_bake/make_base.py <name>`: makes her base picture, front on, on black, from one of her pictures (Claude-chan's and DeepSeek-chan's are in the Open Weapon Mount Computer's `docs/user_manual/explore/art/`).
 - `tools/face_bake/make_parts.py <name> [part ...]`: asks Qwen for each state of the eyes and the mouth, on that part's band of the picture only (given the whole picture, Qwen turns her head), moves each edit back onto the base and asks again when an edit redrew too much. The prompts are in the script.
 - `tools/face_bake/bake.py [name ...]`: cuts the parts with a soft edge into `tools/face_mockup/parts/<name>/`, every character scaled so her eyes sit where Xiaoman's do.
+- `tools/face_bake/check_parts.py [name ...]`: how far each part's colour is off from her base picture where it shows (`bake.py` matches each edit's tone to the base; this measures what is left), and a sheet of every part as the board blends it, with its box, in `logs/parts_<name>.png`: look at it after changing a part, an edit or a box (`face.json`).
 - `tools/face_bake/bake_board.py [name] [--preview]`: bakes her face for the board, at the panel's pixels in LVGL's formats, each part cut to where it differs from her picture, into `tools/face_bake/board/<name>.bin` for the `face` partition.
 - `tools/face_mockup/index.html`: the face as the board would draw it, at the panel's size, in both orientations, with the speech bubble and a view of what the board would redraw. Serve it with `venv\Scripts\python.exe tools/face_mockup/serve.py` (caching off) and open `http://localhost:8765`. `vector_sketch.html` beside it is an early sketch drawn with shapes, kept only for its motion.
 
@@ -37,8 +38,9 @@ Her look comes from her own pictures (`references/xiaoman/`), changed only with 
 | `ui/core/` | The face's engine: the parts, the springs, the expressions |
 | `ui/views/` | What is on screen: the face, and any page besides it |
 | `tools/` | Device tests and diagnostics: the remote control over Wi-Fi |
+| `fonts/` | Generated fonts: the bubble's, by `tools/fonts/make_bubble_font.py` (Node.js; once, `npm install --prefix tools\fonts lv_font_conv`) |
 
-On the computer, `tools/remote/xh.py` drives the unit over Wi-Fi: her commands, the display's numbers (`measure`), the screen as LVGL draws it (`screen`), the log, uploads. `GET http://xiaoman.local/` lists the unit's own commands.
+On the computer, `tools/remote/xh.py` drives the unit over Wi-Fi: her commands, the display's numbers (`measure`), the screen as LVGL draws it (`screen`), a recording of her frame by frame into a GIF (`record`, from a script such as `tools/remote/interaction.json`), the log, uploads. `GET http://xiaoman.local/` lists the unit's own commands.
 
 Our own drivers go in `components/`.
 

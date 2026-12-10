@@ -24,3 +24,5 @@ tools/face_bake/board/
 
 # Claude Code personal settings
 .claude/settings.local.json
+tools/fonts/node_modules/
+tools/fonts/package*.json

@@ -8,4 +8,4 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 
 | ADR | Title | Status | Left |
 |---|---|---|---|
-| [ADR-001](ADR-001-xiaoman-face/README.md) | Xiaoman's face: the look, and how the board draws it | Open | The owner's look at the first build (Xiaoman, landscape); portrait; Chinese in the bubble; burn-in |
+| [ADR-001](ADR-001-xiaoman-face/README.md) | Xiaoman's face: the look, and how the board draws it | Open | Chinese line breaks before closing marks; the owner's look on the unit; burn-in |

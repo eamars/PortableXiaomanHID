@@ -40,7 +40,7 @@ void face_part_set(face_part_t *part, const char *state, uint16_t fade_ms);
 // The state the part returns to after a sequence; shown now unless a sequence is playing
 void face_part_rest(face_part_t *part, const char *rest, uint16_t fade_ms);
 
-// Play a sequence of states, then return to rest
+// Play a sequence of states, then return to rest (at once if the last step was a cut, fade_ms 0)
 void face_part_play(face_part_t *part, const face_step_t *steps, uint8_t count);
 
 bool face_part_playing(const face_part_t *part);

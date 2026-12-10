@@ -40,6 +40,9 @@ PARTS = {
     "eyes_down": "Make her look downwards: both irises moved down in her eyes, the eyelids a little lowered. Her head does not move.",
     "eyes_sad": "Make her eyes sad: the eyebrows raised at their inner ends, the eyes a little teary.",
     "eyes_annoyed": "Make her eyes narrowed and annoyed: the eyebrows lowered and angled down towards her nose.",
+    # Not a state of its own: bake_board.py fills the eye's opening with these whites and moves her own irises over them
+    "eyes_blank": "Remove the irises and pupils from both of her eyes, leaving only the plain white of each eye, softly shaded "
+                  "under the upper eyelid. The eyelids, eyelashes and eyebrows stay exactly as they are.",
     "mouth_a": "Open her mouth a little, as if saying 'ah'.",
     "mouth_talk": "Open her mouth wider, as if in the middle of saying something.",
     "mouth_o": "Make her mouth a small round 'o' of surprise.",

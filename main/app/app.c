@@ -61,8 +61,7 @@ void app_main(void) {
     // a refresh, and waiting for the scan before each one cost more than half of the refresh (ADR-001)
     display_flush_set_tear_free(DISPLAY_TEAR_FREE);
     if (lvgl_port_lock(0)) {
-        lv_display_set_rotation(disp, FACE_ROTATION);
-        face_view_create(lv_screen_active());
+        face_view_create(lv_screen_active());   // turns the screen as it was set
         lvgl_port_unlock();
     }
 

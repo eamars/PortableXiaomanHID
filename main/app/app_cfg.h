@@ -22,12 +22,9 @@
 // The screen's brightness at start, in percent: an AMOLED keeps a still picture's ghost longer when bright
 #define DISPLAY_BRIGHTNESS_PCT 70
 
-// Landscape: the panel is turned this way by LVGL (the panel's controller cannot rotate). The remote control's
-// /rotate turns it the other way for the unit as it is mounted
-#define FACE_ROTATION LV_DISPLAY_ROTATION_90
-// The screen as the face sees it, turned to landscape
-#define FACE_SCREEN_W DISP_V_RES_PIXEL
-#define FACE_SCREEN_H DISP_H_RES_PIXEL
+// How the screen is turned until the remote control's /rotate sets it (kept in NVS): 0 and 180 are portrait, 90 and
+// 270 landscape. LVGL turns the picture (the panel's controller cannot)
+#define FACE_ROTATION_DEFAULT 90
 
 // The unit's network name (mDNS: xiaoman.local)
 #define WIFI_HOSTNAME "xiaoman"

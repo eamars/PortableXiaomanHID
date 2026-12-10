@@ -16,7 +16,7 @@ typedef struct {
 // Map the partition and check it. Fails (and every lookup returns NULL) when no face has been written
 esp_err_t face_pack_init(void);
 
-// The base picture of a layout ("face", "talk"); NULL if there is none
+// The base picture of a layout ("face", "talk" in landscape, "portrait"); NULL if there is none
 const face_image_t *face_pack_base(const char *layout);
 
 // A part's state on a layout, e.g. ("face", "eyeL", "closed"). NULL when the state is the base picture itself (the eyes

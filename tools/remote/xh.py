@@ -7,13 +7,17 @@ usage (repo venv):  venv\\Scripts\\python.exe tools\\remote\\xh.py [--host xiaom
   look <dir> [--ms 2000]      left right up down centre
   say <text>                  in the speech bubble
   demo on|off                 she cycles expressions and lines by herself
-  rotate 90|270               the other landscape
+  rotate 0|90|180|270         portrait (0, 180) or landscape (90, 270), kept
   touches                     the touches since the last read
   screen [file.png]           what the screen shows, as LVGL draws it
   log [--follow]              the unit's log
   ota [firmware.bin]          upload build/XiaomanHID.bin and wait until the unit runs it
   face [face.bin]             upload tools/face_bake/board/xiaoman.bin; the unit restarts
   restart
+  touch <x> <y> [--up]        a finger down at x, y on the screen as she is drawn; --up: the tap
+  record <script.json> [out.gif] [--fps 20]
+                              her, frame by frame, as the board draws her: her clock is stopped and moved on a frame
+                              at a time, and the script's events happen at their times (see tools/remote/*.json)
   measure [--seconds 90] [--no-demo]
                               what the screen costs: refreshes, their time and how much of the screen each redraws,
                               while she idles, talks and moves (with the demo running unless --no-demo)
@@ -102,6 +106,47 @@ def measure(unit, seconds, demo):
           "as the mockup counts it; full: refreshes that redrew the whole screen")
 
 
+def record(unit, script_path, out, fps):
+    """Record her as the board draws her: stop her clock, then for each frame do the script's events that are due, move
+    the clock on one frame and take the screen. The script is a JSON list of [seconds, command, args...], with the
+    commands express, look (dir, ms), say (text), press (x, y), tap (x, y), rotate (deg), and end"""
+    from PIL import Image
+    script = sorted(json.loads(pathlib.Path(script_path).read_text(encoding="utf-8")), key=lambda e: e[0])
+    end = next((e[0] for e in script if e[1] == "end"), script[-1][0] + 3)
+    frame_ms = 1000 // fps
+    actions = {
+        "express": lambda name: unit.post(f"/express?name={name}"),
+        "look": lambda d, ms=2000: unit.post(f"/look?dir={d}&ms={ms}"),
+        "say": lambda text: unit.post("/say", text.encode()),
+        "press": lambda x, y: unit.post(f"/touch?x={x}&y={y}"),
+        "tap": lambda x, y: unit.post(f"/touch?x={x}&y={y}&up=1"),
+        "rotate": lambda deg: unit.post(f"/rotate?deg={deg}"),
+        "end": lambda: None,
+    }
+    frames, at, t0 = [], 0, time.time()
+    unit.post("/clock?run=0")
+    try:
+        for n in range(int(end * 1000) // frame_ms):
+            now = n * frame_ms
+            while at < len(script) and script[at][0] * 1000 <= now:
+                actions[script[at][1]](*script[at][2:])
+                at += 1
+            unit.post(f"/clock?step={frame_ms}")
+            frames.append(Image.open(io.BytesIO(unit.request("/screen")[0])).convert("RGB"))
+            if n % 50 == 0:
+                print(f"{now / 1000:5.1f} s of {end} s ({time.time() - t0:.0f} s)", flush=True)
+    finally:
+        unit.post("/clock?run=1")
+    # One palette for every frame, so colours do not flicker from frame to frame
+    sample = Image.new("RGB", (frames[0].width, frames[0].height * 8))
+    for i, f in enumerate(frames[:: max(1, len(frames) // 8)][:8]):
+        sample.paste(f, (0, i * f.height))
+    palette = sample.quantize(255, method=Image.Quantize.FASTOCTREE)   # keeps her blue irises, which median cut lost
+    gif = [f.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG) for f in frames]
+    gif[0].save(out, save_all=True, append_images=gif[1:], duration=frame_ms, loop=0, optimize=False)
+    print(f"{len(frames)} frames, {pathlib.Path(out).stat().st_size // 1024} KB: {out}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="xiaoman.local")
@@ -111,6 +156,8 @@ def main():
     ap.add_argument("--seconds", type=int, default=90)
     ap.add_argument("--no-demo", action="store_true")
     ap.add_argument("--follow", action="store_true")
+    ap.add_argument("--up", action="store_true")
+    ap.add_argument("--fps", type=int, default=20)
     a = ap.parse_args()
     unit = Unit(a.host)
     cmd, args = a.command, a.args
@@ -127,6 +174,10 @@ def main():
         print(unit.post(f"/demo?on={0 if args and args[0] == 'off' else 1}"))
     elif cmd == "rotate":
         print(unit.post(f"/rotate?deg={args[0]}"))
+    elif cmd == "touch":
+        print(unit.post(f"/touch?x={args[0]}&y={args[1]}" + ("&up=1" if a.up else "")))
+    elif cmd == "record":
+        record(unit, args[0], args[1] if len(args) > 1 else ROOT / "logs" / "her.gif", a.fps)
     elif cmd == "touches":
         print(json.dumps(unit.get_json("/touches")))
     elif cmd == "screen":

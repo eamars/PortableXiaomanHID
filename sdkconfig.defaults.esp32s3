@@ -52,3 +52,6 @@ CONFIG_ESP_WIFI_RX_BA_WIN=8
 CONFIG_LV_USE_SNAPSHOT=y
 CONFIG_APP_RETRIEVE_LEN_ELF_SHA=16
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# No compressed fonts: LVGL decodes them through one unlocked state, and its two draw threads corrupt each other's glyphs
+CONFIG_LV_USE_FONT_COMPRESSED=n

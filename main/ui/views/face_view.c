@@ -10,10 +10,12 @@
 #include "esp_random.h"
 #include "face_pack.h"
 #include "face_part.h"
+#include "nvs.h"
 
 #define TAG "FaceView"
 
 #define TICK_MS 10
+#define GAZE_STEP_MS 30             // each step of her eyes on the way to where she looks
 #define LOCK_MS 1000
 
 // Where the face sits on the screen in each layout: the face's centre on the baked canvas and its scale on the panel.
@@ -25,17 +27,31 @@ typedef struct {
 
 static const layout_t LAYOUT_FACE = {"face", 450, 446, .94f};
 static const layout_t LAYOUT_TALK = {"talk", 352, 452, .62f};
+static const layout_t LAYOUT_PORTRAIT = {"portrait", 450, 525, .58f};
 #define MOVE_MS 400
 
-// The speech bubble, beside her face in the talk layout
-#define BUBBLE_X 12
-#define BUBBLE_Y 16
-#define BUBBLE_W 176
-#define BUBBLE_H 248
-#define BUBBLE_TAIL 14
+// Each orientation: her layout alone and while she talks (in landscape the face moves aside for the bubble; in portrait
+// the bubble fits below her face, so nothing moves), and the bubble, its tail pointing at her
+typedef struct {
+    const layout_t *face, *talk;
+    int16_t w, h;
+    int16_t bubble_x, bubble_y, bubble_w, bubble_h;
+    bool tail_up;                   // the tail on the bubble's top edge (portrait), or on its right edge (landscape)
+} orientation_t;
 
-// Typing: characters a second, and how long the bubble stays after the last one
+static const orientation_t LANDSCAPE = {&LAYOUT_FACE, &LAYOUT_TALK, 456, 280, 12, 16, 176, 248, false};
+static const orientation_t PORTRAIT = {&LAYOUT_PORTRAIT, &LAYOUT_PORTRAIT, 280, 456, 14, 300, 252, 142, true};
+#define BUBBLE_TAIL 14
+#define BUBBLE_PAD 14
+
+#define NVS_NAMESPACE "face"
+#define NVS_ROTATION "rotation"
+
+LV_FONT_DECLARE(font_bubble_20)   // Noto Sans SC, ASCII and GB2312 (tools/fonts/make_bubble_font.py)
+
+// Typing: characters a second (Chinese is read slower), and how long the bubble stays after the last one
 #define TYPE_CPS 17
+#define TYPE_CPS_CJK 7
 #define LINGER_MS 1500
 #define LINGER_PER_CHAR_MS 40
 #define LINGER_MAX_MS 6000
@@ -79,7 +95,8 @@ typedef struct {
 
 static struct {
     bool ready;
-    lv_obj_t *screen, *base, *move, *bubble, *label;
+    const orientation_t *orient;
+    lv_obj_t *screen, *base, *move, *bubble, *text_box, *label;
     lv_timer_t *timer;
     face_part_t eyeL, eyeR, mouth;
 
@@ -129,24 +146,93 @@ static const expression_t *find_expression(const char *name) {
 
 // ---- Rest states: the expression shown, and where she looks when it lets her --------------------------------
 
-static void apply_rest(uint16_t fade_ms) {
+// Where she looks: "open" (at you), or a direction with the baked steps on the way (bake.py, GAZE_STEPS = 3)
+static const char *const GAZE_STATES[4][3] = {
+    {"left1", "left2", "left"}, {"right1", "right2", "right"}, {"up1", "up2", "up"}, {"down1", "down2", "down"},
+};
+
+// How far a state looks (0 at you, 3 all the way) and which way; -1 for a state that is not a gaze
+static int gaze_of(const char *state, int *dir) {
+    *dir = -1;
+    if (strcmp(state, "open") == 0) {
+        return 0;
+    }
+    for (int d = 0; d < 4; d++) {
+        for (int i = 0; i < 3; i++) {
+            if (strcmp(state, GAZE_STATES[d][i]) == 0) {
+                *dir = d;
+                return i + 1;
+            }
+        }
+    }
+    return -1;
+}
+
+
+// The eye states between two gazes, in cuts: back to the centre along the old direction, then out along the new.
+// The last state (`to` itself) is not in the path: it is the rest the part returns to
+static uint8_t gaze_path(const char *from, const char *to, face_step_t *steps, uint8_t max) {
+    int fd, td;
+    int f = gaze_of(from, &fd), t = gaze_of(to, &td);
+    uint8_t n = 0;
+    if (f < 0 || t < 0) {
+        return 0;
+    }
+    if (f > 0 && fd != td) {
+        for (int i = f - 1; i >= 1 && n < max; i--) {
+            steps[n++] = (face_step_t) {GAZE_STATES[fd][i - 1], 0, GAZE_STEP_MS};
+        }
+        if (t > 0 && n < max) {
+            steps[n++] = (face_step_t) {"open", 0, GAZE_STEP_MS};
+        }
+        f = 0;
+    }
+    // Now f and t lie on one line through the centre (t's direction): the steps strictly between them
+    const int d = t > 0 ? td : fd, step = t > f ? 1 : -1;
+    for (int i = f + step; f != t && i != t && n < max; i += step) {
+        steps[n++] = (face_step_t) {i == 0 ? "open" : GAZE_STATES[d][i - 1], 0, GAZE_STEP_MS};
+    }
+    return n;
+}
+
+
+// Where an eye rests: between gazes she moves her eyes step by step. Every change of her eyes and mouth is a cut, as
+// in drawn animation: a cross-fade between two drawings shows both at once (two sets of lids, two mouths)
+static void eye_rest(face_part_t *eye, const char *rest) {
+    int d;
+    if (gaze_of(eye->state, &d) < 0 || gaze_of(rest, &d) < 0 || face_part_playing(eye)) {
+        face_part_rest(eye, rest, 0);
+        return;
+    }
+    face_step_t steps[FACE_PART_STEPS];
+    const uint8_t n = gaze_path(eye->state, rest, steps, FACE_PART_STEPS);
+    eye->rest = rest;
+    if (n > 0) {
+        face_part_play(eye, steps, n);
+    } else {
+        face_part_set(eye, rest, 0);
+    }
+}
+
+
+static void apply_rest(void) {
     const expression_t *e = fv.shown;
     const bool gazing = e->gaze && fv.gaze != NULL;
-    face_part_rest(&fv.eyeL, gazing ? fv.gaze : e->eyeL, fade_ms);
-    face_part_rest(&fv.eyeR, gazing ? fv.gaze : e->eyeR, fade_ms);
+    eye_rest(&fv.eyeL, gazing ? fv.gaze : e->eyeL);
+    eye_rest(&fv.eyeR, gazing ? fv.gaze : e->eyeR);
     if (!fv.typing) {
-        face_part_rest(&fv.mouth, e->mouth, fade_ms);
+        face_part_rest(&fv.mouth, e->mouth, 0);
     } else {
         fv.mouth.rest = e->mouth;
     }
 }
 
 
-static void show_expression(const expression_t *e, uint16_t fade_ms) {
+static void show_expression(const expression_t *e) {
     fv.shown = e;
     face_part_set(&fv.eyeL, NULL, 0);   // stop a blink under way, so the new eyes are not overwritten by its end
     face_part_set(&fv.eyeR, NULL, 0);
-    apply_rest(fade_ms);
+    apply_rest();
 }
 
 
@@ -155,9 +241,10 @@ static void show_expression(const expression_t *e, uint16_t fade_ms) {
 // Show the talk layout's base picture as the panel would show `at`: the talk picture covers more of her than the face
 // picture, so it can stand in for every layout in between, scaled about the screen's centre
 static void place_move_image(float cx, float cy, float s) {
-    const float k = s / LAYOUT_TALK.s;
+    const layout_t *talk = fv.orient->talk;
+    const float k = s / talk->s;
     lv_image_set_scale(fv.move, (uint32_t) (k * LV_SCALE_NONE + .5f));
-    lv_obj_set_pos(fv.move, (int32_t) ((LAYOUT_TALK.cx - cx) * s), (int32_t) ((LAYOUT_TALK.cy - cy) * s));
+    lv_obj_set_pos(fv.move, (int32_t) ((talk->cx - cx) * s), (int32_t) ((talk->cy - cy) * s));
 }
 
 
@@ -188,6 +275,7 @@ static void set_layout(const layout_t *layout) {
 
 static void start_typing(void) {
     lv_label_set_text(fv.label, "");
+    lv_obj_set_y(fv.label, 0);
     lv_obj_set_hidden(fv.bubble, false);
     fv.bubble_shown = true;
     fv.typing = true;
@@ -199,7 +287,7 @@ static void move_done(lv_anim_t *a) {
     (void) a;
     fv.moving = false;
     set_layout(fv.move_to);
-    if (fv.move_to == &LAYOUT_TALK && fv.text != NULL) {
+    if (fv.move_to == fv.orient->talk && fv.text != NULL) {
         start_typing();
     }
 }
@@ -254,10 +342,10 @@ static void say(const char *text) {
     if (fv.text == NULL || fv.text_len == 0) {
         return;
     }
-    if (fv.layout == &LAYOUT_TALK && !fv.moving) {
+    if (fv.layout == fv.orient->talk && !fv.moving) {
         start_typing();
     } else {
-        start_move(&LAYOUT_TALK);
+        start_move(fv.orient->talk);
     }
 }
 
@@ -265,21 +353,27 @@ static void say(const char *text) {
 static void speech_tick(uint32_t now) {
     if (fv.typing) {
         if ((int32_t) (now - fv.next_char_ms) >= 0) {
+            const size_t start = fv.typed;
             fv.typed = utf8_next(fv.text, fv.typed, fv.text_len);
             char c = fv.text[fv.typed];
             fv.text[fv.typed] = '\0';
             lv_label_set_text(fv.label, fv.text);
             fv.text[fv.typed] = c;
-            fv.next_char_ms = now + 1000 / TYPE_CPS;
+            // A text longer than the bubble scrolls by whole lines: its newest line stays at the bottom
+            lv_obj_update_layout(fv.label);
+            const int32_t room = lv_obj_get_height(fv.text_box), h = lv_obj_get_height(fv.label);
+            lv_obj_set_y(fv.label, h > room ? room - h : 0);
+            const bool cjk = (unsigned char) fv.text[start] >= 0xE3;   // its first byte: U+3000 and up
+            fv.next_char_ms = now + 1000 / (cjk ? TYPE_CPS_CJK : TYPE_CPS);
         }
         if ((int32_t) (now - fv.next_mouth_ms) >= 0) {
             static const char *const SYLLABLES[] = {"a", "talk", "o", "talk", "a", "smile"};
-            face_part_set(&fv.mouth, SYLLABLES[esp_random() % 6], 50);
+            face_part_set(&fv.mouth, SYLLABLES[esp_random() % 6], 0);   // cuts, as drawn lip flaps
             fv.next_mouth_ms = now + rand_between(90, 150);
         }
         if (fv.typed >= fv.text_len) {
             fv.typing = false;
-            face_part_rest(&fv.mouth, fv.shown->mouth, 90);
+            face_part_rest(&fv.mouth, fv.shown->mouth, 0);
             uint32_t linger = LINGER_MS + LINGER_PER_CHAR_MS * (uint32_t) fv.text_len;
             fv.bubble_until = now + (linger < LINGER_MAX_MS ? linger : LINGER_MAX_MS);
         }
@@ -288,7 +382,7 @@ static void speech_tick(uint32_t now) {
         lv_obj_set_hidden(fv.bubble, true);
         free(fv.text);
         fv.text = NULL;
-        start_move(&LAYOUT_FACE);
+        start_move(fv.orient->face);
     }
 }
 
@@ -306,10 +400,17 @@ static void bubble_draw_cb(lv_event_t *e) {
     lv_draw_triangle_dsc_init(&tri);
     tri.color = lv_color_white();
     tri.opa = LV_OPA_COVER;
-    const int32_t ty = a.y1 + 70;
-    tri.p[0] = (lv_point_precise_t) {a.x2 - 1, ty};
-    tri.p[1] = (lv_point_precise_t) {a.x2 + BUBBLE_TAIL, ty + 10};
-    tri.p[2] = (lv_point_precise_t) {a.x2 - 1, ty + 22};
+    if (fv.orient->tail_up) {
+        const int32_t tx = (a.x1 + a.x2) / 2;
+        tri.p[0] = (lv_point_precise_t) {tx - 11, a.y1 + 1};
+        tri.p[1] = (lv_point_precise_t) {tx, a.y1 - BUBBLE_TAIL};
+        tri.p[2] = (lv_point_precise_t) {tx + 11, a.y1 + 1};
+    } else {
+        const int32_t ty = a.y1 + 70;
+        tri.p[0] = (lv_point_precise_t) {a.x2 - 1, ty};
+        tri.p[1] = (lv_point_precise_t) {a.x2 + BUBBLE_TAIL, ty + 10};
+        tri.p[2] = (lv_point_precise_t) {a.x2 - 1, ty + 22};
+    }
     lv_draw_triangle(lv_event_get_layer(e), &tri);
 }
 
@@ -320,8 +421,8 @@ static void eyes_centre(int32_t *x, int32_t *y) {
     const face_image_t *l = face_pack_part(fv.layout->name, "eyeL", "closed");
     const face_image_t *r = face_pack_part(fv.layout->name, "eyeR", "closed");
     if (l == NULL || r == NULL) {
-        *x = FACE_SCREEN_W / 2;
-        *y = FACE_SCREEN_H / 3;
+        *x = fv.orient->w / 2;
+        *y = fv.orient->h / 3;
         return;
     }
     *x = (l->x + l->dsc.header.w / 2 + r->x + r->dsc.header.w / 2) / 2;
@@ -349,20 +450,17 @@ static void record_touch(int32_t x, int32_t y, bool pat) {
 }
 
 
-static void screen_event_cb(lv_event_t *e) {
-    lv_point_t p;
-    lv_indev_get_point(lv_indev_active(), &p);
-    const uint32_t now = lv_tick_get();
+// A finger down: she looks at it
+static void touch_press(lv_point_t p, uint32_t now) {
+    fv.gaze = direction_to(p.x, p.y);
+    fv.gaze_until = now + REACT_MS;
+    fv.gaze_held = true;
+    apply_rest();
+}
 
-    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
-        fv.gaze = direction_to(p.x, p.y);
-        fv.gaze_until = now + REACT_MS;
-        fv.gaze_held = true;
-        apply_rest(80);
-        return;
-    }
 
-    // A tap: happy, or laughing now and then; three taps in a moment are a pat, and she is shy
+// A tap: happy, or laughing now and then; three taps in a moment are a pat, and she is shy
+static void touch_tap(lv_point_t p, uint32_t now) {
     fv.taps[0] = fv.taps[1];
     fv.taps[1] = fv.taps[2];
     fv.taps[2] = now;
@@ -371,19 +469,31 @@ static void screen_event_cb(lv_event_t *e) {
     if (pat) {
         fv.taps[0] = fv.taps[1] = fv.taps[2] = 0;
     }
-    show_expression(find_expression(pat ? "shy" : (esp_random() % 3 == 0 ? "laugh" : "happy")), 90);
+    show_expression(find_expression(pat ? "shy" : (esp_random() % 3 == 0 ? "laugh" : "happy")));
     fv.react_until = now + REACT_MS;
+}
+
+
+static void screen_event_cb(lv_event_t *e) {
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        touch_press(p, lv_tick_get());
+    } else {
+        touch_tap(p, lv_tick_get());
+    }
 }
 
 
 // ---- Her own life: blinking, glancing, the demo ---------------------------------------------------------------
 
 static void blink(void) {
+    // Cuts, as a drawn blink: a cross-fade between two drawings of her lids shows both at once
     static const face_step_t BLINK[] = {
-        {"half", 35, 15}, {"closed", 35, 50}, {"half", 35, 15},
+        {"half", 0, 40}, {"closed", 0, 70}, {"half", 0, 40},
     };
     static const face_step_t DOUBLE[] = {
-        {"half", 35, 15}, {"closed", 35, 40}, {"half", 35, 30}, {"closed", 35, 40}, {"half", 35, 15},
+        {"half", 0, 40}, {"closed", 0, 60}, {"half", 0, 50}, {"closed", 0, 60}, {"half", 0, 40},
     };
     const bool twice = esp_random() % 7 == 0;
     face_part_play(&fv.eyeL, twice ? DOUBLE : BLINK, twice ? 5 : 3);
@@ -400,7 +510,7 @@ static void demo_tick(uint32_t now) {
         say(DEMO_LINES[(fv.demo_at / 4) % (sizeof(DEMO_LINES) / sizeof(DEMO_LINES[0]))]);
     } else {
         fv.expr = &EXPRESSIONS[fv.demo_at % EXPRESSION_COUNT];
-        show_expression(fv.expr, 120);
+        show_expression(fv.expr);
     }
     fv.next_demo = now + 3500;
 }
@@ -415,7 +525,7 @@ static void tick_cb(lv_timer_t *t) {
 
     if (fv.react_until != 0 && (int32_t) (now - fv.react_until) >= 0) {
         fv.react_until = 0;
-        show_expression(fv.expr, 150);
+        show_expression(fv.expr);
     }
 
     // Where she looks: told, at a touch, or around by herself now and then
@@ -423,12 +533,12 @@ static void tick_cb(lv_timer_t *t) {
         fv.gaze_held = false;
         fv.gaze = NULL;
         fv.next_glance = now + rand_between(1500, 4000);
-        apply_rest(120);
+        apply_rest();
     } else if (!fv.gaze_held && (int32_t) (now - fv.next_glance) >= 0) {
         static const char *const AROUND[] = {NULL, NULL, "left", "right", "up", "down"};
         fv.gaze = fv.gaze == NULL ? AROUND[2 + esp_random() % 4] : NULL;
         fv.next_glance = now + (fv.gaze ? rand_between(700, 1800) : rand_between(2500, 7000));
-        apply_rest(110);
+        apply_rest();
     }
 
     // Blinking, unless her eyes are closed already
@@ -457,47 +567,115 @@ static lv_obj_t *image(lv_obj_t *parent) {
 }
 
 
-void face_view_create(lv_obj_t *screen) {
+static int load_rotation(void) {
+    nvs_handle_t h;
+    int32_t deg = FACE_ROTATION_DEFAULT;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_i32(h, NVS_ROTATION, &deg);
+        nvs_close(h);
+    }
+    return (deg == 0 || deg == 90 || deg == 180 || deg == 270) ? (int) deg : FACE_ROTATION_DEFAULT;
+}
+
+
+static void save_rotation(int deg) {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_i32(h, NVS_ROTATION, deg);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+
+// Take everything off the screen: the pictures, the timers and animations that drive them, the touch handler
+static void teardown(void) {
+    fv.ready = false;
+    if (fv.timer != NULL) {
+        lv_timer_delete(fv.timer);
+        fv.timer = NULL;
+    }
+    lv_anim_delete(&fv.eyeL, NULL);
+    lv_anim_delete(&fv.eyeR, NULL);
+    lv_anim_delete(&fv.mouth, NULL);
+    lv_anim_delete(&fv.move_anim, NULL);
+    free(fv.text);
+    fv.text = NULL;
+    if (fv.screen != NULL) {
+        lv_obj_remove_event_cb(fv.screen, screen_event_cb);
+        lv_obj_clean(fv.screen);
+    }
+}
+
+
+static void show_message(const char *message) {
+    lv_obj_t *label = lv_label_create(fv.screen);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(label, lv_color_white(), 0);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(label, message);
+    lv_obj_center(label);
+}
+
+
+// Build her face for the screen turned `deg` degrees. LVGL lock held
+static void build(lv_obj_t *screen, int deg) {
     memset(&fv, 0, sizeof(fv));
     fv.screen = screen;
+    fv.orient = (deg == 90 || deg == 270) ? &LANDSCAPE : &PORTRAIT;
+    lv_display_set_rotation(lv_display_get_default(), deg == 0 ? LV_DISPLAY_ROTATION_0 :
+                            deg == 90 ? LV_DISPLAY_ROTATION_90 : deg == 180 ? LV_DISPLAY_ROTATION_180 :
+                            LV_DISPLAY_ROTATION_270);
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(screen, false);
 
-    if (face_pack_base(LAYOUT_FACE.name) == NULL || face_pack_base(LAYOUT_TALK.name) == NULL) {
-        face_view_stop("No face in flash.\nUpload one to /face.");
+    const orientation_t *o = fv.orient;
+    const face_image_t *face = face_pack_base(o->face->name), *talk = face_pack_base(o->talk->name);
+    if (face == NULL || talk == NULL || face->dsc.header.w != o->w || face->dsc.header.h != o->h) {
+        show_message("No face for this orientation in flash.\nUpload one to /face.");
+        ESP_LOGE(TAG, "No face for %d degrees in the face pack", deg);
         return;
     }
 
     fv.base = image(screen);
     fv.move = image(screen);
-    lv_image_set_src(fv.move, &face_pack_base(LAYOUT_TALK.name)->dsc);
-    lv_image_set_pivot(fv.move, FACE_SCREEN_W / 2, FACE_SCREEN_H / 2);
+    lv_image_set_src(fv.move, &talk->dsc);
+    lv_image_set_pivot(fv.move, o->w / 2, o->h / 2);
+    lv_image_set_antialias(fv.move, false);   // nearest pixel while she moves: smoothing the scale took most of a frame
     lv_obj_set_hidden(fv.move, true);
 
     fv.expr = fv.shown = &EXPRESSIONS[0];
-    fv.layout = &LAYOUT_FACE;
+    fv.layout = o->face;
     face_part_create(&fv.eyeL, screen, "eyeL", "open");
     face_part_create(&fv.eyeR, screen, "eyeR", "open");
     face_part_create(&fv.mouth, screen, "mouth", "smile");
-    set_layout(&LAYOUT_FACE);
+    set_layout(o->face);
 
     fv.bubble = lv_obj_create(screen);
     lv_obj_remove_style_all(fv.bubble);
-    lv_obj_set_pos(fv.bubble, BUBBLE_X, BUBBLE_Y);
-    lv_obj_set_size(fv.bubble, BUBBLE_W, BUBBLE_H);
+    lv_obj_set_pos(fv.bubble, o->bubble_x, o->bubble_y);
+    lv_obj_set_size(fv.bubble, o->bubble_w, o->bubble_h);
     lv_obj_set_style_bg_color(fv.bubble, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(fv.bubble, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(fv.bubble, 18, 0);
-    lv_obj_set_style_pad_all(fv.bubble, 14, 0);
+    lv_obj_set_style_pad_all(fv.bubble, BUBBLE_PAD, 0);
     lv_obj_set_clickable(fv.bubble, false);
     lv_obj_set_scrollable(fv.bubble, false);
     lv_obj_add_event_cb(fv.bubble, bubble_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
     lv_obj_add_event_cb(fv.bubble, bubble_draw_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
     lv_obj_set_hidden(fv.bubble, true);
-    fv.label = lv_label_create(fv.bubble);
+    // The text's box holds whole lines and clips the text that has scrolled out of it
+    const lv_font_t *font = &font_bubble_20;
+    const int32_t line_h = lv_font_get_line_height(font);
+    fv.text_box = lv_obj_create(fv.bubble);
+    lv_obj_remove_style_all(fv.text_box);
+    lv_obj_set_size(fv.text_box, lv_pct(100), (o->bubble_h - 2 * BUBBLE_PAD) / line_h * line_h);
+    lv_obj_set_clickable(fv.text_box, false);
+    lv_obj_set_scrollable(fv.text_box, false);
+    fv.label = lv_label_create(fv.text_box);
     lv_obj_set_width(fv.label, lv_pct(100));
-    lv_obj_set_style_text_font(fv.label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_font(fv.label, font, 0);
     lv_obj_set_style_text_color(fv.label, lv_color_hex(0x262030), 0);
     lv_label_set_text(fv.label, "");
 
@@ -509,7 +687,12 @@ void face_view_create(lv_obj_t *screen) {
     fv.next_glance = now + 3000;
     fv.ready = true;
     fv.timer = lv_timer_create(tick_cb, TICK_MS, NULL);
-    ESP_LOGI(TAG, "Her face is up");
+    ESP_LOGI(TAG, "Her face is up, %s (%d degrees)", o == &LANDSCAPE ? "landscape" : "portrait", deg);
+}
+
+
+void face_view_create(lv_obj_t *screen) {
+    build(screen, load_rotation());
 }
 
 
@@ -520,7 +703,7 @@ bool face_view_express(const char *name) {
     }
     fv.expr = e;
     fv.react_until = 0;
-    show_expression(e, 120);
+    show_expression(e);
     lvgl_port_unlock();
     return true;
 }
@@ -542,7 +725,7 @@ bool face_view_look(const char *direction, uint32_t hold_ms) {
     fv.gaze = gaze;
     fv.gaze_held = true;
     fv.gaze_until = lv_tick_get() + hold_ms;
-    apply_rest(110);
+    apply_rest();
     lvgl_port_unlock();
     return true;
 }
@@ -568,12 +751,15 @@ void face_view_demo(bool on) {
 
 
 bool face_view_rotate(int degrees) {
-    if ((degrees != 90 && degrees != 270) || !lvgl_port_lock(LOCK_MS)) {
+    if ((degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) || fv.screen == NULL ||
+        !lvgl_port_lock(LOCK_MS)) {
         return false;
     }
-    lv_display_set_rotation(lv_display_get_default(),
-                            degrees == 90 ? LV_DISPLAY_ROTATION_90 : LV_DISPLAY_ROTATION_270);
+    lv_obj_t *screen = fv.screen;
+    teardown();
+    build(screen, degrees);
     lvgl_port_unlock();
+    save_rotation(degrees);
     return true;
 }
 
@@ -582,23 +768,24 @@ void face_view_stop(const char *message) {
     if (fv.screen == NULL || !lvgl_port_lock(LOCK_MS)) {
         return;
     }
-    fv.ready = false;
-    if (fv.timer != NULL) {
-        lv_timer_delete(fv.timer);
-        fv.timer = NULL;
-    }
-    lv_anim_delete(&fv.eyeL, NULL);
-    lv_anim_delete(&fv.eyeR, NULL);
-    lv_anim_delete(&fv.mouth, NULL);
-    lv_anim_delete(&fv.move_anim, NULL);
-    lv_obj_clean(fv.screen);
-    lv_obj_t *label = lv_label_create(fv.screen);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(label, lv_color_white(), 0);
-    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(label, message);
-    lv_obj_center(label);
+    teardown();
+    show_message(message);
     lvgl_port_unlock();
+}
+
+
+bool face_view_touch(int32_t x, int32_t y, bool tap) {
+    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    const lv_point_t p = {x, y};
+    if (tap) {
+        touch_tap(p, lv_tick_get());
+    } else {
+        touch_press(p, lv_tick_get());
+    }
+    lvgl_port_unlock();
+    return true;
 }
 
 
@@ -627,9 +814,9 @@ size_t face_view_status(char *buf, size_t size) {
     size_t n = 0;
     if (lvgl_port_lock(LOCK_MS)) {
         n = snprintf(buf, size,
-                     "{\"face\":true,\"expression\":\"%s\",\"shown\":\"%s\",\"gaze\":\"%s\",\"layout\":\"%s\","
+                     "{\"face\":true,\"orientation\":\"%s\",\"expression\":\"%s\",\"shown\":\"%s\",\"gaze\":\"%s\",\"layout\":\"%s\","
                      "\"moving\":%s,\"talking\":%s,\"bubble\":%s,\"demo\":%s}",
-                     fv.expr->name, fv.shown->name, fv.gaze ? fv.gaze : "centre", fv.layout->name,
+                     fv.orient == &LANDSCAPE ? "landscape" : "portrait", fv.expr->name, fv.shown->name, fv.gaze ? fv.gaze : "centre", fv.layout->name,
                      fv.moving ? "true" : "false", fv.typing ? "true" : "false", fv.bubble_shown ? "true" : "false",
                      fv.demo ? "true" : "false");
         lvgl_port_unlock();

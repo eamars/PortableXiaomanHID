@@ -1,7 +1,7 @@
 # Sources by role (AGENTS.md): app wiring, board bring-up, shared helpers, services (no UI), the UI (its core and
-# its views), test and diagnostic tools.
+# its views), test and diagnostic tools, generated fonts.
 file(GLOB_RECURSE SRC_FILES "*.c" "*.cpp")  # a new file needs `idf.py reconfigure`
-set(MAIN_INCLUDE_DIRS app board common services ui/core ui/views tools)
+set(MAIN_INCLUDE_DIRS app board common services ui/core ui/views tools fonts)
 
 set(ALL_DEPS
     freertos

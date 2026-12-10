@@ -13,6 +13,7 @@
 #include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_attr.h"
 #include "esp_lvgl_port.h"
 #include "lvgl.h"
 #include "face_view.h"
@@ -30,19 +31,27 @@
 #define SAY_MAX 2048
 #define RESTART_DELAY_MS 500
 
+// How far the last upload got, kept across a reset (RTC memory survives everything but a power cut), so an upload
+// that ended in a reset says where
+#define UPLOAD_MAGIC 0x55504c44u   // "UPLD"
+RTC_NOINIT_ATTR static uint32_t upload_magic, upload_bytes, upload_total;
+
+
 static const char HELP[] =
     "XiaomanHID remote control\n"
     "GET  /status                    the firmware, Wi-Fi, memory and her state\n"
     "GET  /stats                     what the display did since the previous /stats (refreshes, time, pixels)\n"
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
     "GET  /touches                   the touches since the previous /touches\n"
-    "GET  /screen                    what the screen shows, as LVGL draws it (BMP, landscape)\n"
+    "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
     "POST /express?name=happy        neutral happy laugh wink shy surprised thinking sad pout sleepy\n"
     "POST /look?dir=left&ms=2000     left right up down centre\n"
     "POST /say                       the body (UTF-8 text) in the speech bubble\n"
     "POST /demo?on=1                 cycle the expressions and lines by herself (on=0 stops)\n"
-    "POST /rotate?deg=270            turn the screen to the other landscape (90, 270)\n"
-    "POST /tear_free?on=0            each area waits for the panel's scan (1, the default) or is sent at once (0)\n"
+    "POST /touch?x=300&y=140&up=1    a touch: a finger down (up=0, she looks) or a tap (up=1, she reacts)\n"
+    "POST /clock?run=0               stop her clock (run=1 runs it); step=50 moves it 50 ms on, to record frames\n"
+    "POST /rotate?deg=270            turn the screen: 0 or 180 portrait, 90 or 270 landscape (kept)\n"
+    "POST /tear_free?on=0            each area waits for the panel's scan (1) or is sent at once (0, the default)\n"
     "POST /ota                       the body is a new firmware (build/XiaomanHID.bin); restarts into it\n"
     "POST /face                      the body is a new face (tools/face_bake/board/<name>.bin); restarts\n"
     "POST /restart\n";
@@ -86,7 +95,11 @@ static esp_err_t help_get(httpd_req_t *req) {
 
 static esp_err_t status_get(httpd_req_t *req) {
     char *buf = malloc(REPLY_SIZE);
-    char face[384], net[128], elf[17];
+    char face[384], net[128], elf[17], upload[64] = "null";
+    if (upload_magic == UPLOAD_MAGIC) {
+        snprintf(upload, sizeof(upload), "{\"bytes\":%lu,\"of\":%lu}", (unsigned long) upload_bytes,
+                 (unsigned long) upload_total);
+    }
     esp_app_get_elf_sha256(elf, sizeof(elf));
     if (buf == NULL) {
         return httpd_resp_send_500(req);
@@ -94,9 +107,10 @@ static esp_err_t status_get(httpd_req_t *req) {
     face_view_status(face, sizeof(face));
     wifi_status(net, sizeof(net));
     snprintf(buf, REPLY_SIZE,
-             "{\"firmware\":\"%s\",\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"wifi\":%s,\"her\":%s,"
+             "{\"firmware\":\"%s\",\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"her\":%s,"
              "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u}",
-             esp_app_get_description()->version, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), net, face,
+             esp_app_get_description()->version, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), upload, net,
+             face,
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -111,7 +125,7 @@ static esp_err_t stats_get(httpd_req_t *req) {
     display_stats_take(&s);
     display_flush_timing_t t;
     display_flush_take_timing(&t);
-    const uint32_t screen = FACE_SCREEN_W * FACE_SCREEN_H;
+    const uint32_t screen = DISP_H_RES_PIXEL * DISP_V_RES_PIXEL;
     char buf[REPLY_SIZE];
     snprintf(buf, sizeof(buf),
              "{\"window_ms\":%lu,\"refreshes\":%lu,\"refresh_avg_us\":%lu,\"refresh_max_us\":%lu,"
@@ -257,7 +271,7 @@ static esp_err_t demo_post(httpd_req_t *req) {
 static esp_err_t rotate_post(httpd_req_t *req) {
     char deg[8];
     if (!query(req, "deg", deg, sizeof(deg)) || !face_view_rotate(atoi(deg))) {
-        return reply(req, "400 Bad Request", "text/plain", "deg is 90 or 270\n");
+        return reply(req, "400 Bad Request", "text/plain", "deg is 0, 90, 180 or 270\n");
     }
     return reply(req, "200 OK", "text/plain", "ok\n");
 }
@@ -268,6 +282,55 @@ static esp_err_t tear_free_post(httpd_req_t *req) {
     query(req, "on", on, sizeof(on));
     display_flush_set_tear_free(on[0] != '0');
     return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+// A touch, as the touch screen gives one: x, y on the screen as she is drawn; up=0 a finger down, up=1 the tap
+static esp_err_t touch_post(httpd_req_t *req) {
+    char x[8], y[8], up[4];
+    if (!query(req, "x", x, sizeof(x)) || !query(req, "y", y, sizeof(y)) ||
+        !face_view_touch(atoi(x), atoi(y), query(req, "up", up, sizeof(up)) && up[0] == '1')) {
+        return reply(req, "400 Bad Request", "text/plain", "touch?x=&y=[&up=1]\n");
+    }
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+// Her clock, for recording her frame by frame: run=0 stops it, step=N moves it N ms on (drawing as it goes, every
+// 10 ms, as the running clock would), run=1 lets it run again. A restart lets it run
+static bool clock_stopped;
+
+static esp_err_t clock_post(httpd_req_t *req) {
+    char v[12];
+    if (query(req, "run", v, sizeof(v))) {
+        if (lvgl_port_lock(1000)) {
+            if (v[0] == '0' && !clock_stopped) {
+                lvgl_port_stop();
+                clock_stopped = true;
+            } else if (v[0] != '0' && clock_stopped) {
+                lvgl_port_resume();
+                clock_stopped = false;
+            }
+            lvgl_port_unlock();
+        }
+    } else if (query(req, "step", v, sizeof(v)) && clock_stopped) {
+        const uint32_t ms = strtoul(v, NULL, 10);
+        if (lvgl_port_lock(1000)) {
+            lv_timer_enable(true);
+            for (uint32_t t = 0; t < ms; t += 10) {
+                lv_tick_inc(10);
+                lv_timer_handler();
+            }
+            lv_timer_enable(false);
+            lvgl_port_unlock();
+        }
+    } else {
+        return reply(req, "400 Bad Request", "text/plain", "clock?run=0|1, or clock?step=ms when stopped\n");
+    }
+    char buf[48];
+    snprintf(buf, sizeof(buf), "{\"stopped\":%s,\"ms\":%lu}", clock_stopped ? "true" : "false",
+             (unsigned long) lv_tick_get());
+    return reply_json(req, buf);
 }
 
 
@@ -305,8 +368,27 @@ static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx) {
 }
 
 
+
+static void upload_progress(size_t bytes, size_t total) {
+    if (bytes / (256 * 1024) != (bytes - CHUNK) / (256 * 1024)) {
+        ESP_LOGI(TAG, "Upload: %u of %u bytes", (unsigned) bytes, (unsigned) total);
+    }
+    upload_magic = UPLOAD_MAGIC;
+    upload_bytes = bytes;
+    upload_total = total;
+}
+
+typedef struct {
+    esp_ota_handle_t handle;
+    size_t at, total;
+} ota_write_t;
+
 static esp_err_t ota_sink(void *ctx, const void *data, size_t len) {
-    return esp_ota_write(*(esp_ota_handle_t *) ctx, data, len);
+    ota_write_t *w = ctx;
+    esp_err_t ret = esp_ota_write(w->handle, data, len);
+    w->at += len;
+    upload_progress(w->at, w->total);
+    return ret;
 }
 
 
@@ -316,11 +398,13 @@ static esp_err_t ota_post(httpd_req_t *req) {
         return reply(req, "400 Bad Request", "text/plain", "no room for this firmware\n");
     }
     ESP_LOGI(TAG, "Firmware upload: %u bytes into %s", (unsigned) req->content_len, part->label);
-    esp_ota_handle_t ota;
-    esp_err_t ret = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota);
+    ota_write_t ota = {.total = req->content_len};
+    upload_progress(0, req->content_len);
+    esp_err_t ret = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota.handle);
     if (ret == ESP_OK) {
         ret = receive(req, ota_sink, &ota);
-        esp_err_t end = esp_ota_end(ota);
+        ESP_LOGI(TAG, "Firmware received, checking it");
+        esp_err_t end = esp_ota_end(ota.handle);
         ret = ret == ESP_OK ? end : ret;
     }
     if (ret == ESP_OK) {
@@ -339,13 +423,14 @@ static esp_err_t ota_post(httpd_req_t *req) {
 
 typedef struct {
     const esp_partition_t *part;
-    size_t at;
+    size_t at, total;
 } face_write_t;
 
 static esp_err_t face_sink(void *ctx, const void *data, size_t len) {
     face_write_t *w = ctx;
     esp_err_t ret = esp_partition_write(w->part, w->at, data, len);
     w->at += len;
+    upload_progress(w->at, w->total);
     return ret;
 }
 
@@ -360,7 +445,8 @@ static esp_err_t face_post(httpd_req_t *req) {
     face_view_stop("Updating her face...");
     const size_t erase = (req->content_len + part->erase_size - 1) / part->erase_size * part->erase_size;
     esp_err_t ret = esp_partition_erase_range(part, 0, erase);
-    face_write_t w = {.part = part, .at = 0};
+    face_write_t w = {.part = part, .at = 0, .total = req->content_len};
+    upload_progress(0, req->content_len);
     if (ret == ESP_OK) {
         ret = receive(req, face_sink, &w);
     }
@@ -381,7 +467,7 @@ esp_err_t remote_http_start(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = REMOTE_HTTP_PORT;
     cfg.stack_size = REMOTE_HTTP_STACK;
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 24;
     cfg.recv_wait_timeout = 10;
     cfg.send_wait_timeout = 10;
     cfg.lru_purge_enable = true;
@@ -400,6 +486,8 @@ esp_err_t remote_http_start(void) {
         {.uri = "/demo", .method = HTTP_POST, .handler = demo_post},
         {.uri = "/rotate", .method = HTTP_POST, .handler = rotate_post},
         {.uri = "/tear_free", .method = HTTP_POST, .handler = tear_free_post},
+        {.uri = "/touch", .method = HTTP_POST, .handler = touch_post},
+        {.uri = "/clock", .method = HTTP_POST, .handler = clock_post},
         {.uri = "/restart", .method = HTTP_POST, .handler = restart_post},
         {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
         {.uri = "/face", .method = HTTP_POST, .handler = face_post},

@@ -12,16 +12,15 @@
 #define TAG "FacePack"
 
 #define FACE_PACK_MAGIC "XFAC"
-#define FACE_PACK_VERSION 1
+#define FACE_PACK_VERSION 2
 #define FACE_PACK_NAME_LEN 32
-#define FACE_PACK_MAX_IMAGES 128
+#define FACE_PACK_MAX_IMAGES 512
 
 enum { FORMAT_RGB565 = 0, FORMAT_RGB565A8 = 1 };
 
 typedef struct __attribute__((packed)) {
     char magic[4];
     uint32_t version;
-    uint16_t width, height;
     uint32_t count;
 } pack_header_t;
 
@@ -54,12 +53,6 @@ esp_err_t face_pack_init(void) {
         ESP_LOGE(TAG, "No face in the `face` partition (write one with idf.py flash or the remote control's /face)");
         esp_partition_munmap(handle);
         return ESP_ERR_INVALID_STATE;
-    }
-    if (head->width != FACE_SCREEN_W || head->height != FACE_SCREEN_H) {
-        ESP_LOGE(TAG, "The face is baked for %ux%u, the screen is %ux%u", head->width, head->height,
-                 FACE_SCREEN_W, FACE_SCREEN_H);
-        esp_partition_munmap(handle);
-        return ESP_ERR_INVALID_SIZE;
     }
 
     // Drawn from PSRAM: read through the flash cache, the parts took most of each refresh to draw
