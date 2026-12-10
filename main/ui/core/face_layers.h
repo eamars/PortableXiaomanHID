@@ -1,0 +1,36 @@
+#ifndef FACE_LAYERS_H
+#define FACE_LAYERS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "lvgl.h"
+
+// Her face composed from her layers (a version 3 face pack, tools/face_bake/bake_board.py) into a frame the size of the
+// screen: her back, her skin, her nose, each eye (its white, its iris clipped by the white, its lashes), her brows, her
+// mouth, her front hair and what she wears in it. A small turn of her head moves each layer by its depth; her gaze
+// moves her irises. Only the rectangle that changed is composed again.
+
+// The state of each part: the seed its layer comes from (e.g. "calm", "happy"), where she looks and how her head is
+// turned (each -1 to 1)
+typedef struct {
+    const char *eyeL, *eyeR, *brows, *mouth, *face;
+    float gaze_x, gaze_y;           // a share of the eye white's width and height
+    float turn_x, turn_y;           // a full turn moves each layer by its depth times the layout's turn
+    int16_t sway_x;                 // px her bangs swing across: nothing at their roots, all of it from her eyes down
+} face_layers_state_t;
+
+// Start composing a layout ("face", "talk", "portrait") into `frame` (RGB565, w × h). False if the pack has none
+bool face_layers_open(const char *layout, uint16_t *frame, int32_t w, int32_t h);
+
+// Compose the parts of the frame that differ between the state shown and `state`, and show `state`. `dirty` is the
+// rectangle composed (empty, x2 < x1, when nothing changed). `all`: compose the whole frame
+void face_layers_show(const face_layers_state_t *state, bool all, lv_area_t *dirty);
+
+// Where her eyes are on the screen, in the layout open
+void face_layers_eyes(int32_t *x, int32_t *y);
+
+// What composing has cost since the previous call: frames composed, their mean and longest time, the mean share of
+// the screen, for the log
+void face_layers_take_stats(uint32_t *frames, uint32_t *mean_us, uint32_t *max_us, uint32_t *mean_area_pct);
+
+#endif  // FACE_LAYERS_H

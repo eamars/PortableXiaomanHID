@@ -75,3 +75,118 @@ The first recording showed a reaction to a tap cross-fading for 90 ms: for a fra
 **Parked:**
 - LVGL wraps Chinese before any character, so a closing mark (。，！) can start a line on its own.
 - The proposed burn-in measures.
+
+## Re-opened: the board test for a Live2D-like face (2026-12-10)
+
+`main/tools/warp_probe.c` (`POST /warp?on=1&bilinear=0`, `GET /warp`):
+- **What it does:** bends Claude-chan's landscape base picture (456 × 280, RGB565, in PSRAM) through a 24 × 15 mesh every frame, with a head tilt of ±3.4° about her neck and 2 px of breathing.
+- **How it draws:** into a full-screen frame in PSRAM, shown by LVGL as an image over her face. The next frame is bent once the display has shown the last.
+
+| Sampling | Frames a second | Bending, a frame | LVGL's refresh, a frame (draw and panel write) |
+|---|---|---|---|
+| Nearest pixel | 11.2 | 51 ms (at most 89) | 35 ms |
+| Bilinear | 7.4 | 97 ms (at most 137) | 35 ms |
+
+**Verdict:** as built, below the 20 frames a second the plan asked for. The bend itself looks right: her head tilts and her face keeps its look (`logs/warp_bilinear.png`).
+
+**Where the time goes:**
+- Bending and showing run one after the other: 51 + 35 ms ≈ 86 ms, which is 11.6 frames a second.
+- The bend costs about 400 ns a pixel, which is the price of PSRAM traffic, not arithmetic: it reads her picture from PSRAM and writes the frame to PSRAM.
+- LVGL then copies the frame from PSRAM again before writing the panel.
+
+## Re-opened: the asset test, Qwen seeds split by see-through (2026-12-10)
+
+**The seeds** (`logs/see_through/claude/`):
+- **Her picture:** her LoRA route drew 8 originals of her at 960 × 1472, front on, on white (`lora_sheet.png`). Qwen straightened the most frontal into a calm reference: head upright, both eyes clear of her bangs (`ref_sheet.png`).
+- **The emotions:** Qwen edited the reference into happy, laughing, surprised, sad and eyes closed, changing only her face (`emotions_sheet.png`).
+- A first try, pasting her old part edits onto her old base picture, was dropped: her face there is a small crop scaled up.
+
+**see-through** (installed in `C:\workspace\see-through`, its own Python, on the 4090):
+- Each seed takes about 2.3 minutes with the depth model, 1.5 without it.
+- It gives her head as face skin, eye whites, irises, lashes, brows, mouth, nose and ears, left and right apart; and her body as front hair, back hair, neck, clothes.
+- It draws her head at 1280 px from a crop of it, then shrinks the layers about 4× into the whole picture, which leaves an eye 52 px wide. A two-line change to its install keeps the head layers as drawn (`head_full/`): an eye is then about 150 px wide, and sharp.
+
+**Combining the layers** (`combos.png`): her face rebuilt from the calm seed's layers looks like her. Built from parts of different seeds:
+- **Gaze:** the surprised seed's whole irises, moved left or right under the calm seed's lids and clipped by its eye whites (the calm irises are only the part the lids leave).
+- **A blink:** the happy seed's closed lids on the calm face.
+- **Mixes no seed has:** calm eyes with the laughing mouth; surprised eyes with the calm mouth.
+
+**What is wrong:**
+- **Her hair** is a body layer, so it stays at the low size; seeds cut to her head and shoulders would put all of it at the head's size.
+- **Some layers have a pale rim** (the mouths, the surprised eye whites): it shows where a layer goes on another seed's face.
+- **Some layers are missing:** the sad seed has no eye whites, so its eyes come out wrong; her flower and bow are missing on most seeds.
+- **The nose layer** draws its highlights as outlined shapes.
+
+**Verdict:** the layers can replace the per-state edits. One picture split into layers keeps her style, and its parts combine into states no seed shows. The faults are in how we cut and pick layers, not in the method.
+
+## Re-opened: her layer set (2026-12-10)
+
+`tools/face_bake/make_seeds.py` and `make_layers.py` (in AGENTS.md):
+- **The seeds:** her calm picture and 10 Qwen edits of it: happy, laugh, surprised, sad, closed, sleepy, pout, talk_a, talk, shy.
+  - Every edit came back 2 px right and 1 px up, so each is moved back onto the calm picture.
+  - A good edit still changes about 9% of the picture a little (her hair retouched).
+  - "Sleepy" barely lowers her lids.
+- **The split:**
+  - Each seed is cut to her head and shoulders, so see-through draws her hair at the size of her face. This needs no change to see-through.
+  - About 1.5 minutes a seed on the 4090.
+  - Sleepy came without eye whites once and was split again.
+- **The set:** 79 layers, at 1024 × 1280 for her head and shoulders. Her ten expressions are settings of them, plus a blink, gaze and two speaking mouths (`logs/layers_claude.png`).
+
+**Fixed on the way, each a fault of the first build:**
+- **Her flower and bow:** see-through drew them on only 3 of 11 seeds, none of them the calm one. Since the seeds line up, each body part comes from the seed that has it.
+- **A pale shape at the corner of her left eye:** see-through draws the ear her hair hides, whole, and the ears were drawn over her face. They now go behind it.
+- **Her irises:** the surprised seed's whole irises are smaller and lighter than hers. Each state now keeps its own iris and fills only its top, which the lid hides, from the whole one; that part shows only when her eyes move.
+- **The nose:** see-through's nose layer draws its highlights as outlined shapes, so the nose is cut from the seed's own picture. Each face state has its own nose: on the shy face the blush runs over it.
+- **The mouths:** see-through rings a mouth with a pale rim, and drew the shy smile as pale lips. Each mouth is now the seed's own pixels where see-through's mouth layer is.
+
+**Left:**
+- Looking up moves her irises only a little, as her upper lid covers their top.
+- The board does not draw the set yet. That is step 3.
+
+**After the owner's look at the sheet:**
+- **"Thinking" looked angry:** it was mixed from the pout seed's brows and a sideways look. It has its own seed now.
+- **A small head turn with her gaze** (the owner's direction):
+  - Each layer moves by its depth (`DEPTH` in make_layers.py, in layers.json): her nose most, then her eyes, brows and mouth, her front hair, her face's outline; her back hair and ears a little the other way.
+  - A full turn is 16 px of 1024 for her nose. Nothing opens a gap: each layer has the one behind it underneath.
+  - The board would move whole layers, not bend pixels, and only while she turns (`logs/layers_turn.gif`).
+
+## Re-opened: the board draws her from layers (2026-12-10)
+
+- **Baking:** `bake_board.py claude` bakes her layer set for the board (face pack version 3).
+  - Her layers are at each layout's scale, each with its depth.
+  - Everything behind her face (back hair, ears, neck, clothes) is one opaque layer. At the panel's scale a turn moves those parts by under 2 px.
+  - Her expressions travel as text in the pack.
+  - 4.57 MB for the three layouts, in the 4.875 MB `face` partition.
+- **The pack stays in flash:** the board reads her layers in place, not copied to PSRAM. PSRAM free went from 2.66 MB, with Xiaoman's old pack copied in, to 5.14 MB.
+- **The compositor** (`main/ui/core/face_layers.c`):
+  - It composes the rectangle that changed, row by row, into one frame that LVGL shows.
+  - Each layer moves by its depth for her head's turn; her irises move by her gaze, clipped by her eye whites.
+  - LVGL still draws the bubble and its text, takes the touches and the screen captures.
+- **Her face** (`face_view.c`):
+  - Her expressions, blinks (her lids half down, closed, half down) and lip flaps choose layers.
+  - She looks left, right, up and down with a small turn of her head, easing there in about 200 ms.
+  - Xiaoman's sprite packs (version 2) are still drawn as before.
+- **On the unit** (`logs/claude_layers.gif`, recorded frame by frame from the board's screen): all of the above, and the move to the bubble's layout.
+
+| While she looked around (10 s) | Mean | Longest |
+|---|---|---|
+| Composing (about half the screen during a turn) | 29 ms | 50 ms (the whole screen) |
+| LVGL's redraw | 16 ms | 31 ms |
+
+A turn runs at about 13 to 15 frames a second, 3 or 4 steps in its 200 ms. Composing costs about 375 ns a pixel: it reads her layers from flash and writes the frame to PSRAM, and each layer is drawn whole even where another covers it.
+
+**Fixed on the way:** the nose patch showed as a pale oval on the panel, because the seed's skin is a little lighter than the face layer's. The nose now takes only its line and highlights from the seed.
+
+**Limits, each with what lifts it:**
+- **The pack nearly fills the `face` partition** (4.57 of 4.875 MB). A new state needs the layers smaller (the shy face is a whole second skin: a tint would do) or the partition larger.
+- **Turns are the slowest part.** If they look stepped on the unit: compose straight into LVGL's draw buffer, skip pixels a layer above covers, or read the layers from PSRAM.
+- **Xiaoman and DeepSeek-chan still use the sprite engine** (`face_part.c`). It goes when they have layer sets.
+
+**The zoom keeps her expression:** the move to and from the bubble's layout scaled a baked picture of her neutral face, so a shy or laughing face snapped to neutral for 400 ms. The board now composes her as she is, at the talk layout, when the move starts, and scales that (`logs/claude_zoom.gif`: shy throughout). The baked picture is gone from the pack.
+
+## Closed (2026-12-10)
+
+The owner closed the ADR: Claude-chan's face is drawn from her layers on the unit. Left, and parked in the index:
+- the pack's room;
+- the turn's frame rate;
+- layer sets for Xiaoman and DeepSeek-chan, after which the sprite engine goes.

@@ -1,6 +1,6 @@
 # ADR-001: Xiaoman's face, and how the board draws it
 
-**Status: Built** (2026-12-10). Approved by the owner on 2026-12-10. Xiaoman, Claude-chan and DeepSeek-chan, in both orientations, on the owner's test unit; what was built and measured is in [progress.md](progress.md). Its polish items are parked in the [index](../README.md#parked).
+**Status: Built** (2026-12-10). First built 2026-12-10; re-opened the same day for her assets as layers, built for Claude-chan and closed by the owner on 2026-12-10. Xiaoman, Claude-chan and DeepSeek-chan, in both orientations, on the owner's test unit; Claude-chan drawn from her layers. What was built and measured is in [progress.md](progress.md). Its polish items and what the re-opening left are parked in the [index](../README.md#parked).
 
 ## What we want
 
@@ -101,6 +101,38 @@ The owner will re-open this ADR for it (2026-12-10). Two open projects may remov
 - **The rig:** psd2live from those layers.
 - **The player:** a puppet played by an open runtime, which we can read, or port to the ESP32-S3, or learn from to write a small player of our own.
 - **On the board:** software drawing of a deformed mesh, every frame full screen (the cost noted under the options above), so a measurement on the unit decides how much of it the board can draw.
+
+## Re-opened: her assets as layers, from Qwen and see-through (2026-12-10)
+
+**The owner's direction:**
+- Re-open this ADR with the two references above, and start with Claude-chan.
+- **The purpose:** see-through is for making her assets, not for rendering her as Live2D. Layers of her face, and of some body parts, cut from one picture, give more natural and consistent assets than an edit per state. They give more combinations, and more moving parts for different uses, with less work to prepare.
+- **Combine the two:** Qwen makes seed pictures of her (as many as needed), and see-through splits them into layers.
+- **Her head moves with the turret; the screen animates her face.** But when she looks aside, her face turns a little on the screen too: eyes moving alone in a still face look wrong. The turret does the large turns.
+
+**Why** (what this ADR ran into, under "Qwen edits" above and in progress.md):
+- Each state was a separate Qwen redraw of a band. Each came back with its colour drifted, its lines re-inked or her jaw moved, which the tone fit, the shape masks and the retries patch afterwards.
+- Every gaze step, blink and expression is a whole picture of an eye box, so the states multiply.
+- Layers cut from one picture match by construction, and combine: the irises slide anywhere under the lids, the brows move on their own, and an expression becomes a setting of layers rather than a new picture.
+
+**What we know:**
+- **see-through's parts:** it splits an illustration into up to 23 parts (front hair, back hair, face, eye whites, irises, eyelashes, eyebrows, mouth, ears, neck, clothes, …), with what each hides painted in, and depth.
+- **How we'd run it:** on the RTX 4090 beside the engine's GPU (16 GB free; it needs 12 to 16 GB), about 2 to 3 minutes a picture by its demo.
+- **What it can't give:** it splits only what the picture shows. Closed lids, an open mouth, teeth and a laugh come from Qwen seeds of her in those states, split the same way, or from bending layers. Both eyes are likely one layer, and the mouth one layer.
+- **The board** (the test in progress.md):
+  - Bending her picture costs about 400 ns a pixel as tested.
+  - The eyes, brows and mouth are about a fifth of the screen in landscape, so bending them fits within 30 frames a second.
+  - The whole screen bent each frame ran at 11 frames a second; with the head on the turret, that isn't needed.
+
+**What we did, in order** (built; progress.md):
+1. **The asset test, on the computer:**
+   - Qwen makes seeds of Claude-chan: her base picture, eyes closed, mouth open, laughing.
+   - see-through splits each into layers.
+   - We look at whether the layers keep her style, line up across seeds, and are fine enough (eye parts, lids, mouth).
+   - It needs see-through's code and weights, downloaded with the owner's leave, into its own folder outside the repository.
+2. **The asset pipeline,** if the layers are good: `tools/face_bake/` makes her layer set (each part, its states, where it sits) from the seeds, in place of the per-state edits.
+3. **The board composes the layers:** the irises move under the lids, the lids and the mouth are bent or swapped, and the brows move on their own, each redrawing only its own rectangle.
+4. **psd2live is set aside** until it is clear its rig adds something a layer composer doesn't.
 
 ## How the unit shows it works
 

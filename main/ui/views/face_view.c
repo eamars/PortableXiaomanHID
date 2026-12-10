@@ -1,5 +1,6 @@
 #include "face_view.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,7 +10,11 @@
 #include "esp_lvgl_port.h"
 #include "esp_random.h"
 #include "face_pack.h"
+#include "face_layers.h"
 #include "face_part.h"
+#include "esp_heap_caps.h"
+#include "bsp.h"
+#include "lvgl_display.h"
 #include "nvs.h"
 
 #define TAG "FaceView"
@@ -61,25 +66,79 @@ LV_FONT_DECLARE(font_bubble_20)   // Noto Sans SC, ASCII and GB2312 (tools/fonts
 #define PAT_WINDOW_MS 1500
 #define TOUCHES_KEPT 16
 
+// An emotion she shows lasts this long, or while she speaks and this long after her words leave the bubble; then her
+// face goes back to her mood (ADR-004)
+#define EMOTION_MS 20000
+
+// Faces nobody holds for long: each shows for a moment, then settles into a face she can keep (NULL: back to the one
+// she showed before it). What her face rests on, an emotion or her mood, is never one of these, so she is never left
+// with her eyes shut in a smile, or wide in surprise, for minutes (ADR-004)
+typedef struct {
+    const char *name, *settle;
+    uint16_t ms;
+} moment_t;
+static const moment_t MOMENTS[] = {
+    {"happy", "smile", 2500}, {"laugh", "smile", 2000}, {"wink", "smile", 700},
+    {"surprised", NULL, 1500}, {"dizzy", NULL, 2500},
+};
+
 typedef struct {
     const char *name;
     const char *eyeL, *eyeR, *mouth;
     bool gaze;                      // she looks around with this expression
+    const char *brows, *face;       // a face of layers: the seed of her brows and of her skin
 } expression_t;
 
 static const expression_t EXPRESSIONS[] = {
-    {"neutral",   "open",    "open",    "smile", true},
-    {"happy",     "happy",   "happy",   "a",     false},
-    {"laugh",     "happy",   "happy",   "laugh", false},
-    {"wink",      "open",    "happy",   "smile", false},
-    {"shy",       "down",    "down",    "smile", false},
-    {"surprised", "wide",    "wide",    "o",     false},
-    {"thinking",  "up",      "up",      "pout",  false},
-    {"sad",       "sad",     "sad",     "frown", false},
-    {"pout",      "annoyed", "annoyed", "pout",  false},
-    {"sleepy",    "half",    "half",    "smile", false},
+    {"neutral",   "open",    "open",    "smile", true, NULL, NULL},
+    {"happy",     "happy",   "happy",   "a",     false, NULL, NULL},
+    {"laugh",     "happy",   "happy",   "laugh", false, NULL, NULL},
+    {"wink",      "open",    "happy",   "smile", false, NULL, NULL},
+    {"shy",       "down",    "down",    "smile", false, NULL, NULL},
+    {"surprised", "wide",    "wide",    "o",     false, NULL, NULL},
+    {"thinking",  "up",      "up",      "pout",  false, NULL, NULL},
+    {"sad",       "sad",     "sad",     "frown", false, NULL, NULL},
+    {"pout",      "annoyed", "annoyed", "pout",  false, NULL, NULL},
+    {"sleepy",    "half",    "half",    "smile", false, NULL, NULL},
 };
 #define EXPRESSION_COUNT (sizeof(EXPRESSIONS) / sizeof(EXPRESSIONS[0]))
+
+// A face of layers (face pack version 3) brings its own expressions: each part's seed, from the pack's "expressions"
+#define LAYERED_EXPRESSIONS_MAX 16
+static expression_t layered_expressions[LAYERED_EXPRESSIONS_MAX];
+static char layered_names[1024];
+
+// Where she looks, on a face of layers: her irises (a share of her eye whites) and a small turn of her head with them
+typedef struct {
+    const char *name;
+    float gaze_x, gaze_y, turn_x, turn_y;
+} look_t;
+
+static const look_t LOOKS[] = {
+    {"left", -.2f, 0, -1, 0}, {"right", .2f, 0, 1, 0}, {"up", 0, -.15f, 0, -1}, {"down", 0, .12f, 0, 1},
+};
+#define LOOK_EASE .12f              // of the way left, each tick: her eyes and head settle in about 200 ms
+#define LAYERS_STATS_MS 10000
+
+static uint16_t *layers_frame;      // the frame her layers are composed into, kept across turns of the screen
+static lv_image_dsc_t layers_dsc;
+
+// Her body (ADR-004), kept across turns of the screen: the motion her body service last felt, in the screen's frame
+// (across, m/s² without gravity; hang: gravity's share across), whether she sleeps, the last touch, the turn
+static volatile float motion_ax, motion_hang;
+static volatile bool asleep;
+static volatile uint32_t last_touch_ms;
+static volatile int rotation_deg;
+
+// Her bangs follow the motion as a spring: pulled toward where the motion pushes them (against the acceleration across
+// the screen, and down along gravity) and swinging there. Her head is one piece with her body: it does not move; the
+// bangs bend from their roots (face_layers)
+#define HAIR_HZ 2.0f                // how fast they swing
+#define HAIR_DAMPING 0.45f          // how soon they settle (1: no swing back)
+#define HAIR_PX_PER_MS2 1.6f
+#define HAIR_HANG_PX 10.f           // with the screen on its side, toward the ground
+#define HAIR_MAX_PX 14.f
+#define MOTION_DEADBAND 0.2f        // m/s²: below this the chip's noise, not motion
 
 static const char *const DEMO_LINES[] = {
     "Hi! I'm Xiaoman. This is my face on the turret's screen.",
@@ -100,9 +159,23 @@ static struct {
     lv_timer_t *timer;
     face_part_t eyeL, eyeR, mouth;
 
-    const expression_t *expr;       // as told
-    const expression_t *shown;      // as told, or her reaction to a touch
+    const expression_t *exprs;      // her expressions: EXPRESSIONS, or a face of layers' own
+    size_t expr_count;
+    bool layered;                   // her face is composed from layers (face_layers), not sprites (face_part)
+    const char *mouth_now;          // layers: her mouth while she talks, else NULL
+    float look[4], look_to[4];      // layers: gaze x, y and turn x, y, now and where they are going
+    float hair, hair_v;             // layers: her bangs' swing, px and px/s
+    int16_t sway_px;                // as last drawn, rounded
+    uint32_t spring_ms;
+    uint8_t blink_step, blink_steps;
+    uint32_t blink_until, next_layers_stats;
+
+    const expression_t *mood;       // what her face rests on: her mood's expression
+    const expression_t *expr;       // her mood, or an emotion she showed, until emotion_until
+    const expression_t *shown;      // expr, or her reaction to a touch
     uint32_t react_until;
+    const expression_t *react_then; // the emotion a reaction becomes when it ends, or NULL
+    uint32_t emotion_until;         // 0: no emotion, expr is her mood
 
     const char *gaze;               // NULL: at you
     uint32_t gaze_until, next_glance, next_blink;
@@ -125,6 +198,8 @@ static struct {
 
     touch_t touches[TOUCHES_KEPT];
     unsigned touch_count;
+    unsigned her_taps, her_pats;    // for her harness: since it last asked
+    uint32_t her_last_touch;
     uint32_t taps[3];
 } fv;
 
@@ -135,12 +210,141 @@ static uint32_t rand_between(uint32_t lo, uint32_t hi) {
 
 
 static const expression_t *find_expression(const char *name) {
-    for (size_t i = 0; i < EXPRESSION_COUNT; i++) {
-        if (strcmp(EXPRESSIONS[i].name, name) == 0) {
-            return &EXPRESSIONS[i];
+    for (size_t i = 0; i < fv.expr_count; i++) {
+        if (strcmp(fv.exprs[i].name, name) == 0) {
+            return &fv.exprs[i];
         }
     }
     return NULL;
+}
+
+
+// ---- A face of layers -----------------------------------------------------------------------------------------
+
+// Her expressions from the pack: a line each, "name eyeL eyeR brows mouth face gaze"
+static size_t load_layered_expressions(void) {
+    const face_image_t *t = face_pack_find("expressions");
+    if (t == NULL) {
+        return 0;
+    }
+    const size_t len = t->dsc.data_size < sizeof(layered_names) - 1 ? t->dsc.data_size : sizeof(layered_names) - 1;
+    memcpy(layered_names, t->dsc.data, len);
+    layered_names[len] = '\0';
+    size_t n = 0;
+    char *save = NULL;
+    for (char *line = strtok_r(layered_names, "\n", &save); line != NULL && n < LAYERED_EXPRESSIONS_MAX;
+         line = strtok_r(NULL, "\n", &save)) {
+        char *f[7], *s2 = NULL;
+        int k = 0;
+        for (char *w = strtok_r(line, " ", &s2); w != NULL && k < 7; w = strtok_r(NULL, " ", &s2)) {
+            f[k++] = w;
+        }
+        if (k == 7) {
+            layered_expressions[n++] = (expression_t) {f[0], f[1], f[2], f[4], f[6][0] == '1', f[3], f[5]};
+        }
+    }
+    return n;
+}
+
+
+// The blink on a face of layers: her lids half down (the sleepy seed's), closed, half down, then back
+// The first three steps are a blink; all five, a double blink
+static const char *const BLINK_LIDS[] = {"sleepy", "closed", "sleepy", "closed", "sleepy"};
+static const uint16_t BLINK_MS[] = {40, 70, 50, 60, 40};
+
+
+// Compose what changed and have LVGL redraw it
+static void layers_show(bool all) {
+    if (!fv.layered || fv.moving) {
+        return;
+    }
+    const expression_t *e = fv.shown;
+    const char *lid = fv.blink_step < fv.blink_steps ? BLINK_LIDS[fv.blink_step] : NULL;
+    const face_layers_state_t st = {
+        .eyeL = lid ? lid : e->eyeL, .eyeR = lid ? lid : e->eyeR, .brows = e->brows,
+        .mouth = fv.mouth_now ? fv.mouth_now : e->mouth, .face = e->face,
+        .gaze_x = fv.look[0], .gaze_y = fv.look[1], .turn_x = fv.look[2], .turn_y = fv.look[3],
+        .sway_x = fv.sway_px,
+    };
+    lv_area_t d;
+    face_layers_show(&st, all, &d);
+    if (d.x2 >= d.x1 && d.y2 >= d.y1) {
+        lv_obj_invalidate_area(fv.base, &d);
+    }
+}
+
+
+static void layers_rest(void) {
+    const expression_t *e = fv.shown;
+    const look_t *look = NULL;
+    for (size_t i = 0; e->gaze && fv.gaze != NULL && i < sizeof(LOOKS) / sizeof(LOOKS[0]); i++) {
+        if (strcmp(LOOKS[i].name, fv.gaze) == 0) {
+            look = &LOOKS[i];
+        }
+    }
+    fv.look_to[0] = look ? look->gaze_x : 0;
+    fv.look_to[1] = look ? look->gaze_y : 0;
+    fv.look_to[2] = look ? look->turn_x : 0;
+    fv.look_to[3] = look ? look->turn_y : 0;
+    layers_show(false);
+}
+
+
+static float clampf(float v, float m) {
+    return v > m ? m : v < -m ? -m : v;
+}
+
+
+// One step of her bangs' spring toward where the motion pushes them
+static void hair_step(float dt) {
+    const float a = fabsf(motion_ax) < MOTION_DEADBAND ? 0 : motion_ax;
+    const float to = clampf(-HAIR_PX_PER_MS2 * a + HAIR_HANG_PX * motion_hang, HAIR_MAX_PX);
+    const float w = 2.f * (float) M_PI * HAIR_HZ;
+    fv.hair_v += (w * w * (to - fv.hair) - 2.f * HAIR_DAMPING * w * fv.hair_v) * dt;
+    fv.hair += fv.hair_v * dt;
+    if (fabsf(fv.hair - to) < .05f && fabsf(fv.hair_v) < .5f) {
+        fv.hair = to;
+        fv.hair_v = 0;
+    }
+}
+
+
+static void layers_tick(uint32_t now) {
+    bool changed = false;
+    const float dt = fminf((float) (now - fv.spring_ms) / 1000.f, .05f);
+    fv.spring_ms = now;
+    if (dt > 0) {
+        hair_step(dt);
+        const int16_t px = (int16_t) lroundf(fv.hair);
+        if (px != fv.sway_px) {
+            fv.sway_px = px;
+            changed = true;
+        }
+    }
+    if (fv.blink_step < fv.blink_steps && (int32_t) (now - fv.blink_until) >= 0) {
+        fv.blink_step++;
+        fv.blink_until = now + (fv.blink_step < fv.blink_steps ? BLINK_MS[fv.blink_step] : 0);
+        changed = true;
+    }
+    for (int i = 0; i < 4; i++) {
+        const float d = fv.look_to[i] - fv.look[i];
+        if (d != 0) {
+            fv.look[i] = fabsf(d) < .01f ? fv.look_to[i] : fv.look[i] + d * LOOK_EASE;
+            changed = true;
+        }
+    }
+    if (changed) {
+        layers_show(false);
+    }
+    if ((int32_t) (now - fv.next_layers_stats) >= 0) {
+        fv.next_layers_stats = now + LAYERS_STATS_MS;
+        uint32_t frames, mean_us, max_us, area;
+        face_layers_take_stats(&frames, &mean_us, &max_us, &area);
+        if (frames > 0) {
+            ESP_LOGI("FaceLayers", "{\"frames\":%lu,\"compose_mean_ms\":%.1f,\"compose_max_ms\":%.1f,\"area_pct\":%lu}",
+                     (unsigned long) frames, mean_us / 1000.f, max_us / 1000.f, (unsigned long) area);
+        }
+    }
 }
 
 
@@ -216,6 +420,13 @@ static void eye_rest(face_part_t *eye, const char *rest) {
 
 
 static void apply_rest(void) {
+    if (fv.layered) {
+        if (!fv.typing) {
+            fv.mouth_now = NULL;
+        }
+        layers_rest();
+        return;
+    }
     const expression_t *e = fv.shown;
     const bool gazing = e->gaze && fv.gaze != NULL;
     eye_rest(&fv.eyeL, gazing ? fv.gaze : e->eyeL);
@@ -230,6 +441,11 @@ static void apply_rest(void) {
 
 static void show_expression(const expression_t *e) {
     fv.shown = e;
+    if (fv.layered) {
+        fv.blink_steps = 0;        // stop a blink under way
+        apply_rest();
+        return;
+    }
     face_part_set(&fv.eyeL, NULL, 0);   // stop a blink under way, so the new eyes are not overwritten by its end
     face_part_set(&fv.eyeR, NULL, 0);
     apply_rest();
@@ -238,8 +454,9 @@ static void show_expression(const expression_t *e) {
 
 // ---- The layouts: the face alone, or beside the bubble, and the move between them ---------------------------
 
-// Show the talk layout's base picture as the panel would show `at`: the talk picture covers more of her than the face
-// picture, so it can stand in for every layout in between, scaled about the screen's centre
+// Show the talk layout's picture as the panel would show `at`: the talk picture covers more of her than the face
+// picture, so it can stand in for every layout in between, scaled about the screen's centre. A face of layers composes
+// it as she is when the move starts; a face of sprites has it baked (her neutral face)
 static void place_move_image(float cx, float cy, float s) {
     const layout_t *talk = fv.orient->talk;
     const float k = s / talk->s;
@@ -258,6 +475,14 @@ static void move_exec(void *var, int32_t v) {
 
 static void set_layout(const layout_t *layout) {
     fv.layout = layout;
+    if (fv.layered) {
+        face_layers_open(layout->name, layers_frame, fv.orient->w, fv.orient->h);
+        lv_obj_set_hidden(fv.base, false);
+        lv_obj_set_hidden(fv.move, true);
+        layers_show(true);
+        lv_obj_invalidate(fv.base);
+        return;
+    }
     const face_image_t *base = face_pack_base(layout->name);
     if (base != NULL) {
         lv_image_set_src(fv.base, &base->dsc);
@@ -299,10 +524,19 @@ static void start_move(const layout_t *to) {
     }
     fv.move_from = fv.layout;
     fv.move_to = to;
+    if (fv.layered) {
+        // The move scales her as she is now (her expression, where she looks), composed at the talk layout, which
+        // covers the most of her
+        face_layers_open(fv.orient->talk->name, layers_frame, fv.orient->w, fv.orient->h);
+        layers_show(true);
+        lv_image_set_src(fv.move, &layers_dsc);
+    }
     fv.moving = true;
-    face_part_hide(&fv.eyeL, true);
-    face_part_hide(&fv.eyeR, true);
-    face_part_hide(&fv.mouth, true);
+    if (!fv.layered) {
+        face_part_hide(&fv.eyeL, true);
+        face_part_hide(&fv.eyeR, true);
+        face_part_hide(&fv.mouth, true);
+    }
     lv_obj_set_hidden(fv.base, true);
     lv_obj_set_hidden(fv.bubble, true);
     fv.bubble_shown = false;
@@ -368,17 +602,31 @@ static void speech_tick(uint32_t now) {
         }
         if ((int32_t) (now - fv.next_mouth_ms) >= 0) {
             static const char *const SYLLABLES[] = {"a", "talk", "o", "talk", "a", "smile"};
-            face_part_set(&fv.mouth, SYLLABLES[esp_random() % 6], 0);   // cuts, as drawn lip flaps
+            static const char *const LAYERED[] = {"talk_a", "talk", "surprised", "talk", "talk_a", NULL};
+            if (fv.layered) {
+                fv.mouth_now = LAYERED[esp_random() % 6];   // NULL: her expression's own mouth
+                layers_show(false);
+            } else {
+                face_part_set(&fv.mouth, SYLLABLES[esp_random() % 6], 0);   // cuts, as drawn lip flaps
+            }
             fv.next_mouth_ms = now + rand_between(90, 150);
         }
         if (fv.typed >= fv.text_len) {
             fv.typing = false;
-            face_part_rest(&fv.mouth, fv.shown->mouth, 0);
+            if (fv.layered) {
+                fv.mouth_now = NULL;
+                layers_show(false);
+            } else {
+                face_part_rest(&fv.mouth, fv.shown->mouth, 0);
+            }
             uint32_t linger = LINGER_MS + LINGER_PER_CHAR_MS * (uint32_t) fv.text_len;
             fv.bubble_until = now + (linger < LINGER_MAX_MS ? linger : LINGER_MAX_MS);
         }
     } else if (fv.bubble_shown && (int32_t) (now - fv.bubble_until) >= 0) {
         fv.bubble_shown = false;
+        if (fv.emotion_until != 0 && (int32_t) (now + EMOTION_MS - fv.emotion_until) > 0) {
+            fv.emotion_until = now + EMOTION_MS;
+        }
         lv_obj_set_hidden(fv.bubble, true);
         free(fv.text);
         fv.text = NULL;
@@ -418,6 +666,10 @@ static void bubble_draw_cb(lv_event_t *e) {
 // ---- Touch ----------------------------------------------------------------------------------------------------
 
 static void eyes_centre(int32_t *x, int32_t *y) {
+    if (fv.layered) {
+        face_layers_eyes(x, y);
+        return;
+    }
     const face_image_t *l = face_pack_part(fv.layout->name, "eyeL", "closed");
     const face_image_t *r = face_pack_part(fv.layout->name, "eyeR", "closed");
     if (l == NULL || r == NULL) {
@@ -452,6 +704,7 @@ static void record_touch(int32_t x, int32_t y, bool pat) {
 
 // A finger down: she looks at it
 static void touch_press(lv_point_t p, uint32_t now) {
+    last_touch_ms = now;
     fv.gaze = direction_to(p.x, p.y);
     fv.gaze_until = now + REACT_MS;
     fv.gaze_held = true;
@@ -466,6 +719,14 @@ static void touch_tap(lv_point_t p, uint32_t now) {
     fv.taps[2] = now;
     const bool pat = fv.taps[0] != 0 && now - fv.taps[0] < PAT_WINDOW_MS;
     record_touch(p.x, p.y, pat);
+    if (pat) {
+        fv.her_taps = fv.her_taps >= 2 ? fv.her_taps - 2 : 0;   // the two taps before it were the pat's
+        fv.her_pats++;
+    } else {
+        fv.her_taps++;
+    }
+    fv.her_last_touch = now;
+    last_touch_ms = now;
     if (pat) {
         fv.taps[0] = fv.taps[1] = fv.taps[2] = 0;
     }
@@ -488,6 +749,14 @@ static void screen_event_cb(lv_event_t *e) {
 // ---- Her own life: blinking, glancing, the demo ---------------------------------------------------------------
 
 static void blink(void) {
+    if (fv.layered) {
+        const bool twice = esp_random() % 7 == 0;
+        fv.blink_step = 0;
+        fv.blink_steps = twice ? 5 : 3;
+        fv.blink_until = lv_tick_get() + BLINK_MS[fv.blink_step];
+        layers_show(false);
+        return;
+    }
     // Cuts, as a drawn blink: a cross-fade between two drawings of her lids shows both at once
     static const face_step_t BLINK[] = {
         {"half", 0, 40}, {"closed", 0, 70}, {"half", 0, 40},
@@ -509,23 +778,76 @@ static void demo_tick(uint32_t now) {
     if (fv.demo_at % 4 == 0) {
         say(DEMO_LINES[(fv.demo_at / 4) % (sizeof(DEMO_LINES) / sizeof(DEMO_LINES[0]))]);
     } else {
-        fv.expr = &EXPRESSIONS[fv.demo_at % EXPRESSION_COUNT];
+        fv.expr = &fv.exprs[fv.demo_at % fv.expr_count];
+        fv.emotion_until = now + EMOTION_MS;
         show_expression(fv.expr);
     }
     fv.next_demo = now + 3500;
 }
 
 
+static const moment_t *moment_of(const expression_t *e) {
+    for (size_t i = 0; i < sizeof(MOMENTS) / sizeof(MOMENTS[0]); i++) {
+        if (strcmp(MOMENTS[i].name, e->name) == 0) {
+            return &MOMENTS[i];
+        }
+    }
+    return NULL;
+}
+
+
+// The face `e` settles into if it is a moment, else `e`; NULL if a moment settles back to what was before it
+static const expression_t *settled(const expression_t *e) {
+    const moment_t *m = moment_of(e);
+    return m == NULL ? e : m->settle != NULL ? find_expression(m->settle) : NULL;
+}
+
+
+// A face she can rest on: a moment's settled face, or neutral when it has none
+static const expression_t *holdable(const expression_t *e) {
+    const expression_t *h = settled(e);
+    return h != NULL ? h : &fv.exprs[0];
+}
+
+
+// Show an emotion: one she can hold lasts as an emotion; a moment shows for its time, then its settled face is the
+// emotion (or, with none, what she showed before stays)
+static void begin_emotion(const expression_t *e, uint32_t now) {
+    const moment_t *m = moment_of(e);
+    const expression_t *keep = settled(e);
+    if (keep != NULL) {
+        fv.expr = keep;
+        fv.emotion_until = now + EMOTION_MS;
+    }
+    show_expression(e);
+    fv.react_until = m != NULL ? now + m->ms : 0;
+}
+
+
 static void tick_cb(lv_timer_t *t) {
     (void) t;
     const uint32_t now = lv_tick_get();
-    if (!fv.ready) {
+    if (!fv.ready || asleep) {
         return;
     }
 
     if (fv.react_until != 0 && (int32_t) (now - fv.react_until) >= 0) {
         fv.react_until = 0;
-        show_expression(fv.expr);
+        const expression_t *then = fv.react_then;
+        fv.react_then = NULL;
+        if (then != NULL) {
+            begin_emotion(then, now);
+        } else {
+            show_expression(fv.expr);
+        }
+    }
+    // An emotion fades back to her mood, once she has finished speaking
+    if (fv.emotion_until != 0 && !fv.typing && !fv.bubble_shown && (int32_t) (now - fv.emotion_until) >= 0) {
+        fv.emotion_until = 0;
+        fv.expr = fv.mood;
+        if (fv.react_until == 0) {
+            show_expression(fv.expr);
+        }
     }
 
     // Where she looks: told, at a touch, or around by herself now and then
@@ -544,15 +866,20 @@ static void tick_cb(lv_timer_t *t) {
     // Blinking, unless her eyes are closed already
     if ((int32_t) (now - fv.next_blink) >= 0) {
         fv.next_blink = now + rand_between(2500, 6000);
-        const char *rest = fv.eyeL.rest;
-        if (!fv.moving && strcmp(rest, "happy") != 0 && strcmp(rest, "closed") != 0) {
+        const char *rest = fv.layered ? fv.shown->eyeL : fv.eyeL.rest;
+        if (!fv.moving && strcmp(rest, "happy") != 0 && strcmp(rest, "closed") != 0 && strcmp(rest, "laugh") != 0 &&
+            strcmp(rest, "dizzy") != 0) {
             blink();
         }
     }
 
-    face_part_tick(&fv.eyeL, now);
-    face_part_tick(&fv.eyeR, now);
-    face_part_tick(&fv.mouth, now);
+    if (fv.layered) {
+        layers_tick(now);
+    } else {
+        face_part_tick(&fv.eyeL, now);
+        face_part_tick(&fv.eyeR, now);
+        face_part_tick(&fv.mouth, now);
+    }
     speech_tick(now);
     demo_tick(now);
 }
@@ -621,6 +948,7 @@ static void show_message(const char *message) {
 // Build her face for the screen turned `deg` degrees. LVGL lock held
 static void build(lv_obj_t *screen, int deg) {
     memset(&fv, 0, sizeof(fv));
+    rotation_deg = deg;
     fv.screen = screen;
     fv.orient = (deg == 90 || deg == 270) ? &LANDSCAPE : &PORTRAIT;
     lv_display_set_rotation(lv_display_get_default(), deg == 0 ? LV_DISPLAY_ROTATION_0 :
@@ -631,25 +959,58 @@ static void build(lv_obj_t *screen, int deg) {
     lv_obj_set_scrollable(screen, false);
 
     const orientation_t *o = fv.orient;
+    fv.layered = face_pack_version() == 3;
     const face_image_t *face = face_pack_base(o->face->name), *talk = face_pack_base(o->talk->name);
-    if (face == NULL || talk == NULL || face->dsc.header.w != o->w || face->dsc.header.h != o->h) {
+    char meta[24];
+    snprintf(meta, sizeof(meta), "%s/meta", o->face->name);
+    char talk_meta[24];
+    snprintf(talk_meta, sizeof(talk_meta), "%s/meta", o->talk->name);
+    const bool ok = fv.layered ? face_pack_find(meta) != NULL && face_pack_find(talk_meta) != NULL :
+                    face != NULL && talk != NULL && face->dsc.header.w == o->w && face->dsc.header.h == o->h;
+    if (fv.layered && layers_frame == NULL) {
+        layers_frame = heap_caps_malloc((size_t) o->w * o->h * 2, MALLOC_CAP_SPIRAM);
+    }
+    if (!ok || (fv.layered && layers_frame == NULL)) {
         show_message("No face for this orientation in flash.\nUpload one to /face.");
         ESP_LOGE(TAG, "No face for %d degrees in the face pack", deg);
         return;
     }
+    fv.exprs = EXPRESSIONS;
+    fv.expr_count = EXPRESSION_COUNT;
+    if (fv.layered) {
+        fv.expr_count = load_layered_expressions();
+        fv.exprs = layered_expressions;
+        if (fv.expr_count == 0) {
+            show_message("The face in flash has no expressions.");
+            return;
+        }
+        layers_dsc = (lv_image_dsc_t) {
+            .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = o->w, .h = o->h,
+                       .stride = (uint32_t) o->w * 2},
+            .data_size = (uint32_t) o->w * o->h * 2,
+            .data = (const uint8_t *) layers_frame,
+        };
+    }
 
     fv.base = image(screen);
+    if (fv.layered) {
+        lv_image_set_src(fv.base, &layers_dsc);
+    }
     fv.move = image(screen);
-    lv_image_set_src(fv.move, &talk->dsc);
+    if (!fv.layered) {
+        lv_image_set_src(fv.move, &talk->dsc);
+    }
     lv_image_set_pivot(fv.move, o->w / 2, o->h / 2);
     lv_image_set_antialias(fv.move, false);   // nearest pixel while she moves: smoothing the scale took most of a frame
     lv_obj_set_hidden(fv.move, true);
 
-    fv.expr = fv.shown = &EXPRESSIONS[0];
+    fv.mood = fv.expr = fv.shown = &fv.exprs[0];
     fv.layout = o->face;
-    face_part_create(&fv.eyeL, screen, "eyeL", "open");
-    face_part_create(&fv.eyeR, screen, "eyeR", "open");
-    face_part_create(&fv.mouth, screen, "mouth", "smile");
+    if (!fv.layered) {
+        face_part_create(&fv.eyeL, screen, "eyeL", "open");
+        face_part_create(&fv.eyeR, screen, "eyeR", "open");
+        face_part_create(&fv.mouth, screen, "mouth", "smile");
+    }
     set_layout(o->face);
 
     fv.bubble = lv_obj_create(screen);
@@ -701,11 +1062,103 @@ bool face_view_express(const char *name) {
     if (e == NULL || !fv.ready || !lvgl_port_lock(LOCK_MS)) {
         return false;
     }
-    fv.expr = e;
-    fv.react_until = 0;
-    show_expression(e);
+    fv.react_then = NULL;
+    begin_emotion(e, lv_tick_get());
     lvgl_port_unlock();
     return true;
+}
+
+
+bool face_view_mood(const char *name) {
+    const expression_t *e = find_expression(name);
+    if (e == NULL || !fv.ready || !lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    e = holdable(e);
+    const bool changed = fv.mood != e;
+    fv.mood = e;
+    if (fv.emotion_until == 0 && changed) {
+        fv.expr = e;
+        if (fv.react_until == 0) {
+            show_expression(e);
+        }
+    }
+    lvgl_port_unlock();
+    return true;
+}
+
+
+void face_view_settle(void) {
+    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
+        return;
+    }
+    fv.emotion_until = 0;
+    if (fv.expr != fv.mood) {
+        fv.expr = fv.mood;
+        if (fv.react_until == 0) {
+            show_expression(fv.expr);
+        }
+    }
+    lvgl_port_unlock();
+}
+
+
+bool face_view_react(const char *name, uint32_t ms, const char *then) {
+    const expression_t *e = find_expression(name);
+    const expression_t *t = then != NULL ? find_expression(then) : NULL;
+    if (e == NULL || !fv.ready || asleep || !lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    fv.react_then = t;
+    show_expression(e);
+    fv.react_until = lv_tick_get() + ms;
+    lvgl_port_unlock();
+    return true;
+}
+
+
+void face_view_motion(float ax, float hang) {
+    motion_ax = ax;
+    motion_hang = hang;
+}
+
+
+void face_view_nudge(float vx) {
+    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
+        return;
+    }
+    fv.hair_v += vx;
+    lvgl_port_unlock();
+}
+
+
+void face_view_sleep(bool sleep) {
+    if (fv.screen == NULL || sleep == asleep || !lvgl_port_lock(LOCK_MS)) {
+        return;
+    }
+    asleep = sleep;
+    set_display_brightness(&io_handle, sleep ? 0 : DISPLAY_BRIGHTNESS_PCT);
+    if (!sleep && fv.ready) {
+        // She wakes with heavy eyes, then blinks
+        const expression_t *e = find_expression("sleepy");
+        if (e != NULL) {
+            show_expression(e);
+            fv.react_until = lv_tick_get() + 1500;
+            fv.react_then = NULL;
+        }
+        fv.next_blink = lv_tick_get() + 1600;
+    }
+    lvgl_port_unlock();
+}
+
+
+int face_view_rotation(void) {
+    return rotation_deg;
+}
+
+
+uint32_t face_view_touch_ago_ms(void) {
+    return last_touch_ms == 0 ? UINT32_MAX : lv_tick_get() - last_touch_ms;
 }
 
 
@@ -789,6 +1242,20 @@ bool face_view_touch(int32_t x, int32_t y, bool tap) {
 }
 
 
+void face_view_take_touch_counts(unsigned *taps, unsigned *pats, uint32_t *last_ago_ms) {
+    *taps = *pats = 0;
+    *last_ago_ms = 0;
+    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
+        return;
+    }
+    *taps = fv.her_taps;
+    *pats = fv.her_pats;
+    *last_ago_ms = lv_tick_get() - fv.her_last_touch;
+    fv.her_taps = fv.her_pats = 0;
+    lvgl_port_unlock();
+}
+
+
 size_t face_view_take_touches(char *buf, size_t size) {
     size_t n = snprintf(buf, size, "[");
     if (lvgl_port_lock(LOCK_MS)) {
@@ -814,9 +1281,9 @@ size_t face_view_status(char *buf, size_t size) {
     size_t n = 0;
     if (lvgl_port_lock(LOCK_MS)) {
         n = snprintf(buf, size,
-                     "{\"face\":true,\"orientation\":\"%s\",\"expression\":\"%s\",\"shown\":\"%s\",\"gaze\":\"%s\",\"layout\":\"%s\","
+                     "{\"face\":true,\"asleep\":%s,\"orientation\":\"%s\",\"mood\":\"%s\",\"expression\":\"%s\",\"shown\":\"%s\",\"gaze\":\"%s\",\"layout\":\"%s\","
                      "\"moving\":%s,\"talking\":%s,\"bubble\":%s,\"demo\":%s}",
-                     fv.orient == &LANDSCAPE ? "landscape" : "portrait", fv.expr->name, fv.shown->name, fv.gaze ? fv.gaze : "centre", fv.layout->name,
+                     asleep ? "true" : "false", fv.orient == &LANDSCAPE ? "landscape" : "portrait", fv.mood->name, fv.expr->name, fv.shown->name, fv.gaze ? fv.gaze : "centre", fv.layout->name,
                      fv.moving ? "true" : "false", fv.typing ? "true" : "false", fv.bubble_shown ? "true" : "false",
                      fv.demo ? "true" : "false");
         lvgl_port_unlock();

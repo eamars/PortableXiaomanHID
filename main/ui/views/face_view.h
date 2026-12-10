@@ -13,8 +13,35 @@
 // Build the view on the screen, turned as the remote control last set it. With no face in flash it says so
 void face_view_create(lv_obj_t *screen);
 
-// Expressions: neutral, happy, laugh, wink, shy, surprised, thinking, sad, pout, sleepy. False if unknown
+// An emotion: neutral, smile, happy, laugh, wink, shy, surprised, thinking, sad, pout, sleepy, dizzy. It shows for
+// 20 s, or while she speaks and 20 s after, then her face goes back to her mood. A moment (happy with closed eyes,
+// laugh, wink, surprised, dizzy) shows for a second or two and settles first. False if unknown
 bool face_view_express(const char *name);
+
+// Her mood's expression, which her face rests on (ADR-004)
+bool face_view_mood(const char *name);
+
+// End the emotion shown now: her face goes back to her mood
+void face_view_settle(void);
+
+// A reaction of her body (ADR-004): `name` for `ms`, then the emotion `then` (or NULL: back to what she showed)
+bool face_view_react(const char *name, uint32_t ms, const char *then);
+
+// The motion her body feels, across the screen (to the right): its acceleration without gravity (m/s²) and gravity's
+// share. Her bangs swing with it. Any task, no lock: the latest values are used
+void face_view_motion(float ax, float hang);
+
+// Push her bangs across as if moved (px/s), to see them swing without moving the unit
+void face_view_nudge(float vx);
+
+// Asleep: the screen dark and her face still; awake: the screen lit, her eyes heavy for a moment
+void face_view_sleep(bool asleep);
+
+// How the screen is turned now: 0, 90, 180 or 270
+int face_view_rotation(void);
+
+// Milliseconds since a finger last touched the screen (UINT32_MAX if never)
+uint32_t face_view_touch_ago_ms(void);
 
 // Look somewhere (left, right, up, down, or at you: centre) for hold_ms, then look around by herself again.
 // False if the direction is unknown
@@ -34,6 +61,10 @@ void face_view_stop(const char *message);
 
 // The touches since the previous call, as a JSON array of {"x","y","ms","kind"} (kind: tap, pat); returns its length
 size_t face_view_take_touches(char *buf, size_t size);
+
+// The taps and pats since the previous call, and how long ago the last one was, for her harness (kept apart from
+// face_view_take_touches, which the remote control empties)
+void face_view_take_touch_counts(unsigned *taps, unsigned *pats, uint32_t *last_ago_ms);
 
 // A touch from the remote control, as the touch screen gives one: a finger down at (x, y) on the screen as she is
 // drawn (she looks at it), or a tap (she reacts)

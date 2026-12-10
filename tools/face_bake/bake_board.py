@@ -22,7 +22,7 @@ import struct
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from bake import CHARACTERS, FEATHER, REFERENCE, SCALE, STATES, eyes, part_mask, picture
 
@@ -124,6 +124,141 @@ def bake(name, preview):
     print(f"{name}: {len(out) / 1024 / 1024:.2f} MB in {path}")
 
 
+# ---- A character with a layer set (make_layers.py): her layers, which the board composes -------------------------
+
+FORMAT_TEXT = 2
+BACK = {"back_hair", "neck", "topwear", "neckwear", "objects", "ears", "earwear"}
+
+
+def eye_frame(spec):
+    """Where her eyes are on her layer set, as eyes() gives it for a face.json: the middle between them, their distance."""
+    L = spec["layers"]
+    (a0, a1, aw, ah), (b0, b1, bw, bh) = L["eyelash_calm_L"], L["eyelash_calm_R"]
+    left, right = np.array([a0 + aw / 2, a1 + ah / 2]), np.array([b0 + bw / 2, b1 + bh / 2])
+    return (left + right) / 2, np.linalg.norm(right - left)
+
+
+def bake_layers(name, preview):
+    """Pack version 3: per layout, each layer at the panel's scale (RGB565 then A8), with its depth for the turn (the
+    board composes her picture for the move between layouts too); where her eyes are and how far a full turn
+    moves a layer (`<layout>/meta`); and her expressions as states of the layers (`expressions`). A layer may reach past
+    the panel's edge by what a turn can move it, so x and y are signed."""
+    folder = CHARACTERS / name / "layers"
+    spec = json.loads((folder / "layers.json").read_text(encoding="utf-8"))
+    reference = json.loads((CHARACTERS / REFERENCE / "face.json").read_text(encoding="utf-8"))
+    ref_mid, ref_dist = eyes(reference)
+    mid, dist = eye_frame(spec)
+    f = SCALE * ref_dist / dist                          # layer-set pixels to canvas pixels
+    off = ref_mid * SCALE - mid * f
+    depth_of = lambda key: spec["depth"].get(next((p for p in sorted(spec["depth"], key=len, reverse=True)
+                                                   if key == p or key.startswith(p + "_")), ""), 0)
+    order = {p: i for i, p in enumerate(spec["order"])}
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    images = []                                          # (name, x, y, w, h, format, depth, bytes)
+    for layout, L in LAYOUTS.items():
+        k = f * L["s"]
+        size = L["panel"]
+        t = (off - np.array([L["cx"], L["cy"]])) * L["s"] + np.array(size) / 2
+        turn = spec["turn_px"] * k
+        margin = int(np.ceil(turn)) + 2
+        scaled = {}                                      # key: (x, y, RGBA) at the panel's scale, cut to the panel
+        for key, (x, y, w, h) in spec["layers"].items():
+            img = Image.open(folder / f"{key}.png").convert("RGBA")
+            x0, y0 = x * k + t[0], y * k + t[1]
+            # Scaled on its own pixel grid: its place rounded to whole panel pixels first, so layers keep lining up
+            px, py = int(np.floor(x0)), int(np.floor(y0))
+            sw, sh = int(np.ceil(x0 + w * k)) - px, int(np.ceil(y0 + h * k)) - py
+            a = np.asarray(img.resize((sw, sh), Image.LANCZOS))
+            cx0, cy0 = max(px, -margin), max(py, -margin)
+            cx1, cy1 = min(px + sw, size[0] + margin), min(py + sh, size[1] + margin)
+            if cx1 > cx0 and cy1 > cy0:
+                scaled[key] = (cx0, cy0, a[cy0 - py:cy1 - py, cx0 - px:cx1 - px])
+
+        # Everything behind her face as one opaque picture: at the panel's scale a turn moves these parts by under
+        # 2 px, so they move together, by the back hair's depth
+        back = [k_ for k_ in spec["order"] if k_ in BACK and k_ in scaled]
+        x0 = min(scaled[k_][0] for k_ in back); y0 = min(scaled[k_][1] for k_ in back)
+        x1 = max(scaled[k_][0] + scaled[k_][2].shape[1] for k_ in back)
+        y1 = max(scaled[k_][1] + scaled[k_][2].shape[0] for k_ in back)
+        canvas = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 255))
+        for k_ in back:
+            bx, by, a = scaled.pop(k_)
+            canvas.alpha_composite(Image.fromarray(a), (bx - x0, by - y0))
+        images.append((f"{layout}/back", x0, y0, x1 - x0, y1 - y0, FORMAT_RGB565, int(spec["depth"]["back_hair"] * 1000),
+                       rgb565(np.asarray(canvas)[..., :3]).astype("<u2").tobytes()))
+
+        # A face state other than calm (a blush) only where it differs from her calm face, drawn over it
+        for key in [k_ for k_ in scaled if k_.startswith("face_")]:
+            def on_panel(entry):
+                c = np.zeros((size[1] + 2 * margin, size[0] + 2 * margin, 4), np.uint8)
+                ex, ey, ea = entry
+                c[ey + margin:ey + margin + ea.shape[0], ex + margin:ex + margin + ea.shape[1]] = ea
+                return c
+            # Each seed's skin comes out of see-through a few levels off the calm one everywhere, so the state is
+            # kept only where it differs clearly (the blush), fading out where it differs a little
+            fa, ca = on_panel(scaled[key]), on_panel(scaled["face"])
+            d = np.abs(fa[..., :3].astype(int) - ca[..., :3].astype(int)).max(axis=2)
+            m = np.clip((d - 8) / 16, 0, 1)
+            m = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2))) / 255
+            fa = fa.copy()
+            fa[..., 3] = (fa[..., 3] * m).astype(np.uint8)
+            ys, xs = np.nonzero(fa[..., 3] > 2)
+            scaled[key] = (xs.min() - margin, ys.min() - margin, fa[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
+
+        sheet = Image.new("RGB", size) if preview else None
+        for key, (cx0, cy0, a) in sorted(scaled.items(), key=lambda kv: order.get(kv[0].split("_")[0], 99)):
+            ys, xs = np.nonzero(a[..., 3] > 2)
+            if not len(xs):
+                continue
+            a = a[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            cx0, cy0 = cx0 + xs.min(), cy0 + ys.min()
+            alpha = a[..., 3].copy()
+            alpha[alpha <= 2] = 0
+            images.append((f"{layout}/{key}", int(cx0), int(cy0), a.shape[1], a.shape[0], FORMAT_RGB565A8,
+                           int(round(depth_of(key) * 1000)),
+                           rgb565(a[..., :3]).astype("<u2").tobytes() + alpha.tobytes()))
+            if sheet is not None and (key.endswith("_calm_L") or key.endswith("_calm_R") or "_" not in key):
+                ImageDraw.Draw(sheet).rectangle((cx0, cy0, cx0 + a.shape[1] - 1, cy0 + a.shape[0] - 1), outline=(255, 0, 0))
+        L_ = spec["layers"]
+        ex = np.mean([(L_[s][0] + L_[s][2] / 2) for s in ("eyelash_calm_L", "eyelash_calm_R")]) * k + t[0]
+        ey = np.mean([(L_[s][1] + L_[s][3] / 2) for s in ("eyelash_calm_L", "eyelash_calm_R")]) * k + t[1]
+        meta = f"turn {turn:.2f}\neyes {ex:.0f} {ey:.0f}\n".encode()
+        images.append((f"{layout}/meta", 0, 0, 0, 0, FORMAT_TEXT, 0, meta))
+        if sheet is not None:
+            sheet.save(OUT / f"{name}_{layout}.png")
+    lines = []
+    for ename, e in spec["expressions"].items():
+        lines.append(f"{ename} {e['eyeL']} {e['eyeR']} {e['brows']} {e['mouth']} {e['face']} {1 if ename == 'neutral' else 0}")
+    images.append(("expressions", 0, 0, 0, 0, FORMAT_TEXT, 0, ("\n".join(lines) + "\n").encode()))
+
+    head = struct.pack("<4sII", b"XFAC", 3, len(images))
+    entry = struct.Struct("<32shhHHHhII")
+    at = len(head) + entry.size * len(images)
+    entries, blobs = [], []
+    for img_name, x, y, w, h, fmt, depth, data in images:
+        assert len(img_name) < 32, img_name
+        at = (at + 3) & ~3
+        entries.append(entry.pack(img_name.encode(), x, y, w, h, fmt, depth, at, len(data)))
+        blobs.append((at, data))
+        at += len(data)
+    out = bytearray(at)
+    out[:len(head)] = head
+    out[len(head):len(head) + entry.size * len(images)] = b"".join(entries)
+    for at, data in blobs:
+        out[at:at + len(data)] = data
+    path = OUT / f"{name}.bin"
+    path.write_bytes(out)
+    for layout in LAYOUTS:
+        n = [i for i in images if i[0].startswith(layout + "/")]
+        print(f"{name} {layout}: {len(n)} images, {sum(len(i[7]) for i in n) / 1024:.0f} KB")
+    print(f"{name}: {len(out) / 1024 / 1024:.2f} MB in {path}")
+
+
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    bake(args[0] if args else REFERENCE, "--preview" in sys.argv)
+    who = args[0] if args else REFERENCE
+    if (CHARACTERS / who / "layers" / "layers.json").exists():
+        bake_layers(who, "--preview" in sys.argv)
+    else:
+        bake(who, "--preview" in sys.argv)

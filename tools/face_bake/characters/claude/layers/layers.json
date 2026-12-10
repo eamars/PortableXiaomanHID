@@ -1,0 +1,739 @@
+{
+ "size": [
+  1026,
+  1280
+ ],
+ "order": [
+  "back_hair",
+  "neck",
+  "topwear",
+  "neckwear",
+  "objects",
+  "ears",
+  "earwear",
+  "face",
+  "nose",
+  "eyewhite",
+  "iris",
+  "eyelash",
+  "brow",
+  "mouth",
+  "front_hair",
+  "headwear"
+ ],
+ "turn_px": 16,
+ "depth": {
+  "back_hair": -0.35,
+  "ears": -0.25,
+  "earwear": -0.25,
+  "headwear": 0.1,
+  "face": 0.3,
+  "front_hair": 0.55,
+  "eyewhite": 0.8,
+  "iris": 0.8,
+  "eyelash": 0.8,
+  "brow": 0.75,
+  "mouth": 0.75,
+  "nose": 1.0
+ },
+ "layers": {
+  "back_hair": [
+   0,
+   2,
+   1026,
+   1278
+  ],
+  "neck": [
+   461,
+   459,
+   166,
+   214
+  ],
+  "topwear": [
+   17,
+   566,
+   1009,
+   714
+  ],
+  "face": [
+   343,
+   113,
+   345,
+   462
+  ],
+  "ears": [
+   333,
+   320,
+   409,
+   153
+  ],
+  "front_hair": [
+   283,
+   35,
+   513,
+   1245
+  ],
+  "headwear": [
+   655,
+   95,
+   169,
+   553
+  ],
+  "nose": [
+   478,
+   375,
+   81,
+   89
+  ],
+  "eyewhite_calm_L": [
+   378,
+   370,
+   95,
+   39
+  ],
+  "eyewhite_calm_R": [
+   565,
+   348,
+   89,
+   40
+  ],
+  "eyelash_calm_L": [
+   349,
+   354,
+   128,
+   58
+  ],
+  "eyelash_calm_R": [
+   554,
+   334,
+   124,
+   57
+  ],
+  "brow_calm_L": [
+   366,
+   323,
+   100,
+   17
+  ],
+  "brow_calm_R": [
+   541,
+   305,
+   112,
+   18
+  ],
+  "mouth_calm": [
+   502,
+   488,
+   59,
+   24
+  ],
+  "eyelash_happy_L": [
+   373,
+   374,
+   103,
+   44
+  ],
+  "eyelash_happy_R": [
+   559,
+   347,
+   108,
+   43
+  ],
+  "brow_happy_L": [
+   363,
+   322,
+   103,
+   22
+  ],
+  "brow_happy_R": [
+   543,
+   302,
+   115,
+   16
+  ],
+  "mouth_happy": [
+   475,
+   464,
+   113,
+   63
+  ],
+  "eyelash_laugh_L": [
+   367,
+   361,
+   111,
+   48
+  ],
+  "eyelash_laugh_R": [
+   554,
+   341,
+   112,
+   42
+  ],
+  "brow_laugh_L": [
+   365,
+   319,
+   102,
+   25
+  ],
+  "brow_laugh_R": [
+   542,
+   302,
+   114,
+   17
+  ],
+  "mouth_laugh": [
+   463,
+   449,
+   136,
+   97
+  ],
+  "eyewhite_surprised_L": [
+   384,
+   340,
+   81,
+   75
+  ],
+  "eyewhite_surprised_R": [
+   566,
+   319,
+   85,
+   74
+  ],
+  "eyelash_surprised_L": [
+   348,
+   321,
+   122,
+   97
+  ],
+  "eyelash_surprised_R": [
+   553,
+   300,
+   127,
+   95
+  ],
+  "brow_surprised_L": [
+   363,
+   283,
+   93,
+   31
+  ],
+  "brow_surprised_R": [
+   541,
+   260,
+   109,
+   24
+  ],
+  "mouth_surprised": [
+   495,
+   464,
+   65,
+   80
+  ],
+  "eyewhite_sad_L": [
+   380,
+   395,
+   91,
+   36
+  ],
+  "eyewhite_sad_R": [
+   561,
+   377,
+   93,
+   34
+  ],
+  "eyelash_sad_L": [
+   355,
+   383,
+   122,
+   51
+  ],
+  "eyelash_sad_R": [
+   554,
+   365,
+   124,
+   49
+  ],
+  "brow_sad_L": [
+   359,
+   344,
+   114,
+   31
+  ],
+  "brow_sad_R": [
+   536,
+   338,
+   121,
+   12
+  ],
+  "mouth_sad": [
+   495,
+   504,
+   71,
+   35
+  ],
+  "eyelash_closed_L": [
+   364,
+   385,
+   112,
+   34
+  ],
+  "eyelash_closed_R": [
+   557,
+   363,
+   111,
+   32
+  ],
+  "brow_closed_L": [
+   363,
+   323,
+   100,
+   19
+  ],
+  "brow_closed_R": [
+   541,
+   305,
+   113,
+   14
+  ],
+  "eyewhite_sleepy_L": [
+   385,
+   381,
+   86,
+   33
+  ],
+  "eyewhite_sleepy_R": [
+   567,
+   359,
+   86,
+   30
+  ],
+  "eyelash_sleepy_L": [
+   360,
+   366,
+   116,
+   52
+  ],
+  "eyelash_sleepy_R": [
+   556,
+   345,
+   121,
+   47
+  ],
+  "brow_sleepy_L": [
+   365,
+   323,
+   100,
+   19
+  ],
+  "brow_sleepy_R": [
+   542,
+   305,
+   112,
+   13
+  ],
+  "eyewhite_pout_L": [
+   383,
+   377,
+   91,
+   37
+  ],
+  "eyewhite_pout_R": [
+   566,
+   352,
+   89,
+   36
+  ],
+  "eyelash_pout_L": [
+   352,
+   363,
+   130,
+   54
+  ],
+  "eyelash_pout_R": [
+   550,
+   336,
+   128,
+   55
+  ],
+  "brow_pout_L": [
+   367,
+   338,
+   109,
+   31
+  ],
+  "brow_pout_R": [
+   534,
+   304,
+   117,
+   58
+  ],
+  "mouth_pout": [
+   504,
+   477,
+   46,
+   38
+  ],
+  "mouth_talk_a": [
+   494,
+   473,
+   76,
+   62
+  ],
+  "mouth_talk": [
+   502,
+   478,
+   62,
+   48
+  ],
+  "face_shy": [
+   324,
+   105,
+   373,
+   470
+  ],
+  "nose_shy": [
+   464,
+   375,
+   105,
+   90
+  ],
+  "eyewhite_shy_L": [
+   381,
+   369,
+   91,
+   47
+  ],
+  "eyewhite_shy_R": [
+   567,
+   345,
+   90,
+   45
+  ],
+  "eyelash_shy_L": [
+   350,
+   353,
+   128,
+   65
+  ],
+  "eyelash_shy_R": [
+   556,
+   331,
+   121,
+   60
+  ],
+  "brow_shy_L": [
+   364,
+   316,
+   100,
+   26
+  ],
+  "brow_shy_R": [
+   534,
+   304,
+   119,
+   11
+  ],
+  "mouth_shy": [
+   494,
+   483,
+   81,
+   35
+  ],
+  "eyewhite_thinking_L": [
+   386,
+   359,
+   82,
+   52
+  ],
+  "eyewhite_thinking_R": [
+   564,
+   325,
+   88,
+   46
+  ],
+  "eyelash_thinking_L": [
+   355,
+   344,
+   125,
+   69
+  ],
+  "eyelash_thinking_R": [
+   550,
+   312,
+   122,
+   61
+  ],
+  "brow_thinking_L": [
+   367,
+   316,
+   100,
+   27
+  ],
+  "brow_thinking_R": [
+   535,
+   281,
+   108,
+   24
+  ],
+  "mouth_thinking": [
+   501,
+   465,
+   68,
+   36
+  ],
+  "eyelash_dizzy_L": [
+   362,
+   377,
+   123,
+   45
+  ],
+  "eyelash_dizzy_R": [
+   555,
+   354,
+   117,
+   37
+  ],
+  "brow_dizzy_L": [
+   372,
+   329,
+   102,
+   27
+  ],
+  "brow_dizzy_R": [
+   538,
+   304,
+   107,
+   33
+  ],
+  "mouth_dizzy": [
+   496,
+   477,
+   82,
+   49
+  ],
+  "eyewhite_smile_L": [
+   385,
+   368,
+   87,
+   44
+  ],
+  "eyewhite_smile_R": [
+   568,
+   344,
+   84,
+   43
+  ],
+  "eyelash_smile_L": [
+   352,
+   352,
+   128,
+   64
+  ],
+  "eyelash_smile_R": [
+   556,
+   330,
+   121,
+   61
+  ],
+  "brow_smile_L": [
+   366,
+   320,
+   98,
+   22
+  ],
+  "brow_smile_R": [
+   542,
+   301,
+   110,
+   16
+  ],
+  "mouth_smile": [
+   486,
+   469,
+   98,
+   43
+  ],
+  "iris_calm_L": [
+   407,
+   343,
+   53,
+   67
+  ],
+  "iris_calm_R": [
+   579,
+   320,
+   53,
+   70
+  ],
+  "iris_surprised_L": [
+   411,
+   349,
+   46,
+   59
+  ],
+  "iris_surprised_R": [
+   580,
+   328,
+   46,
+   59
+  ],
+  "iris_sad_L": [
+   406,
+   361,
+   56,
+   69
+  ],
+  "iris_sad_R": [
+   575,
+   341,
+   55,
+   70
+  ],
+  "iris_sleepy_L": [
+   410,
+   347,
+   52,
+   65
+  ],
+  "iris_sleepy_R": [
+   581,
+   323,
+   52,
+   66
+  ],
+  "iris_pout_L": [
+   411,
+   345,
+   52,
+   66
+  ],
+  "iris_pout_R": [
+   581,
+   321,
+   52,
+   67
+  ],
+  "iris_shy_L": [
+   414,
+   346,
+   53,
+   67
+  ],
+  "iris_shy_R": [
+   587,
+   323,
+   52,
+   67
+  ],
+  "iris_thinking_L": [
+   420,
+   344,
+   46,
+   58
+  ],
+  "iris_thinking_R": [
+   591,
+   313,
+   46,
+   58
+  ],
+  "iris_smile_L": [
+   410,
+   343,
+   52,
+   66
+  ],
+  "iris_smile_R": [
+   582,
+   320,
+   51,
+   66
+  ]
+ },
+ "expressions": {
+  "neutral": {
+   "eyeL": "calm",
+   "eyeR": "calm",
+   "brows": "calm",
+   "mouth": "calm",
+   "face": "calm"
+  },
+  "happy": {
+   "eyeL": "happy",
+   "eyeR": "happy",
+   "brows": "happy",
+   "mouth": "happy",
+   "face": "calm"
+  },
+  "laugh": {
+   "eyeL": "laugh",
+   "eyeR": "laugh",
+   "brows": "laugh",
+   "mouth": "laugh",
+   "face": "calm"
+  },
+  "wink": {
+   "eyeL": "calm",
+   "eyeR": "happy",
+   "brows": "calm",
+   "mouth": "happy",
+   "face": "calm"
+  },
+  "shy": {
+   "eyeL": "shy",
+   "eyeR": "shy",
+   "brows": "shy",
+   "mouth": "shy",
+   "face": "shy"
+  },
+  "surprised": {
+   "eyeL": "surprised",
+   "eyeR": "surprised",
+   "brows": "surprised",
+   "mouth": "surprised",
+   "face": "calm"
+  },
+  "thinking": {
+   "eyeL": "thinking",
+   "eyeR": "thinking",
+   "brows": "thinking",
+   "mouth": "thinking",
+   "face": "calm"
+  },
+  "sad": {
+   "eyeL": "sad",
+   "eyeR": "sad",
+   "brows": "sad",
+   "mouth": "sad",
+   "face": "calm"
+  },
+  "pout": {
+   "eyeL": "pout",
+   "eyeR": "pout",
+   "brows": "pout",
+   "mouth": "pout",
+   "face": "calm"
+  },
+  "sleepy": {
+   "eyeL": "sleepy",
+   "eyeR": "sleepy",
+   "brows": "calm",
+   "mouth": "calm",
+   "face": "calm"
+  },
+  "dizzy": {
+   "eyeL": "dizzy",
+   "eyeR": "dizzy",
+   "brows": "dizzy",
+   "mouth": "dizzy",
+   "face": "calm"
+  },
+  "smile": {
+   "eyeL": "smile",
+   "eyeR": "smile",
+   "brows": "smile",
+   "mouth": "smile",
+   "face": "calm"
+  }
+ }
+}

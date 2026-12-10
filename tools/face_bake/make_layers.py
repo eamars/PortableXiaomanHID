@@ -1,0 +1,409 @@
+"""Make a character's layer set: her seed pictures split into layers by see-through, and the parts of each kept.
+
+Her seeds (characters/<name>/seeds/, made by make_seeds.py) are one picture of her in several states, lined up. Each is
+cut to her head and shoulders (`crop` in characters/<name>/seeds/seeds.json), so see-through draws her hair at the
+size of her face, and split into layers: hair, face skin, eye whites, irises, lashes, brows, mouth, clothes. Her layer
+set takes from each seed what that state changes (TAKES): her body, skin and nose from the calm one; the eyes, brows or
+mouth from the others. Expressions are then settings of the layers (EXPRESSIONS), and the irises move under any lids.
+
+Writes characters/<name>/layers/: one PNG per layer, cut to where it shows, and layers.json (where each sits, the
+order they are drawn in, the expressions). A sheet of her expressions built from the set goes to logs/layers_<name>.png.
+
+usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_layers.py <name> [state ...]
+Splits the seeds not split yet (name states to split them again), then builds the set. Splitting needs see-through
+(github.com/shitagaki-lab/see-through) installed beside this repository, or where SEE_THROUGH says, with its own Python
+in its venv folder; about 1.5 minutes a seed on a GPU with 16 GB free (CUDA_VISIBLE_DEVICES picks the GPU). It first
+asks the image service to free its GPU memory.
+"""
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import urllib.request
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+HERE = pathlib.Path(__file__).parent
+REPO = HERE.parents[1]
+CHARACTERS = HERE / "characters"
+SEE_THROUGH = pathlib.Path(os.environ.get("SEE_THROUGH", REPO.parent / "see-through"))
+SERVICE = "http://127.0.0.1:8191"
+SEED = 42
+TRIES = 3            # splits of a seed at most, until it has every part it must give
+ALPHA_FLOOR = 16     # see-through leaves faint alpha over the whole frame; below this a pixel is not part of the layer
+
+EYE = ["eyewhite", "irides", "eyelash"]
+OPEN = EYE + ["eyebrow"]          # a seed with open eyes
+SHUT = ["eyelash", "eyebrow"]     # a seed with closed eyes: the lashes are the closed lids
+BODY = ["back hair", "neck", "topwear", "neckwear", "objects", "face", "ears", "earwear", "front hair", "headwear"]
+
+# What each seed gives the set: its eyes ("eyes": open or shut), brows, mouth, and face skin (a blush).
+TAKES = {
+    "calm": {"eyes": "open", "mouth": True, "face": True, "body": True},
+    "happy": {"eyes": "shut", "mouth": True},
+    "laugh": {"eyes": "shut", "mouth": True},
+    "surprised": {"eyes": "open", "mouth": True},
+    "sad": {"eyes": "open", "mouth": True},
+    "closed": {"eyes": "shut"},
+    "sleepy": {"eyes": "open"},
+    "pout": {"eyes": "open", "mouth": True},
+    "talk_a": {"mouth": True},
+    "talk": {"mouth": True},
+    "shy": {"eyes": "open", "mouth": True, "face": True},
+    "thinking": {"eyes": "open", "mouth": True},
+    "dizzy": {"eyes": "shut", "mouth": True},
+    "smile": {"eyes": "open", "mouth": True},
+}
+# A small turn of her head, drawn by moving each layer by its depth: what is nearer the viewer moves further, the back
+# of her head moves the other way (as Live2D draws a small head angle). The share of TURN_PX each part moves for a full
+# turn; a state's "turn" is [across, up-down], each from -1 to 1. Larger turns are the turret's.
+TURN_PX = 16
+DEPTH = {"back_hair": -0.35, "ears": -0.25, "earwear": -0.25, "headwear": 0.1, "face": 0.3, "front_hair": 0.55,
+         "eyewhite": 0.8, "iris": 0.8, "eyelash": 0.8, "brow": 0.75, "mouth": 0.75, "nose": 1.0}
+IRIS = "surprised"   # whose irises are whole (wide eyes), to move under every other seed's lids
+
+# Each of her expressions as the state of each part. "gaze" moves the irises, as a share of the eye's width and height.
+EXPRESSIONS = {
+    "neutral": {"eyeL": "calm", "eyeR": "calm", "brows": "calm", "mouth": "calm", "face": "calm"},
+    "happy": {"eyeL": "happy", "eyeR": "happy", "brows": "happy", "mouth": "happy", "face": "calm"},
+    "laugh": {"eyeL": "laugh", "eyeR": "laugh", "brows": "laugh", "mouth": "laugh", "face": "calm"},
+    "wink": {"eyeL": "calm", "eyeR": "happy", "brows": "calm", "mouth": "happy", "face": "calm"},
+    "shy": {"eyeL": "shy", "eyeR": "shy", "brows": "shy", "mouth": "shy", "face": "shy"},
+    "surprised": {"eyeL": "surprised", "eyeR": "surprised", "brows": "surprised", "mouth": "surprised", "face": "calm"},
+    "thinking": {"eyeL": "thinking", "eyeR": "thinking", "brows": "thinking", "mouth": "thinking", "face": "calm"},
+    "sad": {"eyeL": "sad", "eyeR": "sad", "brows": "sad", "mouth": "sad", "face": "calm"},
+    "pout": {"eyeL": "pout", "eyeR": "pout", "brows": "pout", "mouth": "pout", "face": "calm"},
+    "sleepy": {"eyeL": "sleepy", "eyeR": "sleepy", "brows": "calm", "mouth": "calm", "face": "calm"},
+    "dizzy": {"eyeL": "dizzy", "eyeR": "dizzy", "brows": "dizzy", "mouth": "dizzy", "face": "calm"},
+    "smile": {"eyeL": "smile", "eyeR": "smile", "brows": "smile", "mouth": "smile", "face": "calm"},
+}
+# More states for the sheet: a blink, gaze, the mouths of speech.
+SHEET = {
+    "blink": {**EXPRESSIONS["neutral"], "eyeL": "closed", "eyeR": "closed", "brows": "closed"},
+    "look left": {**EXPRESSIONS["neutral"], "gaze": [-0.2, 0], "turn": [-1, 0]},
+    "look right": {**EXPRESSIONS["neutral"], "gaze": [0.2, 0], "turn": [1, 0]},
+    "look up": {**EXPRESSIONS["neutral"], "gaze": [0, -0.15], "turn": [0, -1]},
+    "look down": {**EXPRESSIONS["neutral"], "gaze": [0, 0.12], "turn": [0, 1]},
+    "talk": {**EXPRESSIONS["neutral"], "mouth": "talk"},
+    "talk a": {**EXPRESSIONS["neutral"], "mouth": "talk_a"},
+    "thinking, turned": {**EXPRESSIONS["thinking"], "turn": [0.7, -0.5]},
+}
+
+
+def required(take):
+    parts = (OPEN if take.get("eyes") == "open" else SHUT if take.get("eyes") else [])
+    return parts + (["mouth"] if take.get("mouth") else []) + (["face", "back hair", "front hair"] if take.get("body") else [])
+
+
+def load(path):
+    """A layer with see-through's faint alpha cleared."""
+    a = np.asarray(Image.open(path).convert("RGBA")).copy()
+    a[..., 3] = np.where(a[..., 3] >= ALPHA_FLOOR, a[..., 3], 0)
+    return a
+
+
+def box_mean(a, r):
+    """Each pixel's sum over the square of radius r around it (an integral image)."""
+    pad = np.pad(a, ((r + 1, r), (r + 1, r)) + ((0, 0),) * (a.ndim - 2))
+    c = pad.cumsum(0).cumsum(1)
+    h, w = a.shape[:2]
+    return c[2 * r + 1:2 * r + 1 + h, 2 * r + 1:2 * r + 1 + w] - c[:h, 2 * r + 1:2 * r + 1 + w] \
+        - c[2 * r + 1:2 * r + 1 + h, :w] + c[:h, :w]
+
+
+def push_pull(rgb, weight):
+    """Fill where weight is 0 from the pixels around, smoothly: average down to coarser sizes, then fill back up."""
+    if min(weight.shape) <= 2 or weight.min() > 0:
+        return rgb
+    h, w = weight.shape
+    hp, wp = h + h % 2, w + w % 2
+    wpad = np.pad(weight, ((0, hp - h), (0, wp - w)))
+    rpad = np.pad(rgb * weight[..., None], ((0, hp - h), (0, wp - w), (0, 0)))
+    wd = wpad.reshape(hp // 2, 2, wp // 2, 2).sum((1, 3))
+    rd = rpad.reshape(hp // 2, 2, wp // 2, 2, 3).sum((1, 3)) / np.maximum(wd, 1e-6)[..., None]
+    coarse = push_pull(rd, np.minimum(wd, 1))
+    up = coarse.repeat(2, 0).repeat(2, 1)[:h, :w]
+    up = box_mean(up, 1) / 9.0
+    known = weight[..., None]
+    return rgb * known + up * (1 - known)
+
+
+def under_hair(skin, hair):
+    """Her skin under her front hair, painted from the skin around it. see-through's face layer keeps bits of the
+    strands where the hair covered it, and when the hair swings or her head turns they show on her forehead."""
+    skin = skin.copy()
+    hidden = (hair[..., 3] > 20) & (skin[..., 3] > 0)
+    hidden = box_mean(hidden.astype(np.float32), 2) > 0          # and a little around it, the strands' soft edges
+    hidden &= skin[..., 3] > 0
+    seen = ((skin[..., 3] > 128) & ~hidden).astype(np.float32)
+    filled = push_pull(skin[..., :3].astype(np.float32), seen)
+    skin[hidden, :3] = np.clip(filled[hidden], 0, 255).astype(np.uint8)
+    return skin
+
+
+def shows(a, least=40):
+    return int((a[..., 3] > 128).sum()) >= least
+
+
+def split(name, states):
+    """see-through on the seeds' crops, into logs/layers/<name>/split/<state>/; a seed missing a part it must give is
+    split again with the next seed."""
+    seeds = CHARACTERS / name / "seeds"
+    crop = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))["crop"]
+    work = REPO / "logs" / "layers" / name
+    (work / "crops").mkdir(parents=True, exist_ok=True)
+    try:
+        req = urllib.request.Request(SERVICE + "/free", data=b'{"unload_models":true,"free_memory":true}',
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=30).read()
+    except OSError:
+        pass        # the image service is not running: its memory is free already
+    todo = list(states)
+    for t in range(TRIES):
+        if not todo:
+            break
+        pictures = []
+        for s in todo:
+            p = work / "crops" / f"{s}.png"
+            Image.open(seeds / f"{s}.png").convert("RGB").crop(crop).save(p)
+            pictures.append(str(p))
+        python = SEE_THROUGH / "venv" / "Scripts" / "python.exe"
+        subprocess.run([str(python), str(HERE / "see_through_split.py"), str(SEE_THROUGH), str(work / "split"),
+                        str(SEED + t), *pictures], check=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        missing = {s: [p for p in required(TAKES[s]) if not (work / "split" / s / f"{p}.png").exists()
+                       or not shows(load(work / "split" / s / f"{p}.png"))] for s in todo}
+        for s, parts in missing.items():
+            if parts:
+                print(f"{s}: no {', '.join(parts)} (split {t + 1})")
+        todo = [s for s, parts in missing.items() if parts]
+    for s in todo:
+        print(f"{s}: still missing parts after {TRIES} splits; the set goes without them")
+
+
+def halves(a, cx):
+    """A layer of both eyes (or brows) as the left one and the right one, as seen, split at the face's middle."""
+    left, right = a.copy(), a.copy()
+    left[:, cx:, 3] = 0
+    right[:, :cx, 3] = 0
+    return {"L": left, "R": right}
+
+
+def cut(src, layer, grow=4, soft=2):
+    """The seed's own pixels where a layer is, its outline grown by `grow` px with a soft edge. see-through redraws a
+    mouth with a pale rim, and a closed one as pale lips; the seed's own mouth, on the seed's own skin around it, has
+    neither."""
+    m = Image.fromarray(((layer[..., 3] > 128) * 255).astype(np.uint8))
+    m = m.filter(ImageFilter.MaxFilter(2 * grow + 1)).filter(ImageFilter.GaussianBlur(soft))
+    out = src.copy()
+    out[..., 3] = np.asarray(m)
+    return out
+
+
+def nose(src, face, nose_layer):
+    """Her nose from her seed picture: its line and highlights, where the picture differs from the face skin layer,
+    inside an oval round see-through's nose layer. see-through's nose layer redraws the highlights as outlined shapes,
+    and the face skin under it has no nose; the seed's skin around the nose is a little lighter than the face layer's,
+    so only what differs from the skin is taken."""
+    a = nose_layer[..., 3] > 128
+    ys, xs = np.nonzero(a)
+    if not len(xs):
+        return None
+    cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+    rx, ry = (xs.max() - xs.min()) * 0.9 + 12, (ys.max() - ys.min()) * 0.9 + 12
+    yy, xx = np.mgrid[:src.shape[0], :src.shape[1]]
+    inside = ((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2 < 1
+    differs = np.abs(src[..., :3].astype(int) - face[..., :3].astype(int)).max(axis=2) > 14
+    m = Image.fromarray(((differs & inside & (face[..., 3] > 128)) * 255).astype(np.uint8))
+    m = m.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(1.5))
+    out = src.copy()
+    out[..., 3] = np.asarray(m)
+    return out
+
+
+def fill_iris(own, whole):
+    """A state's iris made whole: her own iris, its top (which the upper lid hides) filled from the whole one, scaled to
+    her iris's width and set on its bottom. The whole irises are drawn wide-eyed, smaller and lighter than hers, so what
+    shows of the iris stays hers; the fill shows only when her eyes move. A state with no iris of its own takes the
+    whole one."""
+    if not (own[..., 3] > 128).any():
+        return whole
+    ry, rx = np.nonzero(own[..., 3] > 128)
+    wy, wx = np.nonzero(whole[..., 3] > 128)
+    cut = Image.fromarray(whole[wy.min():wy.max() + 1, wx.min():wx.max() + 1])
+    k = (rx.max() - rx.min() + 1) / cut.width
+    cut = cut.resize((max(1, round(cut.width * k)), max(1, round(cut.height * k))), Image.LANCZOS)
+    filled = Image.new("RGBA", (own.shape[1], own.shape[0]))
+    filled.alpha_composite(cut, (int(round((rx.min() + rx.max()) / 2 - cut.width / 2)), int(ry.max() + 1 - cut.height)))
+    filled.alpha_composite(Image.fromarray(own))
+    return np.asarray(filled)
+
+
+def build(name):
+    work = REPO / "logs" / "layers" / name / "split"
+    out = CHARACTERS / name / "layers"
+    out.mkdir(exist_ok=True)
+    for f in out.glob("*.png"):
+        f.unlink()
+    calm = work / "calm"
+    frame = np.asarray(Image.open(calm / "src_img.png").convert("RGBA"))
+    ys, xs = np.nonzero(frame[..., 3] > 0)
+    box = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)        # the picture inside see-through's square frame
+    face = load(calm / "face.png")
+    fx = np.nonzero(face[..., 3] > 128)[1]
+    cx = int((fx.min() + fx.max()) / 2)
+
+    layers = {}
+
+    def keep(key, a):
+        a = a[box[1]:box[3], box[0]:box[2]]
+        ys, xs = np.nonzero(a[..., 3])
+        if not len(xs):
+            return
+        x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+        Image.fromarray(a[y0:y1, x0:x1]).save(out / f"{key}.png")
+        layers[key] = [int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
+
+    for part in BODY:
+        # Her body is the same in every seed, but see-through draws some parts on one split and not another (her flower
+        # and bow): each part from the calm seed if it has it, else from the seed where it shows most.
+        found = [load(d / f"{part}.png") for d in [calm] + sorted(work.iterdir()) if (d / f"{part}.png").exists()]
+        found = [a for a in found if shows(a)]
+        if found:
+            chosen = found[0] if shows(load(calm / f"{part}.png")) else max(found, key=lambda a: int((a[..., 3] > 128).sum()))
+            if part == "face":
+                chosen = under_hair(chosen, load(calm / "front hair.png"))
+            keep(part.replace(" ", "_"), chosen)
+    calm_nose = load(calm / "nose.png")
+    n = nose(np.asarray(Image.open(calm / "src_img.png").convert("RGBA")), face, calm_nose)
+    if n is not None:
+        keep("nose", n)
+    irises = {}
+    for state, take in TAKES.items():
+        d = work / state
+        if not d.exists():
+            continue
+        if take.get("face") and state != "calm":
+            # A face state is her skin with its nose: a blush runs over the nose, so the calm nose on it is a pale patch.
+            skin = under_hair(load(d / "face.png"), load(calm / "front hair.png"))
+            keep(f"face_{state}", skin)
+            n = nose(np.asarray(Image.open(d / "src_img.png").convert("RGBA")), skin, calm_nose)
+            if n is not None:
+                keep(f"nose_{state}", n)
+        if take.get("eyes"):
+            for part in (OPEN if take["eyes"] == "open" else SHUT):
+                a = load(d / f"{part}.png")
+                for side, h in halves(a, cx).items():
+                    if part == "irides":
+                        irises[(state, side)] = h
+                    else:
+                        keep(f"{part}_{state}_{side}" if part != "eyebrow" else f"brow_{state}_{side}", h)
+        if take.get("mouth"):
+            keep(f"mouth_{state}", cut(np.asarray(Image.open(d / "src_img.png").convert("RGBA")), load(d / "mouth.png")))
+
+    for (state, side), own in irises.items():
+        whole = irises.get((IRIS, side))
+        if whole is not None:
+            keep(f"iris_{state}_{side}", fill_iris(own, whole))
+
+    # The ears go behind the face: see-through draws the ear her hair hides too, whole, and over the face a piece of
+    # it showed between her strands.
+    order = (["back_hair", "neck", "topwear", "neckwear", "objects", "ears", "earwear", "face", "nose",
+              "eyewhite", "iris", "eyelash", "brow", "mouth", "front_hair", "headwear"])
+    spec = {"size": [int(box[2] - box[0]), int(box[3] - box[1])], "order": order, "turn_px": TURN_PX, "depth": DEPTH,
+            "layers": layers, "expressions": EXPRESSIONS}
+    (out / "layers.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
+    print(f"{len(layers)} layers in {out}")
+    return spec
+
+
+def compose(folder, spec, state, background=(255, 255, 255)):
+    """Her picture in one state, drawn from the layer set as the board would."""
+    W, H = spec["size"]
+    L = spec["layers"]
+
+    def get(key):
+        if key not in L:
+            return None
+        c = np.zeros((H, W, 4), np.uint8)
+        x, y, w, h = L[key]
+        c[y:y + h, x:x + w] = np.asarray(Image.open(folder / f"{key}.png"))
+        return c
+
+    tx, ty = state.get("turn", [0, 0])
+
+    def over(canvas, a, part=None):
+        if a is None:
+            return
+        k = DEPTH.get(part, 0) * TURN_PX
+        dx, dy = int(round(tx * k)), int(round(ty * k * 0.6))
+        canvas.alpha_composite(Image.fromarray(a), (max(dx, 0), max(dy, 0)), (max(-dx, 0), max(-dy, 0)))
+
+    def iris(side, eye):
+        """The state's iris moved by the gaze (a share of the eye white's width and height) and clipped by its eye white."""
+        white, img = get(f"eyewhite_{eye}_{side}"), get(f"iris_{eye}_{side}")
+        if white is None or img is None:
+            return None
+        ey, ex = np.nonzero(white[..., 3] > 128)
+        gx, gy = state.get("gaze", [0, 0])
+        dx, dy = gx * (ex.max() - ex.min()), gy * (ey.max() - ey.min())
+        moved = np.asarray(ImageChops.offset(Image.fromarray(img), int(round(dx)), int(round(dy)))).copy()
+        moved[..., 3] = np.minimum(moved[..., 3], white[..., 3])
+        return moved
+
+    c = Image.new("RGBA", (W, H), (*background, 255))
+    for part in spec["order"]:
+        if part in ("face", "nose"):
+            over(c, get(part) if state["face"] == "calm" else get(f"{part}_{state['face']}"), part)
+        elif part in ("eyewhite", "eyelash"):
+            for side, eye in (("L", state["eyeL"]), ("R", state["eyeR"])):
+                over(c, get(f"{part}_{eye}_{side}"), part)
+        elif part == "iris":
+            for side, eye in (("L", state["eyeL"]), ("R", state["eyeR"])):
+                over(c, iris(side, eye), part)
+        elif part == "brow":
+            for side in "LR":
+                over(c, get(f"brow_{state['brows']}_{side}"), part)
+        elif part == "mouth":
+            over(c, get(f"mouth_{state['mouth']}"), part)
+        else:
+            over(c, get(part), part)
+    return c.convert("RGB")
+
+
+def sheet(name, spec):
+    folder = CHARACTERS / name / "layers"
+    states = {**spec["expressions"], **SHEET}
+    face = spec["layers"]["face"]
+    x, y, w, h = face
+    box = (max(0, x - w // 3), max(0, y - h // 6), min(spec["size"][0], x + w + w // 3), min(spec["size"][1], y + h + h // 8))
+    tw = 300
+    th = round(tw * (box[3] - box[1]) / (box[2] - box[0]))
+    cols = 6
+    rows = -(-len(states) // cols)
+    s = Image.new("RGB", (tw * cols, (th + 18) * rows), "white")
+    d = ImageDraw.Draw(s)
+    for i, (label, st) in enumerate(states.items()):
+        im = compose(folder, spec, st).crop(box).resize((tw, th), Image.LANCZOS)
+        px, py = (i % cols) * tw, (i // cols) * (th + 18)
+        s.paste(im, (px, py + 18))
+        d.text((px + 4, py + 3), label, fill="black")
+    path = REPO / "logs" / f"layers_{name}.png"
+    s.save(path)
+    print(path)
+
+
+def main():
+    name, named = sys.argv[1], sys.argv[2:]
+    work = REPO / "logs" / "layers" / name / "split"
+    seeds = CHARACTERS / name / "seeds"
+    todo = named or [s for s in TAKES if (seeds / f"{s}.png").exists() and not (work / s).exists()]
+    if todo:
+        split(name, todo)
+    sheet(name, build(name))
+
+
+if __name__ == "__main__":
+    main()

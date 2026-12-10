@@ -1,0 +1,330 @@
+#include "face_layers.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "face_pack.h"
+
+#define TAG "FaceLayers"
+
+#define ITEMS_MAX 24
+#define LINE_PX 480                // the screen's longer side, and then some
+#define TURN_Y_SHARE 0.6f           // a nod moves the layers less than a turn: the face is longer than it is wide
+
+// One layer as drawn: its picture, where it is moved to, and the layer whose alpha clips it (an iris by its eye white)
+// A layer can bend: each row moves across by `bend` times its share, which grows from 0 at the layer's top to 1 at
+// her eyes (her bangs hang from her scalp, and their ends swing)
+typedef struct {
+    const face_image_t *img;
+    int16_t dx, dy;
+    int16_t bend;
+    const face_image_t *clip;
+    int16_t clip_dx, clip_dy;
+} item_t;
+
+static struct {
+    char layout[12];
+    uint16_t *frame;
+    int32_t w, h;
+    float turn;                     // px a layer of depth 1 moves for a full turn, on this layout
+    int32_t eyes_x, eyes_y;
+    item_t shown[ITEMS_MAX];
+    int shown_count;
+    bool composed;
+    uint32_t frames, us_sum, us_max, area_sum;
+} fl;
+
+static DRAM_ATTR uint16_t line[LINE_PX];
+
+
+static const face_image_t *layer(const char *key) {
+    char name[48];                  // the pack's names are under 32 bytes; a longer one is simply not found
+    snprintf(name, sizeof(name), "%s/%s", fl.layout, key);
+    return face_pack_find(name);
+}
+
+
+bool face_layers_open(const char *layout, uint16_t *frame, int32_t w, int32_t h) {
+    snprintf(fl.layout, sizeof(fl.layout), "%s", layout);
+    fl.frame = frame;
+    fl.w = w;
+    fl.h = h;
+    fl.composed = false;
+    fl.shown_count = 0;
+    const face_image_t *meta = layer("meta");
+    if (meta == NULL || w > LINE_PX) {
+        return false;
+    }
+    char text[96];
+    const size_t n = meta->dsc.data_size < sizeof(text) - 1 ? meta->dsc.data_size : sizeof(text) - 1;
+    memcpy(text, meta->dsc.data, n);
+    text[n] = '\0';
+    fl.turn = 0;
+    fl.eyes_x = w / 2;
+    fl.eyes_y = h / 3;
+    const char *t = strstr(text, "turn ");
+    const char *e = strstr(text, "eyes ");
+    if (t != NULL) {
+        fl.turn = strtof(t + 5, NULL);
+    }
+    if (e != NULL) {
+        sscanf(e + 5, "%ld %ld", &fl.eyes_x, &fl.eyes_y);
+    }
+    return true;
+}
+
+
+void face_layers_eyes(int32_t *x, int32_t *y) {
+    *x = fl.eyes_x;
+    *y = fl.eyes_y;
+}
+
+
+// A layer, moved by its depth for her head's turn; `bend`: her bangs' swing
+static void add_bent(item_t *items, int *n, const face_image_t *img, const face_layers_state_t *s, int16_t bend) {
+    if (img == NULL || *n >= ITEMS_MAX) {
+        return;
+    }
+    const float d = img->depth / 1000.f * fl.turn;
+    items[(*n)++] = (item_t) {.img = img, .dx = (int16_t) lroundf(s->turn_x * d),
+                              .dy = (int16_t) lroundf(s->turn_y * d * TURN_Y_SHARE), .bend = bend};
+}
+
+
+static void add(item_t *items, int *n, const face_image_t *img, const face_layers_state_t *s) {
+    add_bent(items, n, img, s, 0);
+}
+
+
+// The layers of a state, back to front
+static int items_of(const face_layers_state_t *s, item_t *items) {
+    char key[32];
+    int n = 0;
+    add(items, &n, layer("back"), s);
+    add(items, &n, layer("face"), s);
+    const bool calm = strcmp(s->face, "calm") == 0;
+    if (!calm) {
+        snprintf(key, sizeof(key), "face_%s", s->face);
+        add(items, &n, layer(key), s);
+        snprintf(key, sizeof(key), "nose_%s", s->face);
+    }
+    const face_image_t *nose = calm ? NULL : layer(key);
+    add(items, &n, nose != NULL ? nose : layer("nose"), s);
+
+    const char *eye[2] = {s->eyeL, s->eyeR};
+    const char *side[2] = {"L", "R"};
+    for (int i = 0; i < 2; i++) {
+        snprintf(key, sizeof(key), "eyewhite_%s_%s", eye[i], side[i]);
+        const face_image_t *white = layer(key);
+        add(items, &n, white, s);
+        snprintf(key, sizeof(key), "iris_%s_%s", eye[i], side[i]);
+        const face_image_t *iris = layer(key);
+        if (white != NULL && iris != NULL && n < ITEMS_MAX) {
+            const item_t *w = &items[n - 1];
+            add(items, &n, iris, s);
+            item_t *it = &items[n - 1];
+            it->dx += (int16_t) lroundf(s->gaze_x * white->dsc.header.w);
+            it->dy += (int16_t) lroundf(s->gaze_y * white->dsc.header.h);
+            it->clip = white;
+            it->clip_dx = w->dx;
+            it->clip_dy = w->dy;
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        snprintf(key, sizeof(key), "eyelash_%s_%s", eye[i], side[i]);
+        add(items, &n, layer(key), s);
+    }
+    for (int i = 0; i < 2; i++) {
+        snprintf(key, sizeof(key), "brow_%s_%s", s->brows, side[i]);
+        add(items, &n, layer(key), s);
+    }
+    snprintf(key, sizeof(key), "mouth_%s", s->mouth);
+    add(items, &n, layer(key), s);
+    add_bent(items, &n, layer("front_hair"), s, s->sway_x);
+    add(items, &n, layer("headwear"), s);
+    return n;
+}
+
+
+static void area_of(const item_t *it, lv_area_t *a) {
+    a->x1 = it->img->x + it->dx + LV_MIN(0, it->bend);
+    a->y1 = it->img->y + it->dy;
+    a->x2 = it->img->x + it->dx + (int32_t) it->img->dsc.header.w - 1 + LV_MAX(0, it->bend);
+    a->y2 = a->y1 + (int32_t) it->img->dsc.header.h - 1;
+}
+
+
+// How far row y of a bending layer whose top is at `top` moves, in 1/256 px: none at its top, growing as a hanging
+// strand bends, all of `bend` from her eyes down
+static int32_t bend_at(const item_t *it, int32_t top, int32_t y) {
+    if (it->bend == 0) {
+        return 0;
+    }
+    const int32_t len = fl.eyes_y - top;
+    float share = len > 0 ? (float) (y - top) / (float) len : 1.f;
+    share = share < 0 ? 0 : share > 1 ? 1 : share;
+    return (int32_t) lroundf(it->bend * share * share * 256.f);
+}
+
+
+static void grow(lv_area_t *to, const lv_area_t *a) {
+    if (to->x2 < to->x1) {
+        *to = *a;
+        return;
+    }
+    to->x1 = LV_MIN(to->x1, a->x1);
+    to->y1 = LV_MIN(to->y1, a->y1);
+    to->x2 = LV_MAX(to->x2, a->x2);
+    to->y2 = LV_MAX(to->y2, a->y2);
+}
+
+
+static bool same(const item_t *a, const item_t *b) {
+    return a->img == b->img && a->dx == b->dx && a->dy == b->dy && a->bend == b->bend && a->clip_dx == b->clip_dx &&
+           a->clip_dy == b->clip_dy;
+}
+
+
+// One pixel of RGB565 over another by alpha (0-255), the three channels at once
+static inline uint16_t blend(uint16_t fg, uint16_t bg, uint32_t a) {
+    const uint32_t a5 = (a + 4) >> 3;
+    uint32_t f = (fg | ((uint32_t) fg << 16)) & 0x07E0F81F;
+    uint32_t b = (bg | ((uint32_t) bg << 16)) & 0x07E0F81F;
+    const uint32_t r = ((((f - b) * a5) >> 5) + b) & 0x07E0F81F;
+    return (uint16_t) (r | (r >> 16));
+}
+
+
+static void compose(const item_t *items, int n, const lv_area_t *r) {
+    const int32_t x1 = r->x1, x2 = r->x2;
+    for (int32_t y = r->y1; y <= r->y2; y++) {
+        memset(&line[x1], 0, (size_t) (x2 - x1 + 1) * 2);
+        for (int i = 0; i < n; i++) {
+            const item_t *it = &items[i];
+            const face_image_t *img = it->img;
+            const int32_t w = img->dsc.header.w, h = img->dsc.header.h;
+            const int32_t oy = img->y + it->dy;
+            const int32_t shift = bend_at(it, oy, y);           // 1/256 px
+            const int32_t ox = img->x + it->dx + (shift >> 8);  // whole pixels (floor)
+            const uint32_t frac = (uint32_t) (shift & 0xFF);    // and the part of the next one
+            const int32_t iy = y - oy;
+            if (iy < 0 || iy >= h) {
+                continue;
+            }
+            const int32_t sx1 = LV_MAX(x1, ox), sx2 = LV_MIN(x2, ox + w - 1 + (frac ? 1 : 0));
+            if (sx2 < sx1) {
+                continue;
+            }
+            const uint16_t *rgb = (const uint16_t *) img->dsc.data + iy * w - ox;
+            if (img->dsc.header.cf == LV_COLOR_FORMAT_RGB565) {
+                memcpy(&line[sx1], rgb + sx1, (size_t) (sx2 - sx1 + 1) * 2);
+                continue;
+            }
+            const uint8_t *alpha = img->dsc.data + (size_t) w * h * 2 + iy * w - ox;
+            const uint8_t *clip = NULL;
+            int32_t cx1 = 0, cx2 = -1, cox = 0;
+            if (it->clip != NULL) {
+                const face_image_t *c = it->clip;
+                const int32_t cw = c->dsc.header.w, ch = c->dsc.header.h;
+                cox = c->x + it->clip_dx;
+                const int32_t cy = y - (c->y + it->clip_dy);
+                if (cy < 0 || cy >= ch) {
+                    continue;
+                }
+                clip = c->dsc.data + (size_t) cw * ch * 2 + cy * cw - cox;
+                cx1 = cox;
+                cx2 = cox + cw - 1;
+            }
+            if (frac != 0) {
+                // Moved by a part of a pixel: each pixel between the picture's pixel at it and the one before
+                for (int32_t x = sx1; x <= sx2; x++) {
+                    const uint32_t a0 = x - ox < w ? alpha[x] : 0, a1 = x - ox > 0 ? alpha[x - 1] : 0;
+                    const uint32_t a = (a0 * (256 - frac) + a1 * frac) >> 8;
+                    if (a == 0) {
+                        continue;
+                    }
+                    // The colour between the two, each by how much of it covers this pixel
+                    const uint32_t w0 = a0 * (256 - frac), w1 = a1 * frac;
+                    const uint16_t c = w1 == 0 ? rgb[x] : w0 == 0 ? rgb[x - 1] : blend(rgb[x - 1], rgb[x], w1 * 255 / (w0 + w1));
+                    line[x] = a >= 250 ? c : blend(c, line[x], a);
+                }
+                continue;
+            }
+            for (int32_t x = sx1; x <= sx2; x++) {
+                uint32_t a = alpha[x];
+                if (clip != NULL) {
+                    a = (x < cx1 || x > cx2) ? 0 : a * clip[x] / 255;
+                }
+                if (a == 0) {
+                    continue;
+                }
+                line[x] = a >= 250 ? rgb[x] : blend(rgb[x], line[x], a);
+            }
+        }
+        memcpy(&fl.frame[y * fl.w + x1], &line[x1], (size_t) (x2 - x1 + 1) * 2);
+    }
+}
+
+
+void face_layers_show(const face_layers_state_t *state, bool all, lv_area_t *dirty) {
+    item_t items[ITEMS_MAX];
+    const int n = items_of(state, items);
+    lv_area_t d = {0, 0, -1, -1};
+    if (all || !fl.composed) {
+        d = (lv_area_t) {0, 0, fl.w - 1, fl.h - 1};
+    } else {
+        // What is drawn now and was not before, and what was drawn before and is not now
+        lv_area_t a;
+        for (int i = 0; i < n; i++) {
+            bool found = false;
+            for (int j = 0; j < fl.shown_count && !found; j++) {
+                found = same(&items[i], &fl.shown[j]);
+            }
+            if (!found) {
+                area_of(&items[i], &a);
+                grow(&d, &a);
+            }
+        }
+        for (int j = 0; j < fl.shown_count; j++) {
+            bool found = false;
+            for (int i = 0; i < n && !found; i++) {
+                found = same(&items[i], &fl.shown[j]);
+            }
+            if (!found) {
+                area_of(&fl.shown[j], &a);
+                grow(&d, &a);
+            }
+        }
+        d.x1 = LV_MAX(d.x1, 0);
+        d.y1 = LV_MAX(d.y1, 0);
+        d.x2 = LV_MIN(d.x2, fl.w - 1);
+        d.y2 = LV_MIN(d.y2, fl.h - 1);
+    }
+    memcpy(fl.shown, items, sizeof(item_t) * n);
+    fl.shown_count = n;
+    *dirty = d;
+    if (d.x2 < d.x1 || d.y2 < d.y1) {
+        return;
+    }
+    const int64_t t0 = esp_timer_get_time();
+    compose(items, n, &d);
+    const uint32_t us = (uint32_t) (esp_timer_get_time() - t0);
+    fl.composed = true;
+    fl.frames++;
+    fl.us_sum += us;
+    fl.us_max = LV_MAX(fl.us_max, us);
+    fl.area_sum += (uint32_t) ((int64_t) lv_area_get_size(&d) * 100 / (fl.w * fl.h));
+}
+
+
+void face_layers_take_stats(uint32_t *frames, uint32_t *mean_us, uint32_t *max_us, uint32_t *mean_area_pct) {
+    *frames = fl.frames;
+    *mean_us = fl.frames ? fl.us_sum / fl.frames : 0;
+    *max_us = fl.us_max;
+    *mean_area_pct = fl.frames ? fl.area_sum / fl.frames : 0;
+    fl.frames = fl.us_sum = fl.us_max = fl.area_sum = 0;
+}
