@@ -34,13 +34,16 @@ STATES = {
     "happy": "Give her a happy smile: her eyes closed in happy upward arcs, a wide closed-mouth smile.",
     "laugh": "Make her laugh: eyes squeezed into happy arcs, mouth wide open in a laugh showing her upper teeth and tongue.",
     "surprised": "Make her surprised: eyes wide open, eyebrows raised high, mouth open in a small round 'o'.",
-    "sad": "Make her sad: eyebrows drawn up and together in the middle, eyes looking down, a small frown.",
+    "sad": "Make her sad: eyebrows drawn up and together in the middle, her upper eyelids drooping a little, a small "
+           "frown. Her head does not tilt or bow: her eyes stay exactly where they are, looking at the viewer.",
     "closed": "Close her eyes gently as if resting, with a calm closed mouth.",
     "sleepy": "Make her sleepy: both upper eyelids lowered halfway over her eyes, a calm closed mouth.",
     "pout": "Make her annoyed and pouting: eyebrows lowered and drawn together, eyes narrowed a little, lips pushed out in a pout.",
     "talk_a": "Make her speak: her mouth open in the middle of saying 'ah', showing a little of her upper teeth. Her eyes stay calm and open.",
     "talk": "Make her speak: her mouth a little open, in the middle of a word. Her eyes stay calm and open.",
-    "thinking": "Make her thoughtful, pondering something pleasantly: her eyes looking up and to the side as she thinks, eyebrows relaxed with one raised slightly, lips softly closed with a faint curious smile. Friendly, not frowning.",
+    "thinking": "Make her thoughtful, pondering something pleasantly: only her irises turn up and to the side as she thinks, "
+                "eyebrows relaxed, lips softly closed with a faint curious smile. Friendly, not frowning. Her head does "
+                "not tilt or turn: both eyes stay exactly where they are, level with each other, the same size and shape.",
     "smile": "Give her a gentle, warm smile she could keep for a while: her eyes open and soft, the lower lids lifted a little, eyebrows relaxed, a closed-mouth smile.",
     "dizzy": "Make her dizzy and dazed, as if she had just been shaken hard: her eyes squeezed shut in a wince, eyebrows tilted up in the middle, a small wavy open mouth.",
     "shy": "Make her shy: a deep blush across her cheeks, eyebrows raised slightly in the middle, a small embarrassed smile, eyes open looking slightly to the side.",

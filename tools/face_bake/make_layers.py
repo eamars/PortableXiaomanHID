@@ -68,6 +68,8 @@ TURN_PX = 16
 DEPTH = {"back_hair": -0.35, "ears": -0.25, "earwear": -0.25, "headwear": 0.1, "face": 0.3, "front_hair": 0.55,
          "eyewhite": 0.8, "iris": 0.8, "eyelash": 0.8, "brow": 0.75, "mouth": 0.75, "nose": 1.0}
 IRIS = "surprised"   # whose irises are whole (wide eyes), to move under every other seed's lids
+SKIN_MARGIN, SKIN_GAP = 2, 12   # how much nearer her skin's colour than her eye white's a pixel must be to be skin
+EYE_MOVED = 0.25     # of her eye white's height: more, and a state's eyes moved on her face (eyes_moved)
 WHOLE = "whole"      # the calm seed split whole, not cut to her head: her picture beyond the crop ("rest")
 OVERLAP = 8          # px of the rest kept inside the crop at its sides and top, so no seam shows
 BAND, FADE = 160, 48 # px at the crop's bottom the rest draws over the layers behind her face, and over which it fades in
@@ -217,19 +219,26 @@ def solid_pieces(a, block=4):
     return out
 
 
-def seen_white(white, src, face, iris):
+def seen_white(white, src, face, iris, lash):
     """The eye white where her seed shows her eye open. see-through draws the whole eyeball, past the lids where the
     seed shows skin (her inner corner, under the lower lid): there it would show as a pale patch once her iris moves.
-    A pixel shows skin when the seed's colour there is nearest the face layer's, of the face, eye white and iris; only
-    skin joined to the skin around the eye is cut, so the iris's pale highlights, inside the eye, are not."""
+    A pixel shows skin when the seed's colour there is clearly nearest the face layer's: SKIN_MARGIN times and SKIN_GAP
+    levels nearer than the white her seed shows (the middle of her eye white, clear of iris and lashes; see-through's
+    eye white is its own guess at the colour) and than the iris. Where her art draws her eye whites near her skin's
+    tone, few pixels are clearly either, and little is cut. Only skin joined to the skin around the eye is cut, so the
+    iris's pale highlights, inside the eye, are not."""
     ys, xs = np.nonzero(white[..., 3])
     if not len(xs):
         return white
     y0, y1, x0, x1 = max(ys.min() - 2, 0), ys.max() + 3, max(xs.min() - 2, 0), xs.max() + 3
-    w, sr, fa, ir = (a[y0:y1, x0:x1] for a in (white, src, face, iris))
-    dist = lambda a: np.abs(sr[..., :3].astype(np.int16) - a[..., :3].astype(np.int16)).sum(-1)
+    w, sr, fa, ir, la = (a[y0:y1, x0:x1] for a in (white, src, face, iris, lash))
+    dist = lambda a: np.abs(sr[..., :3].astype(np.int16) - np.asarray(a)[..., :3].astype(np.int16)).sum(-1)
+    clear = (w[..., 3] > 200) & (ir[..., 3] < 16) & (la[..., 3] < 16)
+    clear &= box_mean((~clear).astype(np.float32), 3) == 0                   # away from their edges
+    seen = np.median(sr[clear][:, :3], axis=0) if clear.sum() >= 20 else w[..., :3]
     d_iris = np.where(ir[..., 3] > 64, dist(ir), 10 ** 4)
-    skin = (fa[..., 3] > 128) & (dist(fa) < dist(w)) & (dist(fa) < d_iris)
+    near = lambda d: (SKIN_MARGIN * dist(fa) < d) & (dist(fa) + SKIN_GAP < d)
+    skin = (fa[..., 3] > 128) & near(dist(seen)) & near(d_iris)
     outside = w[..., 3] == 0
     open_to, reached = skin | outside, outside.copy()
     while True:
@@ -411,7 +420,7 @@ def build(name):
                 a = load(d / f"{part}.png")
                 if part == "eyewhite":
                     a = seen_white(a, np.asarray(Image.open(d / "src_img.png").convert("RGBA")), load(d / "face.png"),
-                                   load(d / "irides.png"))
+                                   load(d / "irides.png"), load(d / "eyelash.png"))
                 for side, h in halves(a, cx).items():
                     if part == "irides":
                         irises[(state, side)] = h
@@ -520,6 +529,29 @@ def sheet(name, spec):
     print(path)
 
 
+def eyes_moved(name, spec):
+    """The open-eyed states whose eyes sit elsewhere than her calm ones: a lower lid moved by more than EYE_MOVED of the
+    calm eye white's height. A state opens, narrows or turns her eyes; it does not move them on her face (her skin and
+    nose are the calm seed's), so such a seed has her head tilted and must be made again."""
+    folder = CHARACTERS / name / "layers"
+    L = spec["layers"]
+
+    def bottom(key):
+        a = np.asarray(Image.open(folder / f"{key}.png"))[..., 3] > 128
+        return L[key][1] + np.nonzero(a.any(1))[0].max()
+
+    found = []
+    for state, take in TAKES.items():
+        for side, word in (("L", "left"), ("R", "right")):
+            calm, key = f"eyewhite_calm_{side}", f"eyewhite_{state}_{side}"
+            if state == "calm" or take.get("eyes") != "open" or key not in L or calm not in L:
+                continue
+            d = bottom(key) - bottom(calm)
+            if abs(d) > EYE_MOVED * L[calm][3]:
+                found.append(f"{state} ({word} eye {abs(d)} px {'down' if d > 0 else 'up'})")
+    return found
+
+
 def main():
     name, named = sys.argv[1], sys.argv[2:]
     work = REPO / "logs" / "layers" / name / "split"
@@ -528,7 +560,11 @@ def main():
                      and not (work / s).exists()]
     if todo:
         split(name, todo)
-    sheet(name, build(name))
+    spec = build(name)
+    sheet(name, spec)
+    moved = eyes_moved(name, spec)
+    if moved:
+        print(f"Her eyes moved on her face in: {', '.join(moved)}. Make those seeds again (make_seeds.py).")
 
 
 if __name__ == "__main__":
