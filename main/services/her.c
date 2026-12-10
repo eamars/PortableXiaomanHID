@@ -12,6 +12,8 @@
 #include "esp_vfs_fat.h"
 #include "esp_netif_types.h"
 #include "face_view.h"
+#include "body.h"
+#include "power.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -27,11 +29,29 @@
 #define INBOX 4
 #define TASK_STACK (32 * 1024)
 #define LOOK_HOLD_MS 4000
+#define MOOD_EVERY_S 60
 
 static agent_t ag;
 static bool ready;            // her harness is open
 static volatile bool busy;
 static QueueHandle_t inbox;
+
+// Something happened to her body (ADR-005): a mark in her inbox, one at a time; events that come within a few seconds
+// of it go in the same turn
+#define EVENT_GATHER_MS 3000
+static char event_mark;
+static volatile bool event_queued;
+
+static void body_event(void) {
+    if (inbox == NULL || event_queued) {
+        return;
+    }
+    event_queued = true;
+    char *mark = &event_mark;
+    if (xQueueSend(inbox, &mark, 0) != pdTRUE) {
+        event_queued = false;
+    }
+}
 static SemaphoreHandle_t chat_lock;
 static char *chat;            // the chat as text, a ring of CHAT_BYTES
 static size_t chat_start, chat_end;   // positions of the oldest kept byte and the next one
@@ -93,6 +113,12 @@ bool her_busy(void) {
 }
 
 // ------------------------------------------------------------ what the harness shows
+// Her face rests on her mood, which her feelings make and time fades
+static void show_mood(void) {
+    face_view_mood(mood_expression(plat_epoch()));
+}
+
+
 static void ui_text(const char *s, size_t n) {
     if (mode != 2) {
         chat_puts(mode ? "\n" : "");
@@ -141,14 +167,34 @@ static void ui_thinking(const char *s, size_t n) {
     }
 }
 
+static bool face_this_turn;   // she showed an expression this turn: it stays through her words, then fades
+
+
 static void ui_face(const char *expression, const char *look) {
+    face_this_turn = true;
     face_view_express(expression);
     face_view_look(look, LOOK_HOLD_MS);
     chat_line("[face: %s, looking %s]", expression, look);
 }
 
+// What her device tool's op sensors reads: her body, then the power
+static void ui_sensors(char *out, size_t n) {
+    body_describe(out, n);
+    const size_t at = strlen(out);
+    if (at + 2 < n) {
+        out[at] = ' ';
+        power_describe(out + at + 1, n - at - 1);
+        if (out[at + 1] == '\0') {
+            out[at] = '\0';
+        }
+    }
+}
+
 static void ui_tool(const char *name, const char *input) {
     chat_line("[%s %.200s%s]", name, input, strlen(input) > 200 ? "..." : "");
+    if (!strcmp(name, "feel")) {
+        show_mood();   // a feeling she recorded moves her mood now
+    }
 }
 
 static void ui_note(const char *line) {
@@ -199,7 +245,7 @@ static void open_her(void) {
         ready = false;
     }
     set_time_zone();
-    const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats};
+    const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors};
     char err[300];
     ready = agent_open(&ag, SETTINGS, DATA, ui, err, sizeof(err));
     if (!ready) {
@@ -208,8 +254,35 @@ static void open_her(void) {
                   "venv\\Scripts\\python.exe tools/remote/xh.py harness-setup", err);
         return;
     }
-    face_view_express(ag.face);
+    show_mood();
 }
+
+// The touches on her screen since her last message, in words, for her next [device] note
+static void touch_news(void) {
+    unsigned taps, pats;
+    uint32_t ago_ms;
+    face_view_take_touch_counts(&taps, &pats, &ago_ms);
+    ag.news[0] = '\0';
+    if (taps == 0 && pats == 0) {
+        return;
+    }
+    char what[96];
+    if (taps && pats) {
+        snprintf(what, sizeof what, "%u tap%s and %u pat%s", taps, taps > 1 ? "s" : "", pats, pats > 1 ? "s" : "");
+    } else {
+        snprintf(what, sizeof what, taps ? "%u tap%s" : "%u pat%s", taps ? taps : pats, (taps ? taps : pats) > 1 ? "s" : "");
+    }
+    const uint32_t min = ago_ms / 60000;
+    char when[48];
+    if (min == 0) {
+        snprintf(when, sizeof when, "just now");
+    } else {
+        snprintf(when, sizeof when, "%lu minute%s ago", (unsigned long) min, min > 1 ? "s" : "");
+    }
+    snprintf(ag.news, sizeof ag.news, "Since your last message, someone touched your screen: %s (a pat is three quick "
+             "taps); the last one %s.", what, when);
+}
+
 
 static void turn(const char *text) {
     words_n = 0;
@@ -217,15 +290,26 @@ static void turn(const char *text) {
         words[0] = '\0';
     }
     mode = 0;
+    face_this_turn = false;
+    touch_news();
     agent_turn(&ag, text);
     if (mode) {
         chat_puts("\n");
         mode = 0;
     }
+    if (ag.silent) {
+        chat_line("[she let it pass]");
+        words_n = 0;   // nothing she wrote on the way is said
+    }
+    show_mood();
+    if (face_this_turn) {
+        face_view_express(ag.face);   // her expression again after "thinking"; it fades once her words have gone
+    } else {
+        face_view_settle();           // "thinking" ends: her mood's face
+    }
     if (words_n) {
         face_view_say(words);
     }
-    face_view_express(ag.face);   // her own expression again, after "thinking"
 }
 
 static void her_task(void *arg) {
@@ -236,12 +320,31 @@ static void her_task(void *arg) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     for (;;) {
+        // Woken by a message, a quiet compaction coming due, or each minute: her mood fades with time
         const int left = ready ? agent_quiet_left_s(&ag) : -1;
+        const int wait_s = left < 0 || left > MOOD_EVERY_S ? MOOD_EVERY_S : left;
         char *msg = NULL;
-        if (xQueueReceive(inbox, &msg, left < 0 ? portMAX_DELAY : pdMS_TO_TICKS(left * 1000 + 50)) != pdTRUE) {
-            busy = true;
-            agent_idle(&ag);
-            busy = false;
+        if (xQueueReceive(inbox, &msg, pdMS_TO_TICKS(wait_s * 1000 + 50)) != pdTRUE) {
+            if (ready) {
+                show_mood();
+            }
+            if (left >= 0 && left <= wait_s) {
+                busy = true;
+                agent_idle(&ag);
+                busy = false;
+            }
+            continue;
+        }
+        if (msg == &event_mark) {
+            vTaskDelay(pdMS_TO_TICKS(EVENT_GATHER_MS));
+            event_queued = false;
+            static char happened[1024];
+            if (body_take_events(happened, sizeof happened) && ready) {
+                busy = true;
+                chat_line("\n%s", happened);
+                turn(happened);
+                busy = false;
+            }
             continue;
         }
         busy = true;
@@ -304,6 +407,7 @@ void her_start(void) {
         inbox = NULL;
         return;
     }
+    body_on_event(body_event);
 
     // The wall clock, for the times she is told. NTP starts again each time the unit gets its address: started
     // before that, its first try fails and it may not try again for long

@@ -117,7 +117,8 @@ def measure(unit, seconds, demo):
 def record(unit, script_path, out, fps):
     """Record her as the board draws her: stop her clock, then for each frame do the script's events that are due, move
     the clock on one frame and take the screen. The script is a JSON list of [seconds, command, args...], with the
-    commands express, look (dir, ms), say (text), press (x, y), tap (x, y), rotate (deg), and end"""
+    commands express, look (dir, ms), say (text), press (x, y), tap (x, y), rotate (deg), nudge (x: px/s pushed into her
+    bangs), and end"""
     from PIL import Image
     script = sorted(json.loads(pathlib.Path(script_path).read_text(encoding="utf-8")), key=lambda e: e[0])
     end = next((e[0] for e in script if e[1] == "end"), script[-1][0] + 3)
@@ -129,6 +130,7 @@ def record(unit, script_path, out, fps):
         "press": lambda x, y: unit.post(f"/touch?x={x}&y={y}"),
         "tap": lambda x, y: unit.post(f"/touch?x={x}&y={y}&up=1"),
         "rotate": lambda deg: unit.post(f"/rotate?deg={deg}"),
+        "nudge": lambda x: unit.post(f"/nudge?x={x}"),
         "end": lambda: None,
     }
     frames, at, t0 = [], 0, time.time()
@@ -167,10 +169,11 @@ def harness_setup(unit, host, tz):
         settings["tz"] = tz
     unit.request("/file?path=" + character.name, "PUT", character.read_bytes())
     unit.request("/file?path=settings.json", "PUT", json.dumps(settings, indent=2).encode())
+    at = chat_end(unit)   # before the reload, so following the chat sees it
     unit.post("/chat", b"/reload")
     print(f"her engine: {here}:{settings['port']}, model {settings['model']}; character {character.name}; "
           f"time zone {tz or 'UTC'}")
-    chat_follow(unit, chat_end(unit))
+    chat_follow(unit, at)
 
 
 def chat_end(unit):

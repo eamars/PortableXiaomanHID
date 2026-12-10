@@ -1,5 +1,7 @@
 #include "remote_http.h"
 
+#include <ctype.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +25,8 @@
 #include "lvgl_display.h"
 #include "display_flush.h"
 #include "her.h"
+#include "body.h"
+#include "warp_probe.h"
 #include "wifi.h"
 
 #define TAG "RemoteHTTP"
@@ -45,13 +49,20 @@ static const char HELP[] =
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
     "GET  /touches                   the touches since the previous /touches\n"
     "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
-    "POST /express?name=happy        neutral happy laugh wink shy surprised thinking sad pout sleepy\n"
+    "POST /express?name=smile        neutral smile happy laugh wink shy surprised thinking sad pout sleepy dizzy\n"
     "POST /look?dir=left&ms=2000     left right up down centre\n"
     "POST /say                       the body (UTF-8 text) in the speech bubble\n"
     "POST /demo?on=1                 cycle the expressions and lines by herself (on=0 stops)\n"
     "POST /touch?x=300&y=140&up=1    a touch: a finger down (up=0, she looks) or a tap (up=1, she reacts)\n"
     "POST /clock?run=0               stop her clock (run=1 runs it); step=50 moves it 50 ms on, to record frames\n"
-    "POST /rotate?deg=270            turn the screen: 0 or 180 portrait, 90 or 270 landscape (kept)\n"
+    "POST /rotate?deg=270            turn the screen: 0 or 180 portrait, 90 or 270 landscape (kept; it no longer turns\n"
+    "                                with gravity); auto=1: it turns with gravity again\n"
+    "GET  /body                      her body: gravity (m/s², the IMU's axes), stillness, asleep, knocks, shakes, pickups\n"
+    "POST /nudge?x=150               push her bangs across (px/s), to see them swing\n"
+    "POST /event?what=shaken         an event as if her body felt it, to test her event turns (URL-encoded words)\n"
+    "POST /imu?id=30&us=100000       start an SH-2 sensor of the IMU (id in decimal), for finding out what it can do;\n"
+    "                                us=0 only reads its newest report; specific=0x1FE its own word. The log shows\n"
+    "                                \"Sensor Config, <id>\" if the IMU takes it\n"
     "POST /tear_free?on=0            each area waits for the panel's scan (1) or is sent at once (0, the default)\n"
     "POST /ota                       the body is a new firmware (build/XiaomanHID.bin); restarts into it\n"
     "POST /face                      the body is a new face (tools/face_bake/board/<name>.bin); restarts\n"
@@ -60,7 +71,9 @@ static const char HELP[] =
     "POST /chat                      the body is a message for her, or /status, /compact, /reload\n"
     "GET  /chat/log?from=N           the chat from position N (headers X-Chat-Next, X-Busy)\n"
     "GET  /file?path=settings.json   a file of her storage (/h): her settings, data/conv/000001.jsonl, ...\n"
-    "PUT  /file?path=settings.json   the body replaces that file (up to 256 KB)\n";
+    "PUT  /file?path=settings.json   the body replaces that file (up to 256 KB)\n"
+    "POST /warp?on=1&bilinear=0      the board test for a Live2D-like face: her picture bent every frame (on=0 stops)\n"
+    "GET  /warp                      its numbers: frames a second, the bending's time\n";
 
 
 static esp_err_t reply(httpd_req_t *req, const char *status, const char *type, const char *body) {
@@ -275,10 +288,69 @@ static esp_err_t demo_post(httpd_req_t *req) {
 
 
 static esp_err_t rotate_post(httpd_req_t *req) {
-    char deg[8];
-    if (!query(req, "deg", deg, sizeof(deg)) || !face_view_rotate(atoi(deg))) {
-        return reply(req, "400 Bad Request", "text/plain", "deg is 0, 90, 180 or 270\n");
+    char deg[8], on[4];
+    if (query(req, "auto", on, sizeof(on))) {
+        body_auto_rotate(on[0] != '0');
+        return reply(req, "200 OK", "text/plain", "ok\n");
     }
+    if (!query(req, "deg", deg, sizeof(deg)) || !face_view_rotate(atoi(deg))) {
+        return reply(req, "400 Bad Request", "text/plain", "deg is 0, 90, 180 or 270; or auto=1\n");
+    }
+    body_auto_rotate(false);
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static esp_err_t body_get(httpd_req_t *req) {
+    char buf[256];
+    body_status(buf, sizeof(buf));
+    return reply(req, "200 OK", "application/json", buf);
+}
+
+
+static esp_err_t imu_post(httpd_req_t *req) {
+    char id[8] = "", us[12] = "0", specific[12] = "0", buf[160];
+    if (!query(req, "id", id, sizeof(id))) {
+        return reply(req, "400 Bad Request", "text/plain", "id is an SH-2 sensor id, in decimal\n");
+    }
+    query(req, "us", us, sizeof(us));
+    query(req, "specific", specific, sizeof(specific));
+    body_probe(atoi(id), (uint32_t) strtoul(us, NULL, 10), (uint32_t) strtoul(specific, NULL, 0), buf, sizeof(buf));
+    return reply(req, "200 OK", "application/json", buf);
+}
+
+
+// A query value as written: %XX and '+' decoded
+static void url_decode(const char *in, char *out, size_t size) {
+    size_t n = 0;
+    for (; *in && n + 1 < size; in++) {
+        if (*in == '%' && isxdigit((unsigned char) in[1]) && isxdigit((unsigned char) in[2])) {
+            const char hex[3] = {in[1], in[2], 0};
+            out[n++] = (char) strtol(hex, NULL, 16);
+            in += 2;
+        } else {
+            out[n++] = *in == '+' ? ' ' : *in;
+        }
+    }
+    out[n] = '\0';
+}
+
+
+static esp_err_t event_post(httpd_req_t *req) {
+    char what[72], decoded[72];
+    if (!query(req, "what", what, sizeof(what))) {
+        return reply(req, "400 Bad Request", "text/plain", "what: the event in words, as \"you were ...\" goes on\n");
+    }
+    url_decode(what, decoded, sizeof(decoded));
+    body_test_event(decoded);
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static esp_err_t nudge_post(httpd_req_t *req) {
+    char x[12] = "0";
+    query(req, "x", x, sizeof(x));
+    face_view_nudge(strtof(x, NULL));
     return reply(req, "200 OK", "text/plain", "ok\n");
 }
 
@@ -349,6 +421,26 @@ static esp_err_t restart_post(httpd_req_t *req) {
 
 typedef esp_err_t (*sink_t)(void *ctx, const void *data, size_t len);
 static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx);
+
+
+static esp_err_t warp_post(httpd_req_t *req) {
+    char on[4] = "1", bi[4] = "0";
+    query(req, "on", on, sizeof(on));
+    query(req, "bilinear", bi, sizeof(bi));
+    if (on[0] == '0') {
+        warp_probe_stop();
+    } else if (!warp_probe_start(bi[0] == '1')) {
+        return reply(req, "500 Internal Server Error", "text/plain", "no landscape face, or no memory\n");
+    }
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static esp_err_t warp_get(httpd_req_t *req) {
+    char buf[256];
+    warp_probe_stats(buf, sizeof(buf));
+    return reply_json(req, buf);
+}
 
 
 // Her agent harness: the chat page, her messages, the chat as it happens, the files of her storage
@@ -492,11 +584,14 @@ static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx) {
     }
     size_t left = req->content_len;
     esp_err_t ret = ESP_OK;
+    int waits = 0;
     while (left > 0 && ret == ESP_OK) {
         int n = httpd_req_recv(req, buf, left < CHUNK ? left : CHUNK);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+        // A sender gone without closing would hold the server here for good: three waits with nothing is the end
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++waits < 3) {
             continue;
         }
+        waits = 0;
         if (n <= 0) {
             ret = ESP_FAIL;
             break;
@@ -608,7 +703,7 @@ esp_err_t remote_http_start(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = REMOTE_HTTP_PORT;
     cfg.stack_size = REMOTE_HTTP_STACK;
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 32;
     cfg.recv_wait_timeout = 10;
     cfg.send_wait_timeout = 10;
     cfg.lru_purge_enable = true;
@@ -626,6 +721,10 @@ esp_err_t remote_http_start(void) {
         {.uri = "/say", .method = HTTP_POST, .handler = say_post},
         {.uri = "/demo", .method = HTTP_POST, .handler = demo_post},
         {.uri = "/rotate", .method = HTTP_POST, .handler = rotate_post},
+        {.uri = "/body", .method = HTTP_GET, .handler = body_get},
+        {.uri = "/nudge", .method = HTTP_POST, .handler = nudge_post},
+        {.uri = "/imu", .method = HTTP_POST, .handler = imu_post},
+        {.uri = "/event", .method = HTTP_POST, .handler = event_post},
         {.uri = "/tear_free", .method = HTTP_POST, .handler = tear_free_post},
         {.uri = "/touch", .method = HTTP_POST, .handler = touch_post},
         {.uri = "/clock", .method = HTTP_POST, .handler = clock_post},
@@ -637,6 +736,8 @@ esp_err_t remote_http_start(void) {
         {.uri = "/chat/log", .method = HTTP_GET, .handler = chat_log_get},
         {.uri = "/file", .method = HTTP_GET, .handler = file_get},
         {.uri = "/file", .method = HTTP_PUT, .handler = file_put},
+        {.uri = "/warp", .method = HTTP_POST, .handler = warp_post},
+        {.uri = "/warp", .method = HTTP_GET, .handler = warp_get},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "%s", uris[i].uri);
