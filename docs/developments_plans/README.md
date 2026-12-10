@@ -13,7 +13,7 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-003](ADR-003-harness-on-the-unit/README.md) | The harness on the unit, driving her face | Built | |
 | [ADR-004](ADR-004-her-body/README.md) | Her body and her moods: motion, knocks, sleep, and feelings that fade | Built | |
 | [ADR-005](ADR-005-body-events/README.md) | What happens to her body reaches her as it happens | Built | |
-| [ADR-006](ADR-006-expression-transitions/README.md) | Her face moves from one expression to the next | Draft | All of it |
+| [ADR-006](ADR-006-expression-transitions/README.md) | Her face moves from one expression to the next | Open | Her eyes fixed on her face in the pipeline; her blink with the irises dipping; brows, mouth, lids and blush moving between expressions; her head moving a little with them |
 
 ## Parked
 

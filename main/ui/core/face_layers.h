@@ -17,6 +17,7 @@ typedef struct {
     float gaze_x, gaze_y;           // a share of the eye white's width and height
     float turn_x, turn_y;           // a full turn moves each layer by its depth times the layout's turn
     int16_t sway_x;                 // px her bangs swing across: nothing at their roots, all of it from her eyes down
+    float iris_dx[2], iris_dy[2];   // px each iris (left, right) is moved by besides her gaze: its glide to a new seed's
 } face_layers_state_t;
 
 // Start composing a layout ("face", "talk", "portrait") into `frame` (RGB565, w × h). False if the pack has none
@@ -28,6 +29,10 @@ void face_layers_show(const face_layers_state_t *state, bool all, lv_area_t *dir
 
 // Where her eyes are on the screen, in the layout open
 void face_layers_eyes(int32_t *x, int32_t *y);
+
+// Where a seed's iris of one eye (side 0 left, 1 right) is on the screen, in the layout open: its middle across and its
+// bottom (each seed's iris is made whole from its bottom up). False when that seed has no iris
+bool face_layers_iris(const char *seed, int side, float *x, float *y);
 
 // What composing has cost since the previous call: frames composed, their mean and longest time, the mean share of
 // the screen, for the log

@@ -1,0 +1,22 @@
+# ADR-006 progress
+
+## 2026-12-11: the seeds first
+
+- Most of what looked sharp was in the seeds: asked to look up or down, Qwen had tilted her head, so thinking (both characters) and Claude-chan's sad had their eyes above or below her calm face. Those seeds were made again; `make_layers.py` names a state whose eyes moved (`eyes_moved`).
+- DeepSeek-chan's thinking was made again a second time with the raised brow and the upward look back, the owner picking among four candidates the one whose eyes move least (seed 20261231). Claude-chan keeps hers: of ten candidates, hers changes the least of her eye area at the cut (9% against 13 to 14%).
+
+## 2026-12-11: the irises' glide (step 1, irises only)
+
+- `face_layers_iris()` gives where a seed's iris sits on the screen (its middle across, its bottom); the state carries a px offset per iris.
+- `face_view.c`: when her expression changes an eye's seed, the offset is set so the new iris shows where the old one was, and eases to nothing each tick by `LOOK_EASE` (as her gaze, about 200 ms). From or to a closed eye, nothing glides.
+- On the unit (firmware 3d73dbecd8cedca7), DeepSeek-chan recorded at 50 frames a second from calm to thinking: her irises start where calm's were and settle up and aside within about 150 ms. Composing while she changes expression: 3.5 to 8 ms a frame on average; the longest, 27 to 29 ms, are whole-screen composes as before.
+- A simulated side-by-side of the rest of the first plan slid whole eyes between expressions; the owner pointed out that her eyes do not move on her face. The plan was rewritten around her face's physics (Live2D's rig, a real blink), and waits for the owner's approval.
+
+## 2026-12-11: step 1, her eyes fixed on her face (drafted, not applied)
+
+- `make_layers.py` (`anchor_eyes`) moves each state's eye (white, iris, lashes) so its lower lid sits on calm's, measured over the middle 40% of the eye, and the brow on that side by as much. Open eyes are measured by the eye white's lower edge; closed eyes by the lashes' lower edge against calm's lower lid (her eye white, or her lower lashes where drawn below it). Happy, laugh (eye smiles) and dizzy (a drawn sign) are left as drawn. `--draft` writes the set to `logs/layers/<name>/draft`.
+- A first try measured closed eyes against calm's lashes: DeepSeek-chan's calm lashes have only part of a lower lash line, so it took her upper lashes for the lid and moved her closed eyes 16 px. Fixed as above.
+- Moved, on the portrait screen: DeepSeek-chan's sad 2 to 3 px up, her thinking right eye 2 px down, the rest 1 px or less. Claude-chan's left eye 2 to 4 px up in closed, sleepy, pout, shy, surprised and thinking; her right eye 1 to 3 px.
+- The draft differs from the set only in those layers' places: no pixel changed. Sheets and cut animations, before and after: `logs/anchor_<name>.png`, `.gif`.
+- The owner picked the anchored eyes for both ("Yes, apply both"). Both layer sets written (only `layers.json` changed) and baked (DeepSeek-chan 2.60 MB, Claude-chan 4.81 MB, as before). DeepSeek-chan's face is on the unit: recorded through calm, thinking, sad, surprised and shy, her lower lids stay on the same rows.
+- Next: step 2, her blink.

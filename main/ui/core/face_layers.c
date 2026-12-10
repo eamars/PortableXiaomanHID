@@ -84,6 +84,19 @@ void face_layers_eyes(int32_t *x, int32_t *y) {
 }
 
 
+bool face_layers_iris(const char *seed, int side, float *x, float *y) {
+    char key[32];
+    snprintf(key, sizeof(key), "iris_%s_%s", seed, side == 0 ? "L" : "R");
+    const face_image_t *iris = layer(key);
+    if (iris == NULL) {
+        return false;
+    }
+    *x = iris->x + iris->dsc.header.w / 2.f;
+    *y = (float) (iris->y + (int32_t) iris->dsc.header.h);
+    return true;
+}
+
+
 // A layer, moved by its depth for her head's turn; `bend`: her bangs' swing
 static void add_bent(item_t *items, int *n, const face_image_t *img, const face_layers_state_t *s, int16_t bend) {
     if (img == NULL || *n >= ITEMS_MAX) {
@@ -127,8 +140,8 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
             const item_t *w = &items[n - 1];
             add(items, &n, iris, s);
             item_t *it = &items[n - 1];
-            it->dx += (int16_t) lroundf(s->gaze_x * white->dsc.header.w);
-            it->dy += (int16_t) lroundf(s->gaze_y * white->dsc.header.h);
+            it->dx += (int16_t) lroundf(s->gaze_x * white->dsc.header.w + s->iris_dx[i]);
+            it->dy += (int16_t) lroundf(s->gaze_y * white->dsc.header.h + s->iris_dy[i]);
             it->clip = white;
             it->clip_dx = w->dx;
             it->clip_dy = w->dy;

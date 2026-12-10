@@ -164,6 +164,7 @@ static struct {
     bool layered;                   // her face is composed from layers (face_layers), not sprites (face_part)
     const char *mouth_now;          // layers: her mouth while she talks, else NULL
     float look[4], look_to[4];      // layers: gaze x, y and turn x, y, now and where they are going
+    float iris_off[2][2];           // layers: px each iris (left, right) is still off its own place, across and down
     float hair, hair_v;             // layers: her bangs' swing, px and px/s
     int16_t sway_px;                // as last drawn, rounded
     uint32_t spring_ms;
@@ -265,6 +266,7 @@ static void layers_show(bool all) {
         .mouth = fv.mouth_now ? fv.mouth_now : e->mouth, .face = e->face,
         .gaze_x = fv.look[0], .gaze_y = fv.look[1], .turn_x = fv.look[2], .turn_y = fv.look[3],
         .sway_x = fv.sway_px,
+        .iris_dx = {fv.iris_off[0][0], fv.iris_off[1][0]}, .iris_dy = {fv.iris_off[0][1], fv.iris_off[1][1]},
     };
     lv_area_t d;
     face_layers_show(&st, all, &d);
@@ -331,6 +333,15 @@ static void layers_tick(uint32_t now) {
         if (d != 0) {
             fv.look[i] = fabsf(d) < .01f ? fv.look_to[i] : fv.look[i] + d * LOOK_EASE;
             changed = true;
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 2; j++) {
+            float *o = &fv.iris_off[i][j];
+            if (*o != 0) {
+                *o = fabsf(*o) < .3f ? 0 : *o * (1.f - LOOK_EASE);
+                changed = true;
+            }
         }
     }
     if (changed) {
@@ -439,7 +450,29 @@ static void apply_rest(void) {
 }
 
 
+// A face of layers: when an eye changes seed, its new iris starts where the old one was on the screen and glides to its
+// own place, as her gaze does; her lids, brows and mouth change at once. An eye closed has no iris: nothing to glide
+static void glide_irises(const expression_t *from, const expression_t *to) {
+    const char *old[2] = {from->eyeL, from->eyeR}, *now[2] = {to->eyeL, to->eyeR};
+    for (int i = 0; i < 2; i++) {
+        float ox, oy, nx, ny;
+        if (strcmp(old[i], now[i]) == 0) {
+            continue;
+        }
+        if (face_layers_iris(old[i], i, &ox, &oy) && face_layers_iris(now[i], i, &nx, &ny)) {
+            fv.iris_off[i][0] += ox - nx;
+            fv.iris_off[i][1] += oy - ny;
+        } else {
+            fv.iris_off[i][0] = fv.iris_off[i][1] = 0;
+        }
+    }
+}
+
+
 static void show_expression(const expression_t *e) {
+    if (fv.layered && fv.shown != NULL) {
+        glide_irises(fv.shown, e);
+    }
     fv.shown = e;
     if (fv.layered) {
         fv.blink_steps = 0;        // stop a blink under way
