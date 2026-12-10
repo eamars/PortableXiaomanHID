@@ -41,9 +41,10 @@ STATES = {
     "pout": "Make her annoyed and pouting: eyebrows lowered and drawn together, eyes narrowed a little, lips pushed out in a pout.",
     "talk_a": "Make her speak: her mouth open in the middle of saying 'ah', showing a little of her upper teeth. Her eyes stay calm and open.",
     "talk": "Make her speak: her mouth a little open, in the middle of a word. Her eyes stay calm and open.",
-    "thinking": "Make her thoughtful, pondering something pleasantly: only her irises turn up and to the side as she thinks, "
-                "eyebrows relaxed, lips softly closed with a faint curious smile. Friendly, not frowning. Her head does "
-                "not tilt or turn: both eyes stay exactly where they are, level with each other, the same size and shape.",
+    "thinking": "Make her thoughtful, pondering something pleasantly: her irises turned up and to the side as she thinks, "
+                "one eyebrow raised slightly, lips softly closed with a faint curious smile. Friendly, not frowning. Her "
+                "head does not tilt or turn: both eyes stay exactly where they are, level with each other, the same size "
+                "and shape, open as wide as now.",
     "smile": "Give her a gentle, warm smile she could keep for a while: her eyes open and soft, the lower lids lifted a little, eyebrows relaxed, a closed-mouth smile.",
     "dizzy": "Make her dizzy and dazed, as if she had just been shaken hard: her eyes squeezed shut in a wince, eyebrows tilted up in the middle, a small wavy open mouth.",
     "shy": "Make her shy: a deep blush across her cheeks, eyebrows raised slightly in the middle, a small embarrassed smile, eyes open looking slightly to the side.",
