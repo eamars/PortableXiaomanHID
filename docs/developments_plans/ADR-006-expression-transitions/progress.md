@@ -20,3 +20,8 @@
 - The draft differs from the set only in those layers' places: no pixel changed. Sheets and cut animations, before and after: `logs/anchor_<name>.png`, `.gif`.
 - The owner picked the anchored eyes for both ("Yes, apply both"). Both layer sets written (only `layers.json` changed) and baked (DeepSeek-chan 2.60 MB, Claude-chan 4.81 MB, as before). DeepSeek-chan's face is on the unit: recorded through calm, thinking, sad, surprised and shy, her lower lids stay on the same rows.
 - Next: step 2, her blink.
+
+## 2026-12-11: step 2, her blink
+
+- `face_layers`: the state's `dip` (0 to 1) turns each iris down by 5% of its eye white's width and toward her nose by 2%; `face_view.c` eases it to 1 while a blink is under way (`DIP_EASE`, about as fast as her lids close) and back with `LOOK_EASE` as they open.
+- On the unit (firmware c3405f69291114c4), DeepSeek-chan in portrait: her irises sit about 1 px lower under her half-shut lids, and stay 1 px low for 80 ms after her eyes open, then rise. At this size the dip is one pixel; in landscape it is about 1.6 times larger. Her lower lids stay where they are through the blink (her drawings, placed by step 1).
