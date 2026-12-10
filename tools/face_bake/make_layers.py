@@ -69,7 +69,8 @@ DEPTH = {"back_hair": -0.35, "ears": -0.25, "earwear": -0.25, "headwear": 0.1, "
          "eyewhite": 0.8, "iris": 0.8, "eyelash": 0.8, "brow": 0.75, "mouth": 0.75, "nose": 1.0}
 IRIS = "surprised"   # whose irises are whole (wide eyes), to move under every other seed's lids
 SKIN_MARGIN, SKIN_GAP = 2, 12   # how much nearer her skin's colour than her eye white's a pixel must be to be skin
-EYE_MOVED = 0.25     # of her eye white's height: more, and a state's eyes moved on her face (eyes_moved)
+EYE_MOVED = 0.25     # of her eye white's height: a state's eyes moved more than this on her face need a new seed
+LID_SPAN = 0.4       # the middle share of an eye's width over which its lower lid is measured (anchor_eyes)
 WHOLE = "whole"      # the calm seed split whole, not cut to her head: her picture beyond the crop ("rest")
 OVERLAP = 8          # px of the rest kept inside the crop at its sides and top, so no seam shows
 BAND, FADE = 160, 48 # px at the crop's bottom the rest draws over the layers behind her face, and over which it fades in
@@ -363,10 +364,10 @@ def rest_of_picture(name, whole, box):
     return int(x + x0), int(y + y0), out[y0:y1, x0:x1]
 
 
-def build(name):
+def build(name, out=None):
     work = REPO / "logs" / "layers" / name / "split"
-    out = CHARACTERS / name / "layers"
-    out.mkdir(exist_ok=True)
+    out = out or CHARACTERS / name / "layers"
+    out.mkdir(parents=True, exist_ok=True)
     for f in out.glob("*.png"):
         f.unlink()
     calm = work / "calm"
@@ -434,6 +435,8 @@ def build(name):
         if whole is not None:
             keep(f"iris_{state}_{side}", fill_iris(own, whole))
 
+    moves = anchor_eyes(out, layers)
+
     rest = rest_of_picture(name, work / WHOLE, box)
     if rest is not None:
         x, y, a = rest
@@ -448,7 +451,7 @@ def build(name):
             "layers": layers, "expressions": EXPRESSIONS}
     (out / "layers.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
     print(f"{len(layers)} layers in {out}")
-    return spec
+    return spec, moves
 
 
 def compose(folder, spec, state, background=(255, 255, 255)):
@@ -507,8 +510,8 @@ def compose(folder, spec, state, background=(255, 255, 255)):
     return c.convert("RGB")
 
 
-def sheet(name, spec):
-    folder = CHARACTERS / name / "layers"
+def sheet(name, spec, folder=None):
+    folder = folder or CHARACTERS / name / "layers"
     states = {**spec["expressions"], **SHEET}
     face = spec["layers"]["face"]
     x, y, w, h = face
@@ -524,47 +527,90 @@ def sheet(name, spec):
         px, py = (i % cols) * tw, (i // cols) * (th + 18)
         s.paste(im, (px, py + 18))
         d.text((px + 4, py + 3), label, fill="black")
-    path = REPO / "logs" / f"layers_{name}.png"
+    path = REPO / "logs" / f"layers_{name}{'_draft' if folder != CHARACTERS / name / 'layers' else ''}.png"
     s.save(path)
     print(path)
 
 
-def eyes_moved(name, spec):
-    """The open-eyed states whose eyes sit elsewhere than her calm ones: a lower lid moved by more than EYE_MOVED of the
-    calm eye white's height. A state opens, narrows or turns her eyes; it does not move them on her face (her skin and
-    nose are the calm seed's), so such a seed has her head tilted and must be made again."""
-    folder = CHARACTERS / name / "layers"
-    L = spec["layers"]
+def lower_lid(a, x0, x1):
+    """The lowest opaque row of each column x0..x1 of a layer, NaN where the column is empty."""
+    m = a[..., 3] > 128
+    rows = np.where(m.any(0), m.shape[0] - 1 - np.argmax(m[::-1], 0), -1).astype(float)
+    rows[rows < 0] = np.nan
+    return rows[x0:x1]
 
-    def bottom(key):
-        a = np.asarray(Image.open(folder / f"{key}.png"))[..., 3] > 128
-        return L[key][1] + np.nonzero(a.any(1))[0].max()
 
-    found = []
+def anchor_eyes(folder, layers):
+    """Her eye sockets are fixed on her face: a state opens, narrows, shuts or turns her eyes, but does not move them.
+    Qwen's edit can move them (it tilts her head a little), so each state's eye (white, iris, lashes) is moved back so
+    that its lower lid sits on calm's, and the brow on that side by as much: what moved there was her head. Open eyes
+    are measured by the eye white's lower edge; shut ones (closed: the upper lid come down onto the lower) by the lashes'
+    lower edge, against calm's lower lid (its eye white's lower edge, or its lower lashes where they are drawn below
+    it); both over the middle LID_SPAN of the eye. Eyes that smile shut (happy, laugh) push the lower lid up, and dizzy
+    eyes are a drawn sign, not lids: those are left as drawn. Returns {(state, side): px moved down}."""
+    imgs = {}
+
+    def get(key):
+        if key not in imgs:
+            imgs[key] = np.asarray(Image.open(folder / f"{key}.png"))
+        return imgs[key]
+
+    def lid(key, x0, x1):
+        """The lower edge over frame columns x0..x1, in frame px."""
+        x, y, w, h = layers[key]
+        a = np.full(x1 - x0, np.nan)
+        lo, hi = max(x0, x), min(x1, x + w)
+        if hi > lo:
+            a[lo - x0:hi - x0] = lower_lid(get(key), lo - x, hi - x) + y
+        return a
+
+    moves = {}
     for state, take in TAKES.items():
-        for side, word in (("L", "left"), ("R", "right")):
-            calm, key = f"eyewhite_calm_{side}", f"eyewhite_{state}_{side}"
-            if state == "calm" or take.get("eyes") != "open" or key not in L or calm not in L:
+        eyes = take.get("eyes")
+        if state == "calm" or not eyes or state in ("happy", "laugh", "dizzy"):
+            continue
+        part = "eyewhite" if eyes == "open" else "eyelash"
+        for side in "LR":
+            key, white = f"{part}_{state}_{side}", f"eyewhite_calm_{side}"
+            if key not in layers or white not in layers:
                 continue
-            d = bottom(key) - bottom(calm)
-            if abs(d) > EYE_MOVED * L[calm][3]:
-                found.append(f"{state} ({word} eye {abs(d)} px {'down' if d > 0 else 'up'})")
-    return found
+            x, _, w, _ = layers[white]
+            x0, x1 = int(x + w * (1 - LID_SPAN) / 2), int(x + w * (1 + LID_SPAN) / 2)
+            calm = lid(white, x0, x1)
+            if eyes == "shut" and f"eyelash_calm_{side}" in layers:
+                calm = np.fmax(calm, lid(f"eyelash_calm_{side}", x0, x1))
+            d = calm - lid(key, x0, x1)
+            if np.isnan(d).all():
+                continue
+            dy = int(round(float(np.nanmedian(d))))
+            moves[(state, side)] = dy
+            for k in (f"eyewhite_{state}_{side}", f"iris_{state}_{side}", f"eyelash_{state}_{side}",
+                      f"brow_{state}_{side}"):
+                if k in layers:
+                    layers[k][1] += dy
+    return moves
 
 
 def main():
-    name, named = sys.argv[1], sys.argv[2:]
+    draft = "--draft" in sys.argv
+    name, named = sys.argv[1], [a for a in sys.argv[2:] if a != "--draft"]
     work = REPO / "logs" / "layers" / name / "split"
     seeds = CHARACTERS / name / "seeds"
     todo = named or [s for s in [*TAKES, WHOLE] if (seeds / f"{'calm' if s == WHOLE else s}.png").exists()
                      and not (work / s).exists()]
     if todo:
         split(name, todo)
-    spec = build(name)
-    sheet(name, spec)
-    moved = eyes_moved(name, spec)
-    if moved:
-        print(f"Her eyes moved on her face in: {', '.join(moved)}. Make those seeds again (make_seeds.py).")
+    out = REPO / "logs" / "layers" / name / "draft" if draft else None
+    spec, moves = build(name, out)
+    sheet(name, spec, out)
+    L = spec["layers"]
+    for (state, side), dy in sorted(moves.items()):
+        print(f"  {state} {'left' if side == 'L' else 'right'} eye moved {abs(dy)} px {'down' if dy > 0 else 'up'} onto calm's lower lid"
+              if dy else f"  {state} {'left' if side == 'L' else 'right'} eye in place")
+    far = [f"{s} ({'left' if side == 'L' else 'right'} eye)" for (s, side), dy in moves.items()
+           if abs(dy) > EYE_MOVED * L[f"eyewhite_calm_{side}"][3]]
+    if far:
+        print(f"Her eyes had moved far on her face in: {', '.join(far)}. Make those seeds again (make_seeds.py).")
 
 
 if __name__ == "__main__":
