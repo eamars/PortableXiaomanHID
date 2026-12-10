@@ -22,6 +22,7 @@
 #include "log_ring.h"
 #include "lvgl_display.h"
 #include "display_flush.h"
+#include "her.h"
 #include "wifi.h"
 
 #define TAG "RemoteHTTP"
@@ -54,7 +55,12 @@ static const char HELP[] =
     "POST /tear_free?on=0            each area waits for the panel's scan (1) or is sent at once (0, the default)\n"
     "POST /ota                       the body is a new firmware (build/XiaomanHID.bin); restarts into it\n"
     "POST /face                      the body is a new face (tools/face_bake/board/<name>.bin); restarts\n"
-    "POST /restart\n";
+    "POST /restart\n"
+    "GET  /chat                      a page to talk to her (her agent harness)\n"
+    "POST /chat                      the body is a message for her, or /status, /compact, /reload\n"
+    "GET  /chat/log?from=N           the chat from position N (headers X-Chat-Next, X-Busy)\n"
+    "GET  /file?path=settings.json   a file of her storage (/h): her settings, data/conv/000001.jsonl, ...\n"
+    "PUT  /file?path=settings.json   the body replaces that file (up to 256 KB)\n";
 
 
 static esp_err_t reply(httpd_req_t *req, const char *status, const char *type, const char *body) {
@@ -341,8 +347,143 @@ static esp_err_t restart_post(httpd_req_t *req) {
 }
 
 
-// Receive the body in chunks and hand each to `write`
 typedef esp_err_t (*sink_t)(void *ctx, const void *data, size_t len);
+static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx);
+
+
+// Her agent harness: the chat page, her messages, the chat as it happens, the files of her storage
+
+#define CHAT_MAX 2048
+#define FILE_PUT_MAX (256 * 1024)
+
+extern const char chat_page_start[] asm("_binary_chat_page_html_start");
+extern const char chat_page_end[] asm("_binary_chat_page_html_end");
+
+static esp_err_t chat_page_get(httpd_req_t *req) {
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    return httpd_resp_send(req, chat_page_start, chat_page_end - chat_page_start);
+}
+
+
+static esp_err_t chat_post(httpd_req_t *req) {
+    if (req->content_len == 0 || req->content_len > CHAT_MAX) {
+        return reply(req, "400 Bad Request", "text/plain", "a message of 1 to 2048 bytes\n");
+    }
+    char *text = malloc(req->content_len + 1);
+    if (text == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    size_t got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, text + got, req->content_len - got);
+        if (n <= 0) {
+            free(text);
+            return ESP_FAIL;
+        }
+        got += n;
+    }
+    text[got] = '\0';
+    const bool queued = her_send(text);
+    free(text);
+    return queued ? reply(req, "200 OK", "text/plain", "ok\n")
+                  : reply(req, "503 Service Unavailable", "text/plain", "She has too many messages waiting\n");
+}
+
+
+static esp_err_t chat_log_get(httpd_req_t *req) {
+    char from_s[16];
+    const size_t from = query(req, "from", from_s, sizeof(from_s)) ? strtoul(from_s, NULL, 10) : 0;
+    char *buf = malloc(CHUNK);
+    if (buf == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    size_t next;
+    const size_t n = her_chat_read(from, buf, CHUNK, &next);
+    char next_s[16];
+    snprintf(next_s, sizeof(next_s), "%u", (unsigned) next);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "X-Chat-Next", next_s);
+    httpd_resp_set_hdr(req, "X-Busy", her_busy() ? "1" : "0");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    const esp_err_t ret = httpd_resp_send(req, buf, n);
+    free(buf);
+    return ret;
+}
+
+
+// A path under her storage: letters, digits, '-', '_', '.', '/'; no "..", not absolute
+static bool her_path(httpd_req_t *req, char *full, size_t size) {
+    char rel[96];
+    if (!query(req, "path", rel, sizeof(rel)) || !rel[0] || rel[0] == '/' || strstr(rel, "..")) {
+        return false;
+    }
+    for (const char *c = rel; *c; c++) {
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr("-_./", *c))) {
+            return false;
+        }
+    }
+    snprintf(full, size, HER_ROOT "/%s", rel);
+    return true;
+}
+
+
+static esp_err_t file_get(httpd_req_t *req) {
+    char path[128];
+    if (!her_path(req, path, sizeof(path))) {
+        return reply(req, "400 Bad Request", "text/plain", "path=a file under her storage, e.g. settings.json\n");
+    }
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        return reply(req, "404 Not Found", "text/plain", "no such file\n");
+    }
+    char *buf = malloc(CHUNK);
+    if (buf == NULL) {
+        fclose(f);
+        return httpd_resp_send_500(req);
+    }
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    esp_err_t ret = ESP_OK;
+    size_t n;
+    while (ret == ESP_OK && (n = fread(buf, 1, CHUNK, f)) > 0) {
+        ret = httpd_resp_send_chunk(req, buf, n);
+    }
+    fclose(f);
+    free(buf);
+    return ret == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : ret;
+}
+
+
+static esp_err_t file_sink(void *ctx, const void *data, size_t len) {
+    return fwrite(data, 1, len, (FILE *) ctx) == len ? ESP_OK : ESP_FAIL;
+}
+
+
+static esp_err_t file_put(httpd_req_t *req) {
+    char path[128], tmp[136];
+    if (!her_path(req, path, sizeof(path)) || req->content_len > FILE_PUT_MAX) {
+        return reply(req, "400 Bad Request", "text/plain", "path=a file under her storage, up to 256 KB\n");
+    }
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE *f = fopen(tmp, "wb");
+    if (f == NULL) {
+        return reply(req, "500 Internal Server Error", "text/plain", "can't write there (is her storage mounted?)\n");
+    }
+    esp_err_t ret = receive(req, file_sink, f);
+    fclose(f);
+    if (ret == ESP_OK) {
+        remove(path);
+        ret = rename(tmp, path) == 0 ? ESP_OK : ESP_FAIL;
+    }
+    if (ret != ESP_OK) {
+        remove(tmp);
+        return reply(req, "500 Internal Server Error", "text/plain", "the upload failed\n");
+    }
+    ESP_LOGI(TAG, "File written: %s (%u bytes)", path, (unsigned) req->content_len);
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+// Receive the body in chunks and hand each to `write`
 
 static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx) {
     char *buf = malloc(CHUNK);
@@ -491,6 +632,11 @@ esp_err_t remote_http_start(void) {
         {.uri = "/restart", .method = HTTP_POST, .handler = restart_post},
         {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
         {.uri = "/face", .method = HTTP_POST, .handler = face_post},
+        {.uri = "/chat", .method = HTTP_GET, .handler = chat_page_get},
+        {.uri = "/chat", .method = HTTP_POST, .handler = chat_post},
+        {.uri = "/chat/log", .method = HTTP_GET, .handler = chat_log_get},
+        {.uri = "/file", .method = HTTP_GET, .handler = file_get},
+        {.uri = "/file", .method = HTTP_PUT, .handler = file_put},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "%s", uris[i].uri);

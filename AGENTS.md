@@ -44,6 +44,16 @@ On the computer, `tools/remote/xh.py` drives the unit over Wi-Fi: her commands, 
 
 Our own drivers go in `components/`.
 
+## The agent harness
+
+`harness/` is her agent harness (ADR-002), in plain C: `core/` is the same code for the computer and the unit, and reaches the system only through `platform/plat.h`; `platform/host/` is the computer's side.
+
+- **Build on the computer:** `powershell harness\build.ps1` (MSVC Build Tools, with ESP-IDF's CMake and Ninja) makes `harness\build\harness.exe`.
+- **Talk to her:** `harness\build\harness.exe chat --settings harness\settings\local.json --data logs\harness\<name> --stats logs\harness\<name>_stats.jsonl`. Type a message, or pipe a file of them; `/status`, `/compact`, `/wait SECONDS` and `/quit` go to the harness. `--quiet SECONDS` and `--budget TOKENS` change those settings for one run, to test compaction.
+- **The engine** in `harness/settings/local.json` is the local one on port 1919 (Anthropic's Messages API). Her character is in `harness/characters/`.
+- **On the unit** (ADR-003) the same core runs as the `her` service (`main/services/her.c`, built through `components/harness/`), with her storage on the `harness` partition at `/h`. Give her settings and character with `venv\Scripts\python.exe tools/remote/xh.py harness-setup --tz <POSIX time zone>` (it puts this computer's address in for the engine; neither goes into the repository). Talk to her at `http://xiaoman.local/chat`, or `xh.py chat "text"`; `xh.py file <path>` reads her files (`data/conv/000001.jsonl`, ...).
+- **Her data folder** holds the transcripts (`conv/`, one message per line, exactly as sent: never edit them, or the cache and her thinking no longer match), her memory files (`memories/`) and `state.json`.
+
 ## Decisions and ADRs
 
 Work is planned and recorded as architecture decision records in [docs/developments_plans](docs/developments_plans/README.md), in the Open Weapon Mount Computer firmware's form: plain words; what we want, the owner's direction, what we know (measured or checked), what we do, how the unit shows it works. An ADR is approved by the owner before work starts, and one is open at a time.

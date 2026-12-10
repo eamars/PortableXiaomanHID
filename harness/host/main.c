@@ -1,0 +1,190 @@
+// harness chat: talk to her on the computer. Her words stream; her face shows as text.
+//
+//   harness chat --settings harness/settings/local.json --data logs/harness/claude_chan
+//                [--stats logs/harness/stats.jsonl] [--quiet SECONDS] [--budget TOKENS]
+//
+// Lines starting with '/' are for the harness: /compact, /status, /wait SECONDS, /quit.
+// Input can be typed or piped from a file (one message per line).
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "hx.h"
+
+#define DIM "\x1b[2m"
+#define CYAN "\x1b[36m"
+#define YELLOW "\x1b[33m"
+#define RESET "\x1b[0m"
+
+static agent_t ag;
+static FILE *stats_file;
+static int mode;  // 0 nothing yet, 1 thinking, 2 her words
+
+static void her(void) {
+    if (mode != 2) printf("%s%s%s: ", mode ? RESET "\n" : "", "", ag.set.name);
+    mode = 2;
+}
+static void ui_text(const char *s, size_t n) {
+    her();
+    fwrite(s, 1, n, stdout);
+    fflush(stdout);
+}
+static void ui_thinking(const char *s, size_t n) {
+    if (mode != 1) printf("%s%s(thinking) ", mode ? "\n" : "", DIM);
+    mode = 1;
+    fwrite(s, 1, n, stdout);
+    fflush(stdout);
+}
+static void line_break(void) {
+    if (mode) printf(RESET "\n");
+    mode = 0;
+}
+static void ui_face(const char *e, const char *l) {
+    line_break();
+    printf(CYAN "[face: %s, looking %s]" RESET "\n", e, l);
+}
+static void ui_tool(const char *name, const char *input) {
+    line_break();
+    printf(CYAN "[%s %.200s%s]" RESET "\n", name, input, strlen(input) > 200 ? "..." : "");
+}
+static void ui_note(const char *s) {
+    line_break();
+    printf(YELLOW "[harness] %s" RESET "\n", s);
+}
+static long field(const char *json, const char *key) {
+    char k[40];
+    snprintf(k, sizeof k, "\"%s\":", key);
+    const char *p = strstr(json, k);
+    return p ? atol(p + strlen(k)) : 0;
+}
+static void ui_stats(const char *json) {
+    if (stats_file) fprintf(stats_file, "%s\n", json), fflush(stats_file);
+    line_break();
+    long in = field(json, "input"), cw = field(json, "cache_write"), cr = field(json, "cache_read");
+    long total = in + cw + cr;
+    printf(DIM "[%ld tokens, %ld%% from the cache, first token %.1f s, all %.1f s, request %ld KB, "
+               "harness CPU %ld ms, memory peak %ld KB]" RESET "\n",
+           total, total ? cr * 100 / total : 0, field(json, "ttft_ms") / 1000.0, field(json, "total_ms") / 1000.0,
+           field(json, "req_bytes") / 1024, field(json, "cpu_ms"), field(json, "mem_peak") / 1024);
+}
+
+// ---- input: a thread reads lines, the main loop waits for one with a timeout
+static HANDLE ready, taken;
+static char line[8192];
+static bool input_eof;
+
+static DWORD WINAPI reader(LPVOID arg) {
+    (void)arg;
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD m;
+    bool console = GetConsoleMode(in, &m);
+    for (;;) {
+        bool ok;
+        if (console) {
+            WCHAR w[4096];
+            DWORD got = 0;
+            ok = ReadConsoleW(in, w, 4095, &got, NULL) && got;
+            w[got] = 0;
+            WideCharToMultiByte(CP_UTF8, 0, w, -1, line, sizeof line, NULL, NULL);
+        } else {
+            ok = fgets(line, sizeof line, stdin) != NULL;
+        }
+        if (!ok) input_eof = true;
+        line[strcspn(line, "\r\n")] = 0;
+        SetEvent(ready);
+        if (input_eof) return 0;
+        WaitForSingleObject(taken, INFINITE);
+    }
+}
+
+// Waits for a line; on a quiet timeout lets the agent compact. Returns false at the end of input.
+static bool next_line(char *out, size_t n, bool echo) {
+    for (;;) {
+        int left = agent_quiet_left_s(&ag);
+        DWORD wait = left < 0 ? INFINITE : (DWORD)left * 1000 + 50;
+        if (WaitForSingleObject(ready, wait) == WAIT_OBJECT_0) {
+            if (input_eof) return false;
+            snprintf(out, n, "%s", line);
+            SetEvent(taken);
+            if (echo) printf("%s\n", out);
+            return true;
+        }
+        agent_idle(&ag);
+    }
+}
+
+static void wait_s(int s) {
+    int64_t end = plat_ms() + (int64_t)s * 1000;
+    while (plat_ms() < end) {
+        int left = agent_quiet_left_s(&ag);
+        int64_t until = end - plat_ms();
+        if (left >= 0 && (int64_t)left * 1000 < until) until = (int64_t)left * 1000 + 50;
+        Sleep((DWORD)(until > 0 ? until : 0));
+        agent_idle(&ag);
+    }
+}
+
+int main(int argc, char **argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD m;
+    if (GetConsoleMode(out, &m)) SetConsoleMode(out, m | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+
+    const char *settings = NULL, *data = NULL, *stats = NULL;
+    int quiet = -1, budget = -1;
+    if (argc < 2 || strcmp(argv[1], "chat")) {
+        fprintf(stderr, "usage: harness chat --settings FILE --data FOLDER [--stats FILE] [--quiet S] [--budget TOKENS]\n");
+        return 2;
+    }
+    for (int i = 2; i + 1 < argc; i += 2) {
+        if (!strcmp(argv[i], "--settings")) settings = argv[i + 1];
+        else if (!strcmp(argv[i], "--data")) data = argv[i + 1];
+        else if (!strcmp(argv[i], "--stats")) stats = argv[i + 1];
+        else if (!strcmp(argv[i], "--quiet")) quiet = atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "--budget")) budget = atoi(argv[i + 1]);
+        else return fprintf(stderr, "unknown option %s\n", argv[i]), 2;
+    }
+    if (!settings || !data) return fprintf(stderr, "--settings and --data are needed\n"), 2;
+    if (stats) stats_file = fopen(stats, "ab");
+
+    hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats};
+    char err[300];
+    if (!agent_open(&ag, settings, data, ui, err, sizeof err)) return fprintf(stderr, "%s\n", err), 1;
+    if (quiet >= 0) ag.set.quiet_s = quiet;
+    if (budget > 0) ag.set.budget = budget;
+    if (quiet >= 0 || budget > 0) ui_note("for this run: quiet time and budget changed from the command line");
+    agent_idle(&ag);  // quiet long enough while the harness was not running
+
+    ready = CreateEventA(NULL, FALSE, FALSE, NULL);
+    taken = CreateEventA(NULL, FALSE, FALSE, NULL);
+    CreateThread(NULL, 0, reader, NULL, 0, NULL);
+    bool piped = !GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &m);
+
+    char msg[8192];
+    for (;;) {
+        printf("\nyou> ");
+        fflush(stdout);
+        if (!next_line(msg, sizeof msg, piped)) break;
+        if (!msg[0]) continue;
+        if (!strcmp(msg, "/quit")) break;
+        if (!strcmp(msg, "/compact")) {
+            agent_compact(&ag, "asked");
+        } else if (!strncmp(msg, "/wait ", 6)) {
+            wait_s(atoi(msg + 6));
+        } else if (!strcmp(msg, "/status")) {
+            printf("conversation %d, %ld tokens, quiet compaction in %d s; memory %zu KB now, %zu KB peak, cap %zu KB; "
+                   "storage %zu of %zu KB\n",
+                   ag.conv, ag.tokens, agent_quiet_left_s(&ag), hx_mem.now / 1024, hx_mem.peak / 1024, hx_mem.cap / 1024,
+                   hx_store.used / 1024, hx_store.cap / 1024);
+        } else if (msg[0] == '/') {
+            printf("harness commands: /compact, /status, /wait SECONDS, /quit\n");
+        } else {
+            agent_turn(&ag, msg);
+            line_break();
+        }
+    }
+    agent_close(&ag);
+    if (stats_file) fclose(stats_file);
+    return 0;
+}

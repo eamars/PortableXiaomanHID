@@ -70,7 +70,8 @@ The first recording showed a reaction to a tap cross-fading for 90 ms: for a fra
 
 **The owner's look on the unit:** no tearing with anti-tearing off; the face looks good; the bubble's letters are clean with the uncompressed fonts.
 
-**Left:**
+**Closed** (2026-12-10). The owner saw the three girls on the unit: no tearing, the face good, the bubble clean, the laugh right. The two items below are parked in the index, each with what brings it back; ADR-001 is Built.
+
+**Parked:**
 - LVGL wraps Chinese before any character, so a closing mark (。，！) can start a line on its own.
-- The owner's look at her laughing mouth and the parts' colour since these fixes.
 - The proposed burn-in measures.

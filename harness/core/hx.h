@@ -1,0 +1,130 @@
+// The harness core: portable C11, no system calls except through plat.h and stdio.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include "plat.h"
+
+// ---- memory, counted against a cap (the unit's budget) ----
+typedef struct {
+    size_t now, peak, cap;
+    unsigned fails;
+} hx_mem_t;
+extern hx_mem_t hx_mem;
+void *hx_alloc(size_t n);
+void *hx_realloc(void *p, size_t n);
+void hx_free(void *p);
+char *hx_strndup(const char *s, size_t n);
+
+// ---- a growing byte buffer, always NUL-terminated ----
+typedef struct {
+    char *p;
+    size_t n, cap;
+    bool oom;
+} buf_t;
+bool buf_put(buf_t *b, const void *p, size_t n);
+bool buf_puts(buf_t *b, const char *s);
+bool buf_printf(buf_t *b, const char *fmt, ...);
+void buf_json_str(buf_t *b, const char *s, size_t n);  // a quoted, escaped JSON string
+void buf_reset(buf_t *b);
+void buf_free(buf_t *b);
+
+// ---- JSON ----
+typedef enum { J_NULL, J_BOOL, J_NUM, J_STR, J_ARR, J_OBJ } jtype_t;
+typedef struct jv {
+    jtype_t t;
+    const char *s;  // J_STR: decoded, NUL-terminated
+    size_t n;       // J_STR: length; J_ARR / J_OBJ: number of children
+    double num;
+    bool b;
+    const char *key;  // set on members of an object
+    struct jv *kid, *next;
+} jv_t;
+typedef struct jchunk jchunk_t;
+typedef struct {
+    jchunk_t *head;
+} jarena_t;
+jv_t *json_parse(jarena_t *a, const char *text, size_t n);  // NULL if malformed
+void jarena_free(jarena_t *a);
+jv_t *jget(const jv_t *obj, const char *key);
+const char *jstr(const jv_t *v, const char *dflt);
+double jnum(const jv_t *v, double dflt);
+bool jbool(const jv_t *v, bool dflt);
+
+// ---- files, counted against the storage cap ----
+typedef struct {
+    char root[200];
+    size_t used, cap;   // bytes in the data folder, and the most it may hold
+    size_t written;     // bytes written since the counter was last read
+} store_t;
+extern store_t hx_store;
+bool store_init(const char *root, size_t cap);
+void store_path(char *out, size_t n, const char *rel);
+long store_size(const char *rel);  // -1 if missing
+bool store_append(const char *rel, const void *p, size_t n);
+bool store_write(const char *rel, const void *p, size_t n);  // replaces the file
+bool store_read(const char *rel, buf_t *out, size_t max);     // false if missing or too big
+bool store_remove(const char *rel);
+bool store_rename(const char *from, const char *to);
+// Calls fn for each line of a file, without its newline; holds one line at a time.
+void store_each_line(const char *rel, void (*fn)(void *ctx, const char *line, size_t n, int no), void *ctx);
+
+// ---- settings ----
+typedef struct {
+    char name[32];        // the girl, e.g. "Claude-chan"
+    char host[96];
+    int port;
+    char path[64];
+    char api_key[160];    // empty for the local engine
+    char model[96];
+    int max_tokens;
+    bool thinking;
+    int window;           // the model's context, tokens
+    int budget;           // the conversation's ceiling, tokens
+    double compact_ratio; // compact at the end of a turn past this share of the budget
+    int quiet_s;          // compact after this long quiet ...
+    int quiet_floor;      // ... if the conversation is longer than this, tokens
+    int tool_steps;       // the most model calls in one turn
+    size_t mem_cap;
+    size_t store_cap;
+    char character[200];  // her character prompt, a file
+} settings_t;
+bool settings_load(settings_t *s, const char *file, char *err, size_t errn);
+
+// ---- what the harness shows; the host or the unit supplies it ----
+typedef struct {
+    void (*text)(const char *s, size_t n);      // her words, as they stream
+    void (*thinking)(const char *s, size_t n);  // her reasoning, as it streams
+    void (*face)(const char *expression, const char *look);
+    void (*tool)(const char *name, const char *summary);
+    void (*note)(const char *line);             // the harness's own notes
+    void (*stats)(const char *json);            // one line of measurements per request
+} hx_ui_t;
+
+// ---- the agent ----
+typedef struct {
+    settings_t set;
+    hx_ui_t ui;
+    char *system;         // her character prompt, frozen
+    int conv;             // the conversation's number
+    long tokens;          // the conversation's size at its last request
+    int64_t last_active;  // epoch of the last turn
+    buf_t pending;        // messages not yet in the transcript, in transcript form
+    char face[24], look[16];
+} agent_t;
+bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);
+bool agent_turn(agent_t *ag, const char *user_text);
+// Compacts if the conversation has been quiet long enough; returns true if it did.
+bool agent_idle(agent_t *ag);
+bool agent_compact(agent_t *ag, const char *why);
+int agent_quiet_left_s(const agent_t *ag);  // seconds until a quiet compaction, or -1 for none
+void agent_close(agent_t *ag);
+
+// ---- the parts of the agent, used by agent.c ----
+extern const char TOOLS_JSON[];
+// Runs one tool call; writes its result text and says whether it failed.
+bool tool_run(agent_t *ag, const char *name, const jv_t *input, buf_t *result);
+bool memory_command(const jv_t *in, buf_t *out);
+void memory_list(buf_t *out);  // her memory files, one line each
+bool recall_search(const char *query, int limit, int skip_conv, buf_t *out);

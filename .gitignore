@@ -26,3 +26,4 @@ tools/face_bake/board/
 .claude/settings.local.json
 tools/fonts/node_modules/
 tools/fonts/package*.json
+harness/build/

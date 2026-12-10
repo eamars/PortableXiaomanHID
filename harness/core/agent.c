@@ -1,0 +1,622 @@
+// The agent: her turns, the transcript, requests built for the cache, compaction.
+//
+// The transcript of a conversation is conv/NNNNNN.jsonl: one message per line, exactly
+// as it was sent, each line after the first starting with ','. So the request's
+// "messages" array is '[' + the file + the messages not yet in it + ']', streamed from
+// storage, and a conversation sent again is the same bytes.
+#include "hx.h"
+#include "http.h"
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_BLOCKS 16
+#define TOOL_RESULT_MAX (16 * 1024)
+
+enum { B_NONE, B_TEXT, B_THINK, B_REDACTED, B_TOOL };
+typedef struct {
+    int type;
+    buf_t text;  // text, thinking, redacted data, or the tool call's input JSON
+    buf_t sig;
+    char id[96], name[48];
+} block_t;
+
+typedef struct {
+    block_t b[MAX_BLOCKS];
+    int nb;
+    char stop[32];
+    long in, cw, cr, out;
+    bool have_delta_usage;
+    int64_t t0, ttft_ms, total_ms, cpu_ms;
+    size_t req_bytes;
+    char err[400];
+} reply_t;
+
+static const char COMPACT_PROMPT[] =
+    "[device] This conversation is about to be compacted: it will be replaced by your summary of it. "
+    "Write the summary now, for yourself, in plain words, under exactly these four headings:\n"
+    "## People\nWho you talked with, and what you know about them.\n"
+    "## What happened\nWhat was said and done, in order, with anything decided.\n"
+    "## Open threads\nPromises, questions and work still open.\n"
+    "## Your state\nYour mood, your face, and anything you were in the middle of.\n"
+    "Keep facts, names, numbers and wording that matter. Don't call any tools.";
+static const char *HEADINGS[] = {"## People", "## What happened", "## Open threads", "## Your state"};
+
+static const char STATE[] = "state.json";
+static const char CARRY[] = "carry.txt";
+
+static bool mute;  // true while a summary is written: it isn't her talking
+
+static void conv_rel(int n, char *out, size_t k) { snprintf(out, k, "conv/%06d.jsonl", n); }
+
+static long conv_size(const agent_t *ag) {
+    char rel[40];
+    conv_rel(ag->conv, rel, sizeof rel);
+    long n = store_size(rel);
+    return n < 0 ? 0 : n;
+}
+
+static const char *sep(const agent_t *ag) { return (conv_size(ag) > 0 || ag->pending.n) ? "," : ""; }
+
+static void note(agent_t *ag, const char *fmt, ...) {
+    char line[600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (ag->ui.note) ag->ui.note(line);
+}
+
+static void save_state(agent_t *ag) {
+    char s[200];
+    int k = snprintf(s, sizeof s, "{\"conv\":%d,\"tokens\":%ld,\"last_active\":%lld,\"face\":\"%s\",\"look\":\"%s\"}\n",
+                     ag->conv, ag->tokens, (long long)ag->last_active, ag->face, ag->look);
+    store_write(STATE, s, (size_t)k);
+}
+
+static void prefix_build(agent_t *ag, buf_t *p) {
+    const settings_t *s = &ag->set;
+    buf_puts(p, "{\"model\":");
+    buf_json_str(p, s->model, strlen(s->model));
+    buf_printf(p, ",\"max_tokens\":%d,\"stream\":true", s->max_tokens);
+    if (s->thinking) buf_puts(p, ",\"thinking\":{\"type\":\"adaptive\"}");
+    // The top-level breakpoint follows the newest message; the explicit one keeps tools + her prompt.
+    buf_puts(p, ",\"cache_control\":{\"type\":\"ephemeral\"},\"system\":[{\"type\":\"text\",\"text\":");
+    buf_json_str(p, ag->system, strlen(ag->system));
+    buf_puts(p, ",\"cache_control\":{\"type\":\"ephemeral\"}}],\"tools\":");
+    buf_puts(p, TOOLS_JSON);
+    buf_puts(p, ",\"messages\":[");
+}
+
+// ------------------------------------------------------------ the stream of events
+static void block_free(block_t *b) {
+    buf_free(&b->text);
+    buf_free(&b->sig);
+    b->type = B_NONE;
+}
+
+static void reply_free(reply_t *r) {
+    for (int i = 0; i < MAX_BLOCKS; i++) block_free(&r->b[i]);
+}
+
+static void usage(reply_t *r, const jv_t *u) {
+    if (!u) return;
+    r->in = (long)jnum(jget(u, "input_tokens"), r->in);
+    r->cw = (long)jnum(jget(u, "cache_creation_input_tokens"), r->cw);
+    r->cr = (long)jnum(jget(u, "cache_read_input_tokens"), r->cr);
+    r->out = (long)jnum(jget(u, "output_tokens"), r->out);
+}
+
+static void event(agent_t *ag, reply_t *r, const char *data, size_t n) {
+    jarena_t a = {0};
+    jv_t *e = json_parse(&a, data, n);
+    const char *type = jstr(jget(e, "type"), "");
+    int idx = (int)jnum(jget(e, "index"), -1);
+    block_t *b = (idx >= 0 && idx < MAX_BLOCKS) ? &r->b[idx] : NULL;
+    if (!e) {
+        snprintf(r->err, sizeof r->err, "an event that isn't JSON: %.80s", data);
+    } else if (!strcmp(type, "message_start")) {
+        usage(r, jget(jget(e, "message"), "usage"));
+    } else if (!strcmp(type, "content_block_start")) {
+        if (!b) {
+            snprintf(r->err, sizeof r->err, "more than %d content blocks", MAX_BLOCKS);
+        } else {
+            const jv_t *cb = jget(e, "content_block");
+            const char *t = jstr(jget(cb, "type"), "");
+            if (idx + 1 > r->nb) r->nb = idx + 1;
+            if (!strcmp(t, "text")) b->type = B_TEXT, buf_puts(&b->text, jstr(jget(cb, "text"), ""));
+            else if (!strcmp(t, "thinking")) b->type = B_THINK, buf_puts(&b->text, jstr(jget(cb, "thinking"), "")), buf_puts(&b->sig, jstr(jget(cb, "signature"), ""));
+            else if (!strcmp(t, "redacted_thinking")) b->type = B_REDACTED, buf_puts(&b->text, jstr(jget(cb, "data"), ""));
+            else if (!strcmp(t, "tool_use")) {
+                b->type = B_TOOL;
+                snprintf(b->id, sizeof b->id, "%s", jstr(jget(cb, "id"), ""));
+                snprintf(b->name, sizeof b->name, "%s", jstr(jget(cb, "name"), ""));
+            } else snprintf(r->err, sizeof r->err, "a content block the harness doesn't know: %s", t);
+        }
+    } else if (!strcmp(type, "content_block_delta") && b) {
+        const jv_t *d = jget(e, "delta");
+        const char *t = jstr(jget(d, "type"), "");
+        if (!r->ttft_ms) r->ttft_ms = plat_ms() - r->t0;
+        if (!strcmp(t, "text_delta")) {
+            const jv_t *s = jget(d, "text");
+            if (s && s->t == J_STR) {
+                buf_put(&b->text, s->s, s->n);
+                if (!mute && ag->ui.text) ag->ui.text(s->s, s->n);
+            }
+        } else if (!strcmp(t, "thinking_delta")) {
+            const jv_t *s = jget(d, "thinking");
+            if (s && s->t == J_STR) {
+                buf_put(&b->text, s->s, s->n);
+                if (!mute && ag->ui.thinking) ag->ui.thinking(s->s, s->n);
+            }
+        } else if (!strcmp(t, "signature_delta")) {
+            buf_puts(&b->sig, jstr(jget(d, "signature"), ""));
+        } else if (!strcmp(t, "input_json_delta")) {
+            buf_puts(&b->text, jstr(jget(d, "partial_json"), ""));
+        }
+    } else if (!strcmp(type, "message_delta")) {
+        snprintf(r->stop, sizeof r->stop, "%s", jstr(jget(jget(e, "delta"), "stop_reason"), ""));
+        usage(r, jget(e, "usage"));
+    } else if (!strcmp(type, "error")) {
+        snprintf(r->err, sizeof r->err, "the engine: %s", jstr(jget(jget(e, "error"), "message"), data));
+    }
+    jarena_free(&a);
+}
+
+// Sends prefix + transcript + pending, and reads the reply's events.
+static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
+    memset(r, 0, sizeof *r);
+    char rel[40], path[300];
+    conv_rel(ag->conv, rel, sizeof rel);
+    store_path(path, sizeof path, rel);
+    long fsize = conv_size(ag);
+    r->req_bytes = prefix->n + (size_t)fsize + ag->pending.n + 2;
+    char headers[300];
+    snprintf(headers, sizeof headers, "anthropic-version: 2023-06-01\r\n%s%s%s", ag->set.api_key[0] ? "x-api-key: " : "",
+             ag->set.api_key, ag->set.api_key[0] ? "\r\n" : "");
+    int64_t cpu0 = plat_cpu_ms();
+    r->t0 = plat_ms();
+    http_t h;
+    if (!http_open(&h, ag->set.host, ag->set.port, ag->set.path, headers, r->req_bytes)) {
+        snprintf(r->err, sizeof r->err, "can't reach %s:%d", ag->set.host, ag->set.port);
+        return false;
+    }
+    bool ok = http_send(&h, prefix->p, prefix->n);
+    FILE *f = fsize > 0 ? fopen(path, "rb") : NULL;
+    if (f) {
+        char chunk[8192];
+        size_t k;
+        while (ok && (k = fread(chunk, 1, sizeof chunk, f)) > 0) ok = http_send(&h, chunk, k);
+        fclose(f);
+    }
+    ok = ok && http_send(&h, ag->pending.p ? ag->pending.p : "", ag->pending.n) && http_send(&h, "]}", 2);
+    if (!ok) {
+        snprintf(r->err, sizeof r->err, "the request broke off while sending");
+        http_close(&h);
+        return false;
+    }
+    int status = http_response(&h);
+    buf_t line = {0}, data = {0};
+    if (status != 200) {
+        http_body(&h, &data, 2000);
+        snprintf(r->err, sizeof r->err, "HTTP %d: %.300s", status, data.p ? data.p : "");
+    } else {
+        while (http_line(&h, &line) && !r->err[0]) {
+            if (!line.n) {
+                if (data.n) event(ag, r, data.p, data.n);
+                buf_reset(&data);
+            } else if (!strncmp(line.p, "data:", 5)) {
+                const char *d = line.p + 5 + (line.p[5] == ' ');
+                if (data.n) buf_put(&data, "\n", 1);
+                buf_puts(&data, d);
+            }
+        }
+        if (data.n && !r->err[0]) event(ag, r, data.p, data.n);
+        if (!r->err[0] && !r->stop[0]) snprintf(r->err, sizeof r->err, "the reply ended before it finished%s", h.failed ? " (timeout or network)" : "");
+        if (line.oom || data.oom) snprintf(r->err, sizeof r->err, "out of memory reading the reply");
+    }
+    buf_free(&line);
+    buf_free(&data);
+    http_close(&h);
+    r->total_ms = plat_ms() - r->t0;
+    r->cpu_ms = plat_cpu_ms() - cpu0;
+    return !r->err[0];
+}
+
+static void stats(agent_t *ag, const char *kind, const reply_t *r) {
+    long total = r->in + r->cw + r->cr;
+    char s[700];
+    snprintf(s, sizeof s,
+             "{\"t\":%lld,\"kind\":\"%s\",\"conv\":%d,\"stop\":\"%s\",\"req_bytes\":%zu,\"conv_bytes\":%ld,"
+             "\"store_used\":%zu,\"written\":%zu,\"mem_now\":%zu,\"mem_peak\":%zu,\"cpu_ms\":%lld,"
+             "\"ttft_ms\":%lld,\"total_ms\":%lld,\"input\":%ld,\"cache_write\":%ld,\"cache_read\":%ld,"
+             "\"output\":%ld,\"cached\":%.3f}",
+             (long long)plat_epoch(), kind, ag->conv, r->stop, r->req_bytes, conv_size(ag), hx_store.used,
+             hx_store.written, hx_mem.now, hx_mem.peak, (long long)r->cpu_ms, (long long)r->ttft_ms,
+             (long long)r->total_ms, r->in, r->cw, r->cr, r->out, total ? (double)r->cr / total : 0.0);
+    if (ag->ui.stats) ag->ui.stats(s);
+}
+
+// ------------------------------------------------------------ the reply as a message
+static bool assistant_json(const reply_t *r, buf_t *m, char *err, size_t errn) {
+    buf_puts(m, "{\"role\":\"assistant\",\"content\":[");
+    bool first = true;
+    for (int i = 0; i < r->nb; i++) {
+        const block_t *b = &r->b[i];
+        if (b->type == B_NONE || (b->type == B_TEXT && !b->text.n)) continue;  // the API refuses empty text
+        if (!first) buf_put(m, ",", 1);
+        first = false;
+        const char *t = b->text.p ? b->text.p : "";
+        if (b->type == B_TEXT) {
+            buf_puts(m, "{\"type\":\"text\",\"text\":");
+            buf_json_str(m, t, b->text.n);
+        } else if (b->type == B_THINK) {
+            buf_puts(m, "{\"type\":\"thinking\",\"thinking\":");
+            buf_json_str(m, t, b->text.n);
+            buf_puts(m, ",\"signature\":");
+            buf_json_str(m, b->sig.p ? b->sig.p : "", b->sig.n);
+        } else if (b->type == B_REDACTED) {
+            buf_puts(m, "{\"type\":\"redacted_thinking\",\"data\":");
+            buf_json_str(m, t, b->text.n);
+        } else {
+            jarena_t a = {0};
+            const char *in = b->text.n ? t : "{}";
+            jv_t *v = json_parse(&a, in, strlen(in));
+            bool obj = v && v->t == J_OBJ;
+            jarena_free(&a);
+            if (!obj) {
+                snprintf(err, errn, "her call to %s came back cut off", b->name);
+                return false;
+            }
+            buf_puts(m, "{\"type\":\"tool_use\",\"id\":");
+            buf_json_str(m, b->id, strlen(b->id));
+            buf_puts(m, ",\"name\":");
+            buf_json_str(m, b->name, strlen(b->name));
+            buf_puts(m, ",\"input\":");
+            buf_puts(m, in);
+        }
+        buf_put(m, "}", 1);
+    }
+    if (first) buf_puts(m, "{\"type\":\"text\",\"text\":\"…\"}");  // nothing said; a message can't be empty
+    buf_puts(m, "]}");
+    return !m->oom;
+}
+
+static bool commit(agent_t *ag, const buf_t *assistant) {
+    char rel[40];
+    conv_rel(ag->conv, rel, sizeof rel);
+    buf_t all = {0};
+    buf_put(&all, ag->pending.p ? ag->pending.p : "", ag->pending.n);
+    buf_puts(&all, sep(ag));
+    buf_put(&all, assistant->p, assistant->n);
+    buf_put(&all, "\n", 1);
+    bool ok = !all.oom && store_append(rel, all.p, all.n);
+    buf_free(&all);
+    if (ok) buf_reset(&ag->pending);
+    return ok;
+}
+
+static void run_tools(agent_t *ag, const reply_t *r) {
+    buf_puts(&ag->pending, sep(ag));
+    buf_puts(&ag->pending, "{\"role\":\"user\",\"content\":[");
+    bool first = true;
+    for (int i = 0; i < r->nb; i++) {
+        const block_t *b = &r->b[i];
+        if (b->type != B_TOOL) continue;
+        jarena_t a = {0};
+        const char *in = b->text.n ? b->text.p : "{}";
+        jv_t *v = json_parse(&a, in, strlen(in));
+        if (ag->ui.tool) ag->ui.tool(b->name, in);
+        buf_t res = {0};
+        bool ok = tool_run(ag, b->name, v, &res);
+        if (res.n > TOOL_RESULT_MAX) {
+            res.n = TOOL_RESULT_MAX;
+            while (res.n && (res.p[res.n] & 0xC0) == 0x80) res.n--;  // not inside a character
+            res.p[res.n] = 0;
+            buf_puts(&res, "\n[cut at 16 KB]");
+        }
+        jarena_free(&a);
+        if (!first) buf_put(&ag->pending, ",", 1);
+        first = false;
+        buf_puts(&ag->pending, "{\"type\":\"tool_result\",\"tool_use_id\":");
+        buf_json_str(&ag->pending, b->id, strlen(b->id));
+        buf_puts(&ag->pending, ",\"content\":");
+        buf_json_str(&ag->pending, res.p ? res.p : "", res.n);
+        if (!ok) buf_puts(&ag->pending, ",\"is_error\":true");
+        buf_put(&ag->pending, "}", 1);
+        buf_free(&res);
+    }
+    buf_puts(&ag->pending, "]}\n");
+}
+
+static bool has_tool(const reply_t *r) {
+    for (int i = 0; i < r->nb; i++)
+        if (r->b[i].type == B_TOOL) return true;
+    return false;
+}
+
+// ------------------------------------------------------------ turns
+static buf_t prefix;
+
+static void context_message(agent_t *ag) {
+    char when[64];
+    plat_local_time(plat_epoch(), when, sizeof when);
+    buf_t c = {0};
+    if (conv_size(ag) == 0 && ag->pending.n == 0) {
+        buf_t carry = {0};
+        buf_puts(&c, "[device] A new conversation starts.\n");
+        if (store_read(CARRY, &carry, 256 * 1024) && carry.n) {
+            buf_put(&c, carry.p, carry.n);
+            buf_puts(&c, "\n");
+        }
+        buf_free(&carry);
+        buf_puts(&c, "Your memory files:\n");
+        memory_list(&c);
+    } else {
+        buf_puts(&c, "[device] ");
+    }
+    buf_printf(&c, "The time: %s.", when);
+    buf_puts(&ag->pending, sep(ag));
+    buf_puts(&ag->pending, "{\"role\":\"system\",\"content\":");
+    buf_json_str(&ag->pending, c.p, c.n);
+    buf_puts(&ag->pending, "}\n");
+    buf_free(&c);
+}
+
+static long threshold(const agent_t *ag) {
+    long a = (long)(ag->set.budget * ag->set.compact_ratio);
+    long b = ag->set.window - ag->set.max_tokens - 8192;
+    return a < b ? a : b;
+}
+
+bool agent_turn(agent_t *ag, const char *text) {
+    size_t keep = ag->pending.n;  // tool results left from a turn that broke off
+    hx_store.written = 0;
+    bool fresh = conv_size(ag) == 0 && keep == 0;
+    context_message(ag);
+    buf_puts(&ag->pending, ",{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":");
+    buf_json_str(&ag->pending, text, strlen(text));
+    buf_puts(&ag->pending, "}]}\n");
+    if (ag->pending.oom) {
+        note(ag, "out of memory building the message");
+        return false;
+    }
+    bool done = false;
+    for (int step = 0; step < ag->set.tool_steps && !done; step++) {
+        reply_t r;
+        buf_t msg = {0};
+        char err[200] = "";
+        bool ok = request(ag, &prefix, &r);
+        stats(ag, step ? "tool_step" : "turn", &r);
+        if (ok && !strcmp(r.stop, "refusal")) ok = false, snprintf(r.err, sizeof r.err, "she declined (refusal)");
+        if (ok && !assistant_json(&r, &msg, err, sizeof err)) ok = false, snprintf(r.err, sizeof r.err, "%s", err);
+        if (ok && !commit(ag, &msg)) ok = false, snprintf(r.err, sizeof r.err, "storage is full or can't be written");
+        buf_free(&msg);
+        if (!ok) {
+            note(ag, "%s", r.err);
+            if (step == 0) {  // her message wasn't answered: take it back, keep what was there before
+                ag->pending.n = keep;
+                if (ag->pending.p) ag->pending.p[keep] = 0;
+            }
+            reply_free(&r);
+            return false;
+        }
+        ag->tokens = r.in + r.cw + r.cr + r.out;
+        if (fresh) store_remove(CARRY), fresh = false;
+        if (!strcmp(r.stop, "tool_use") && has_tool(&r)) run_tools(ag, &r);
+        else done = true;
+        if (!strcmp(r.stop, "max_tokens")) note(ag, "her reply hit max_tokens and was cut off");
+        reply_free(&r);
+        save_state(ag);
+    }
+    if (!done) note(ag, "stopped after %d steps; her tool results go with the next message", ag->set.tool_steps);
+    ag->last_active = plat_epoch();
+    save_state(ag);
+    if (ag->tokens >= threshold(ag)) agent_compact(ag, "size");
+    return true;
+}
+
+// ------------------------------------------------------------ compaction
+// The last owner message and her words after it, from the transcript.
+typedef struct {
+    buf_t *said, *reply;
+} exchange_t;
+
+static void exchange_line(void *ctx, const char *s, size_t n, int no) {
+    exchange_t *x = ctx;
+    (void)no;
+    if (n && *s == ',') s++, n--;
+    jarena_t a = {0};
+    jv_t *m = json_parse(&a, s, n);
+    const char *role = jstr(jget(m, "role"), "");
+    bool user = !strcmp(role, "user"), her = !strcmp(role, "assistant");
+    const jv_t *c = jget(m, "content");
+    bool user_text = false;
+    for (const jv_t *b = c && c->t == J_ARR ? c->kid : NULL; b; b = b->next) {
+        if (strcmp(jstr(jget(b, "type"), ""), "text")) continue;
+        if (user && !user_text) buf_reset(x->said), buf_reset(x->reply), user_text = true;
+        buf_t *to = user ? x->said : her ? x->reply : NULL;
+        if (to) {
+            if (to->n) buf_puts(to, " ");
+            buf_puts(to, jstr(jget(b, "text"), ""));
+        }
+    }
+    jarena_free(&a);
+}
+
+static void last_exchange(int conv, buf_t *said, buf_t *reply) {
+    char rel[40];
+    conv_rel(conv, rel, sizeof rel);
+    exchange_t x = {said, reply};
+    store_each_line(rel, exchange_line, &x);
+}
+
+bool agent_compact(agent_t *ag, const char *why) {
+    if (conv_size(ag) == 0) return false;
+    size_t keep = ag->pending.n;
+    buf_puts(&ag->pending, ",{\"role\":\"system\",\"content\":");
+    buf_json_str(&ag->pending, COMPACT_PROMPT, strlen(COMPACT_PROMPT));
+    buf_puts(&ag->pending, "}\n");
+    reply_t r;
+    note(ag, "compacting conversation %d (%s, %ld tokens)", ag->conv, why, ag->tokens);
+    mute = true;
+    bool ok = request(ag, &prefix, &r);
+    mute = false;
+    stats(ag, "compact", &r);
+    ag->pending.n = keep;
+    if (ag->pending.p) ag->pending.p[keep] = 0;
+    buf_t sum = {0};
+    for (int i = 0; i < r.nb; i++)
+        if (r.b[i].type == B_TEXT && r.b[i].text.n) buf_put(&sum, r.b[i].text.p, r.b[i].text.n);
+    char bad[200] = "";
+    if (!ok) snprintf(bad, sizeof bad, "%s", r.err);
+    else if (strcmp(r.stop, "end_turn")) snprintf(bad, sizeof bad, "it stopped with %s", r.stop);
+    else if (has_tool(&r)) snprintf(bad, sizeof bad, "it called a tool");
+    for (int i = 0; !bad[0] && i < 4; i++)
+        if (!sum.p || !strstr(sum.p, HEADINGS[i])) snprintf(bad, sizeof bad, "it has no \"%s\"", HEADINGS[i]);
+    reply_free(&r);
+    if (bad[0]) {
+        note(ag, "summary refused: %s; the conversation goes on as it is", bad);
+        buf_free(&sum);
+        return false;
+    }
+    buf_t said = {0}, reply = {0}, carry = {0};
+    last_exchange(ag->conv, &said, &reply);
+    buf_printf(&carry, "It continues conversation %d, which was compacted; your summary of it:\n\n", ag->conv);
+    buf_put(&carry, sum.p, sum.n);
+    if (said.n || reply.n) {
+        buf_puts(&carry, "\n\nIts last exchange, word for word:\nOwner: ");
+        buf_puts(&carry, said.p ? said.p : "");
+        buf_puts(&carry, "\nYou: ");
+        buf_puts(&carry, reply.p ? reply.p : "");
+    }
+    ok = !carry.oom && store_write(CARRY, carry.p, carry.n);
+    if (ok) {
+        note(ag, "compacted: conversation %d -> %d, summary %zu bytes", ag->conv, ag->conv + 1, sum.n);
+        ag->conv++;
+        ag->tokens = 0;
+        buf_reset(&ag->pending);  // tool results of the old conversation don't belong to the new one
+        save_state(ag);
+    } else {
+        note(ag, "can't store the summary; the conversation goes on as it is");
+    }
+    buf_free(&sum);
+    buf_free(&said);
+    buf_free(&reply);
+    buf_free(&carry);
+    return ok;
+}
+
+int agent_quiet_left_s(const agent_t *ag) {
+    if (conv_size(ag) == 0 || ag->tokens < ag->set.quiet_floor) return -1;
+    long left = ag->set.quiet_s - (long)(plat_epoch() - ag->last_active);
+    return left < 0 ? 0 : (int)left;
+}
+
+bool agent_idle(agent_t *ag) {
+    if (agent_quiet_left_s(ag) != 0) return false;
+    if (agent_compact(ag, "quiet")) return true;
+    // It failed (no engine, or a summary refused): the next try waits for another quiet time, not a moment
+    ag->last_active = plat_epoch();
+    save_state(ag);
+    return false;
+}
+
+// ------------------------------------------------------------ open, close
+// A transcript that ends in her tool call (the harness stopped before it ran) gets results that say so.
+static void keep_line(void *ctx, const char *s, size_t n, int no) {
+    buf_t *last = ctx;
+    (void)no;
+    buf_reset(last);
+    buf_put(last, s, n);
+}
+
+static void repair(agent_t *ag) {
+    char rel[40];
+    conv_rel(ag->conv, rel, sizeof rel);
+    buf_t tail = {0};
+    store_each_line(rel, keep_line, &tail);
+    if (!tail.n) {
+        buf_free(&tail);
+        return;
+    }
+    const char *last = tail.p + (tail.p[0] == ',');
+    jarena_t a = {0};
+    jv_t *m = json_parse(&a, last, strlen(last));
+    if (m && !strcmp(jstr(jget(m, "role"), ""), "assistant")) {
+        bool any = false;
+        const jv_t *c = jget(m, "content");
+        for (const jv_t *b = c ? c->kid : NULL; b; b = b->next) {
+            if (strcmp(jstr(jget(b, "type"), ""), "tool_use")) continue;
+            if (!any) buf_puts(&ag->pending, ",{\"role\":\"user\",\"content\":[");
+            else buf_put(&ag->pending, ",", 1);
+            any = true;
+            const char *id = jstr(jget(b, "id"), "");
+            buf_puts(&ag->pending, "{\"type\":\"tool_result\",\"tool_use_id\":");
+            buf_json_str(&ag->pending, id, strlen(id));
+            buf_puts(&ag->pending, ",\"content\":\"Not run: the device restarted before it ran.\",\"is_error\":true}");
+        }
+        if (any) buf_puts(&ag->pending, "]}\n");
+    }
+    jarena_free(&a);
+    buf_free(&tail);
+}
+
+bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn) {
+    memset(ag, 0, sizeof *ag);
+    ag->ui = ui;
+    if (!settings_load(&ag->set, settings_file, err, errn)) return false;
+    // her character file is relative to the settings file's folder
+    char cpath[400];
+    const char *slash = strrchr(settings_file, '/');
+    const char *bslash = strrchr(settings_file, '\\');
+    if (bslash > slash) slash = bslash;
+    snprintf(cpath, sizeof cpath, "%.*s%s", slash ? (int)(slash - settings_file + 1) : 0, settings_file, ag->set.character);
+    FILE *f = fopen(cpath, "rb");
+    if (!f) {
+        snprintf(err, errn, "can't open her character prompt %s", cpath);
+        return false;
+    }
+    buf_t sys = {0};
+    char chunk[4096];
+    size_t k;
+    while ((k = fread(chunk, 1, sizeof chunk, f)) > 0) buf_put(&sys, chunk, k);
+    fclose(f);
+    hx_mem.cap = ag->set.mem_cap;
+    ag->system = sys.p;  // owned for the agent's life
+    if (!store_init(data_dir, ag->set.store_cap)) {
+        snprintf(err, errn, "can't use the data folder %s", data_dir);
+        return false;
+    }
+    ag->conv = 1;
+    snprintf(ag->face, sizeof ag->face, "neutral");
+    snprintf(ag->look, sizeof ag->look, "centre");
+    buf_t st = {0};
+    if (store_read(STATE, &st, 4096)) {
+        jarena_t a = {0};
+        jv_t *s = json_parse(&a, st.p, st.n);
+        ag->conv = (int)jnum(jget(s, "conv"), 1);
+        ag->tokens = (long)jnum(jget(s, "tokens"), 0);
+        ag->last_active = (int64_t)jnum(jget(s, "last_active"), 0);
+        snprintf(ag->face, sizeof ag->face, "%s", jstr(jget(s, "face"), "neutral"));
+        snprintf(ag->look, sizeof ag->look, "%s", jstr(jget(s, "look"), "centre"));
+        jarena_free(&a);
+    }
+    buf_free(&st);
+    prefix_build(ag, &prefix);
+    if (prefix.oom) {
+        snprintf(err, errn, "out of memory for the request's fixed front");
+        return false;
+    }
+    repair(ag);
+    note(ag, "%s on %s at %s:%d; conversation %d, %ld tokens; storage %zu of %zu KB", ag->set.name, ag->set.model,
+         ag->set.host, ag->set.port, ag->conv, ag->tokens, hx_store.used / 1024, hx_store.cap / 1024);
+    return true;
+}
+
+void agent_close(agent_t *ag) {
+    buf_free(&prefix);
+    buf_free(&ag->pending);
+    hx_free(ag->system);
+    ag->system = NULL;
+}

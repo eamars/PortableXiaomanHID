@@ -14,6 +14,7 @@
 #include "display_flush.h"
 #include "face_pack.h"
 #include "face_view.h"
+#include "her.h"
 #include "log_ring.h"
 #include "lvgl_display.h"
 #include "remote_http.h"
@@ -67,6 +68,7 @@ void app_main(void) {
 
     if (wifi_init() == ESP_OK) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());
+        her_start();   // her agent harness (ADR-003)
     }
 }
 

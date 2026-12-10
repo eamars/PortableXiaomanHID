@@ -1,6 +1,6 @@
 # ADR-001: Xiaoman's face, and how the board draws it
 
-**Status: Open.** Approved by the owner on 2026-12-10. First build: Xiaoman, in landscape, on the owner's test unit.
+**Status: Built** (2026-12-10). Approved by the owner on 2026-12-10. Xiaoman, Claude-chan and DeepSeek-chan, in both orientations, on the owner's test unit; what was built and measured is in [progress.md](progress.md). Its polish items are parked in the [index](../README.md#parked).
 
 ## What we want
 
@@ -73,13 +73,34 @@ The busiest partial frame (a blink, a mouth change and the bubble's text at once
 
 ## Left open
 
-- **Looking around is in five steps** (centre, left, right, up, down), cross-faded. A smooth gaze needs the irises as their own layer: one more edit ("her eyes without irises") and an iris sprite moved under the lids. Worth it if the five steps look stiff on the unit.
-- **The board numbers above come from the Open Weapon Mount Computer's level view**, not from this face. The first build measures them for the face.
-- **For step 2, noted here so they are not lost:**
-  - The API keys live on the unit, in flash anyone with the unit and a USB cable can read (the project uses no flash encryption). The owner accepts this on his own test unit (2026-12-10).
+- **Looking around is in five steps** (centre, left, right, up, down), cross-faded. A smooth gaze needs the irises as their own layer: one more edit ("her eyes without irises") and an iris sprite moved under the lids. Worth it if the five steps look stiff on the unit. (Built: her own irises move over the blank whites, in steps, as cuts; see progress.md.)
+- **The board numbers above come from the Open Weapon Mount Computer's level view**, not from this face. The first build measures them for the face. (Measured; see progress.md.)
+- **For step 2, noted here so they are not lost** (carried into [ADR-002](../ADR-002-agent-harness/README.md)):
+  - The API keys live on the unit, in flash anyone with the unit and a USB cable can read (the project uses no flash encryption). The owner accepts this on the owner's own test unit (2026-12-10).
   - The prompts could live in a file the web backend or the remote control replaces over Wi-Fi, so a change of prompt needs no new firmware (proposed).
-  - The turret: the agent's tools reach only pan and tilt, within limits and at a bounded speed, and never the actuator. The turret's own interface enforces it, not a prompt. Pictures need the owner's switch, and the face shows when the camera is on (proposed).
+  - The turret: the agent's tools reach only pan and tilt, within limits and at a bounded speed, and never the actuator. The turret's own interface enforces it, not a prompt. Pictures need no permission in this project, on the local model or the APIs (the owner, 2026-12-10).
   - Claude's web search runs on Anthropic's side, so the unit only declares it. Whether DeepSeek's API has a search of its own is not checked; if not, the unit calls a search service itself.
+
+## To re-open later: a Live2D-like face from her picture
+
+The owner will re-open this ADR for it (2026-12-10). Two open projects may remove both reasons Live2D was set aside above: her art is a flat picture, and the Cubism runtime is closed. What follows is the projects' own descriptions (read 2026-12-10), not tried.
+
+- **[see-through](https://github.com/shitagaki-lab/see-through)** (shitagaki-lab; SIGGRAPH 2026, arXiv 2602.03749; Apache-2.0).
+  - **What it does:** splits one anime illustration into up to 23 layers (hair, face, eyes, clothing, accessories), with what each layer hides painted in and the draw order inferred, into a layered PSD with depth maps and masks.
+  - **How:** SDXL-based transparent-layer diffusion, a depth model and SAM segmentation.
+  - **Needs:** Python and PyTorch, and about 12 to 16 GB of GPU memory (8 to 10 GB with offloading or 4-bit weights).
+  - **Leaves out:** rigging.
+- **[psd2live](https://github.com/tsunehimatoi/psd2live)** (tsunehimatoi; the editor GPL-3.0, its runtime and several exports MIT).
+  - **What it does:** rigs a layered PSD automatically, with meshes from the layers' outlines, deformer chains, facial parameters, a skeleton from the layers' names, and hair and cloth physics.
+  - **Output:** Cubism `.moc3` / `.model3.json` or its own `.p2lrt` container.
+  - **Its runtime:** in Rust, MIT, with C and C++ bindings among others, plays the meshes, deformers, parameters and physics without Live2D's SDK.
+  - **Needs:** Java 21 (installers bundle it).
+
+**What it could give:**
+- **The art:** her picture, cut into layers by see-through (her style kept, as the Qwen path keeps it).
+- **The rig:** psd2live from those layers.
+- **The player:** a puppet played by an open runtime, which we can read, or port to the ESP32-S3, or learn from to write a small player of our own.
+- **On the board:** software drawing of a deformed mesh, every frame full screen (the cost noted under the options above), so a measurement on the unit decides how much of it the board can draw.
 
 ## How the unit shows it works
 

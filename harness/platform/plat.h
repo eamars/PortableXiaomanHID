@@ -1,0 +1,38 @@
+// What the harness's core needs from the system it runs on: memory, time, TCP, files.
+// One implementation per platform: platform/host (Windows) now, ESP-IDF later.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+void *plat_alloc(size_t n);
+void plat_free(void *p);
+
+int64_t plat_ms(void);        // monotonic milliseconds
+int64_t plat_epoch(void);     // seconds since 1970
+int64_t plat_cpu_ms(void);    // CPU time this process has used
+// Local wall-clock time, e.g. "2026-12-10 19:40, Thursday".
+void plat_local_time(int64_t epoch, char *out, size_t n);
+
+// TCP. connect returns a handle >= 0 or -1. send sends all or returns -1.
+// recv returns bytes read, 0 at the end of the stream, -1 on error or timeout.
+int plat_tcp_connect(const char *host, int port);
+int plat_tcp_send(int h, const void *p, size_t n);
+int plat_tcp_recv(int h, void *p, size_t n, int timeout_ms);
+void plat_tcp_close(int h);
+
+// Files and folders, by path (the core uses stdio for reading and writing them).
+typedef struct {
+    char name[96];
+    bool dir;
+    long size;
+} plat_dirent_t;
+bool plat_mkdir(const char *path);           // true if it exists afterwards
+bool plat_remove_file(const char *path);
+bool plat_remove_dir(const char *path);      // an empty folder
+bool plat_rename(const char *from, const char *to);
+bool plat_is_dir(const char *path);
+// The most the volume holding `path` can store, in bytes (SIZE_MAX if there is no fixed limit).
+size_t plat_volume_bytes(const char *path);
+// Fills up to max entries (no "." or ".."); returns the count, or -1 if the folder can't be read.
+int plat_list_dir(const char *path, plat_dirent_t *out, int max);

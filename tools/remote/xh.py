@@ -18,12 +18,20 @@ usage (repo venv):  venv\\Scripts\\python.exe tools\\remote\\xh.py [--host xiaom
   record <script.json> [out.gif] [--fps 20]
                               her, frame by frame, as the board draws her: her clock is stopped and moved on a frame
                               at a time, and the script's events happen at their times (see tools/remote/*.json)
+  harness-setup [--tz POSIX_TZ]
+                              give her agent harness its settings and character (harness/settings/local.json,
+                              harness/characters/), with this computer's address for the engine; --tz is the time
+                              zone she reads the time in, e.g. "CET-1CEST,M3.5.0,M10.5.0/3" (UTC if left out)
+  chat <text>                 a message for her (or /status, /compact, /reload); prints the chat until she is done.
+                              The same in a browser: http://xiaoman.local/chat
+  file <path> [upload]        a file of her storage, e.g. data/conv/000001.jsonl; with a local file, replaces it
   measure [--seconds 90] [--no-demo]
                               what the screen costs: refreshes, their time and how much of the screen each redraws,
                               while she idles, talks and moves (with the demo running unless --no-demo)
 """
 
 import argparse
+import socket
 import hashlib
 import io
 import json
@@ -147,6 +155,55 @@ def record(unit, script_path, out, fps):
     print(f"{len(frames)} frames, {pathlib.Path(out).stat().st_size // 1024} KB: {out}")
 
 
+def harness_setup(unit, host, tz):
+    """Her settings for the unit: the computer's engine at this computer's address as the unit sees it"""
+    settings = json.loads((ROOT / "harness" / "settings" / "local.json").read_text(encoding="utf-8"))
+    character = (ROOT / "harness" / "settings" / settings["character"]).resolve()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect((socket.gethostbyname(host), 80))   # no packet is sent: this picks the address facing the unit
+        here = s.getsockname()[0]
+    settings.update(host=here, character=character.name)
+    if tz:
+        settings["tz"] = tz
+    unit.request("/file?path=" + character.name, "PUT", character.read_bytes())
+    unit.request("/file?path=settings.json", "PUT", json.dumps(settings, indent=2).encode())
+    unit.post("/chat", b"/reload")
+    print(f"her engine: {here}:{settings['port']}, model {settings['model']}; character {character.name}; "
+          f"time zone {tz or 'UTC'}")
+    chat_follow(unit, chat_end(unit))
+
+
+def chat_end(unit):
+    """Where the chat ends now"""
+    at = 0
+    while True:
+        text, headers = unit.request(f"/chat/log?from={at}")
+        at = int(headers["X-Chat-Next"])
+        if not text:
+            return at
+
+
+def chat_follow(unit, at, timeout=600):
+    """Print the chat from `at` until she has started and finished"""
+    started, end = False, time.time() + timeout
+    while time.time() < end:
+        text, headers = unit.request(f"/chat/log?from={at}")
+        at = int(headers["X-Chat-Next"])
+        sys.stdout.write(text.decode("utf-8", errors="replace"))
+        sys.stdout.flush()
+        busy = headers["X-Busy"] == "1"
+        started = started or busy or b"you> " in text
+        if started and not busy and not text:
+            return
+        time.sleep(0.3)
+
+
+def chat(unit, text):
+    at = chat_end(unit)
+    unit.post("/chat", text.encode())
+    chat_follow(unit, at)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="xiaoman.local")
@@ -158,6 +215,7 @@ def main():
     ap.add_argument("--follow", action="store_true")
     ap.add_argument("--up", action="store_true")
     ap.add_argument("--fps", type=int, default=20)
+    ap.add_argument("--tz")
     a = ap.parse_args()
     unit = Unit(a.host)
     cmd, args = a.command, a.args
@@ -213,6 +271,15 @@ def main():
     elif cmd == "restart":
         print(unit.post("/restart"))
         unit.wait_back()
+    elif cmd == "harness-setup":
+        harness_setup(unit, a.host, a.tz)
+    elif cmd == "chat":
+        chat(unit, " ".join(args))
+    elif cmd == "file":
+        if len(args) > 1:
+            print(unit.request(f"/file?path={args[0]}", "PUT", pathlib.Path(args[1]).read_bytes(), timeout=60)[0].decode())
+        else:
+            sys.stdout.buffer.write(unit.request(f"/file?path={args[0]}", timeout=60)[0])
     elif cmd == "measure":
         measure(unit, a.seconds, not a.no_demo)
     else:

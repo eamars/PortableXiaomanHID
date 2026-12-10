@@ -8,4 +8,17 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 
 | ADR | Title | Status | Left |
 |---|---|---|---|
-| [ADR-001](ADR-001-xiaoman-face/README.md) | Xiaoman's face: the look, and how the board draws it | Open | Chinese line breaks before closing marks; the owner's look on the unit; burn-in |
+| [ADR-001](ADR-001-xiaoman-face/README.md) | Xiaoman's face: the look, and how the board draws it | Built | |
+| [ADR-002](ADR-002-agent-harness/README.md) | An agent harness in C: Claude-chan, first on the computer | Built | |
+| [ADR-003](ADR-003-harness-on-the-unit/README.md) | The harness on the unit, driving her face | Built | |
+
+## Parked
+
+Ideas set aside, each with what brings it back. Pick one up as an ADR.
+
+| Idea | From | Comes back when |
+|---|---|---|
+| Chinese line breaks: LVGL can start a line with a closing mark (。，！) | ADR-001 | The harness writes Chinese into the bubble on the unit (ADR-002's device stage) |
+| Burn-in: sleep when nobody is around, dim when idle, shift her picture by a pixel or two | ADR-001 | Before the unit runs for hours at a time (step 3, on the turret) |
+| A gentle idle sway or breathing, through the layout move (about 27 frames a second) | ADR-001 | After the harness runs on the unit, if she looks too still |
+| A Live2D-like face: her picture cut into layers (see-through), rigged automatically (psd2live), played by an open runtime | ADR-001 | The owner re-opens ADR-001 for it; the references are in ADR-001, under "To re-open later" |
