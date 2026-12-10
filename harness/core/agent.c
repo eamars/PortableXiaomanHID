@@ -356,6 +356,17 @@ static void context_message(agent_t *ag) {
         buf_puts(&c, "[device] ");
     }
     buf_printf(&c, "The time: %s.", when);
+    if (ag->news[0]) {
+        buf_printf(&c, " %s", ag->news);
+        ag->news[0] = '\0';
+    }
+    buf_t mood = {0};
+    mood_paragraph(plat_epoch(), &mood);
+    if (mood.n) {
+        buf_puts(&c, " ");
+        buf_put(&c, mood.p, mood.n);
+    }
+    buf_free(&mood);
     buf_puts(&ag->pending, sep(ag));
     buf_puts(&ag->pending, "{\"role\":\"system\",\"content\":");
     buf_json_str(&ag->pending, c.p, c.n);
@@ -372,6 +383,7 @@ static long threshold(const agent_t *ag) {
 bool agent_turn(agent_t *ag, const char *text) {
     size_t keep = ag->pending.n;  // tool results left from a turn that broke off
     hx_store.written = 0;
+    ag->silent = false;
     bool fresh = conv_size(ag) == 0 && keep == 0;
     context_message(ag);
     buf_puts(&ag->pending, ",{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":");
@@ -403,7 +415,7 @@ bool agent_turn(agent_t *ag, const char *text) {
         }
         ag->tokens = r.in + r.cw + r.cr + r.out;
         if (fresh) store_remove(CARRY), fresh = false;
-        if (!strcmp(r.stop, "tool_use") && has_tool(&r)) run_tools(ag, &r);
+        if (!strcmp(r.stop, "tool_use") && has_tool(&r)) run_tools(ag, &r), done = ag->silent;  // her receipt goes next time
         else done = true;
         if (!strcmp(r.stop, "max_tokens")) note(ag, "her reply hit max_tokens and was cut off");
         reply_free(&r);

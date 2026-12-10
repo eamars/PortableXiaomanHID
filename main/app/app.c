@@ -11,6 +11,8 @@
 #include "nvs_flash.h"
 
 #include "app_cfg.h"
+#include "body.h"
+#include "power.h"
 #include "display_flush.h"
 #include "face_pack.h"
 #include "face_view.h"
@@ -57,7 +59,9 @@ void app_main(void) {
     face_pack_init();   // without a face the screen says so, and the remote control can upload one
 
     lv_display_t *disp = NULL;
-    ESP_ERROR_CHECK(lvgl_display_init(i2c0_init(), &disp));
+    i2c_master_bus_handle_t i2c0 = i2c0_init();
+    ESP_ERROR_CHECK(lvgl_display_init(i2c0, &disp));
+    power_start(i2c0);   // the battery and USB power, read only (ADR-004)
     // Each changed area is sent at once, not after the panel's scan has passed it: the face changes a few small areas
     // a refresh, and waiting for the scan before each one cost more than half of the refresh (ADR-001)
     display_flush_set_tear_free(DISPLAY_TEAR_FREE);
@@ -65,6 +69,7 @@ void app_main(void) {
         face_view_create(lv_screen_active());   // turns the screen as it was set
         lvgl_port_unlock();
     }
+    body_start();   // the IMU: her hair follows motion, she feels knocks, sleeps face down (ADR-004)
 
     if (wifi_init() == ESP_OK) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());

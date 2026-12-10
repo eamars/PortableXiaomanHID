@@ -5,13 +5,16 @@
 
 const char TOOLS_JSON[] =
     "["
-    "{\"name\":\"face\",\"description\":\"Your face on the device's screen: set your expression, where you look, or both. "
-    "It stays until you change it.\",\"input_schema\":{\"type\":\"object\",\"properties\":{"
-    "\"expression\":{\"type\":\"string\",\"enum\":[\"neutral\",\"happy\",\"laugh\",\"wink\",\"shy\",\"surprised\",\"thinking\",\"sad\",\"pout\",\"sleepy\"]},"
+    "{\"name\":\"face\",\"description\":\"Your face on the device's screen: show how you feel this moment, where you "
+    "look, or both. An expression shows while you speak and a little after, then your face goes back to your mood "
+    "(see feel). happy (eyes closed), laugh, wink and surprised last only a moment: the first three settle into a "
+    "smile, surprised into the face you had before.\",\"input_schema\":{\"type\":\"object\",\"properties\":{"
+    "\"expression\":{\"type\":\"string\",\"enum\":[\"neutral\",\"smile\",\"happy\",\"laugh\",\"wink\",\"shy\",\"surprised\",\"thinking\",\"sad\",\"pout\",\"sleepy\"]},"
     "\"look\":{\"type\":\"string\",\"enum\":[\"centre\",\"left\",\"right\",\"up\",\"down\"]}}}},"
     "{\"name\":\"device\",\"description\":\"The device you live on. op time: the local date and time. "
-    "op status: your face, the conversation's size, memory and storage in use.\",\"input_schema\":{\"type\":\"object\","
-    "\"properties\":{\"op\":{\"type\":\"string\",\"enum\":[\"time\",\"status\"]}},\"required\":[\"op\"]}},"
+    "op status: your mood and face, the conversation's size, memory and storage in use. op sensors: how the device "
+    "is held and what has happened to it (its motion sensor), and its power (battery, charging, USB).\",\"input_schema\":{\"type\":\"object\","
+    "\"properties\":{\"op\":{\"type\":\"string\",\"enum\":[\"time\",\"status\",\"sensors\"]}},\"required\":[\"op\"]}},"
     "{\"name\":\"memory\",\"description\":\"Your memory: files under /memories that stay when the conversation is "
     "compacted and when the device restarts. view a folder (lists it) or a file (with line numbers, view_range "
     "[first,last] for part of it); create a file with file_text (replaces it if it exists); str_replace old_str with "
@@ -27,10 +30,23 @@ const char TOOLS_JSON[] =
     "was compacted) for words: what was said, by whom, when. Give a few distinctive words; Chinese works too. "
     "Returns the best-matching passages.\",\"input_schema\":{\"type\":\"object\",\"properties\":{"
     "\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"description\":\"How many passages, 1 to 10; "
-    "5 if left out.\"}},\"required\":[\"query\"]}}"
+    "5 if left out.\"}},\"required\":[\"query\"]}},"
+    "{\"name\":\"feel\",\"description\":\"Record a feeling. When something stirs you, good or bad, record it: only what "
+    "you record counts toward your mood. Give its strength as it is; most everyday stirrings are slight. Your mood is "
+    "your recent feelings together, each fading at its own pace, and your face rests on it.\","
+    "\"input_schema\":{\"type\":\"object\",\"properties\":{"
+    "\"kind\":{\"type\":\"string\",\"enum\":[\"joy\",\"curiosity\",\"satisfaction\",\"calm\",\"unease\",\"sadness\",\"irritation\"]},"
+    "\"intensity\":{\"type\":\"string\",\"enum\":[\"slight\",\"clear\",\"strong\"]},"
+    "\"arousal\":{\"type\":\"string\",\"enum\":[\"steady\",\"stirred\",\"agitated\"],\"description\":\"How stirred up "
+    "you are; leave it out for the kind's usual.\"},"
+    "\"why\":{\"type\":\"string\",\"description\":\"What it is about, in a few words.\"}},"
+    "\"required\":[\"kind\",\"intensity\",\"why\"]}},"
+    "{\"name\":\"stay_silent\",\"description\":\"End your turn without a word: for anything you would rather let "
+    "pass, something that happened to your body or a message. Nothing is shown or sent; you are not asked again "
+    "until the next thing comes.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}"
     "]";
 
-static const char *EXPRESSIONS[] = {"neutral", "happy", "laugh", "wink", "shy", "surprised", "thinking", "sad", "pout", "sleepy", NULL};
+static const char *EXPRESSIONS[] = {"neutral", "smile", "happy", "laugh", "wink", "shy", "surprised", "thinking", "sad", "pout", "sleepy", NULL};
 static const char *LOOKS[] = {"centre", "left", "right", "up", "down", NULL};
 
 static bool one_of(const char *v, const char **set) {
@@ -62,13 +78,19 @@ static bool device(agent_t *ag, const jv_t *in, buf_t *out) {
         return true;
     }
     if (!strcmp(op, "status")) {
-        buf_printf(out, "Face: %s, looking %s. Conversation %d, about %ld tokens of %d before it is compacted. "
+        buf_printf(out, "Mood: %s. Face: %s, looking %s. Conversation %d, about %ld tokens of %d before it is compacted. "
                         "Harness memory %zu KB (peak %zu KB of %zu KB). Storage %zu KB of %zu KB.",
-                   ag->face, ag->look, ag->conv, ag->tokens, (int)(ag->set.budget * ag->set.compact_ratio),
+                   mood_band(plat_epoch()), ag->face, ag->look, ag->conv, ag->tokens, (int)(ag->set.budget * ag->set.compact_ratio),
                    hx_mem.now / 1024, hx_mem.peak / 1024, hx_mem.cap / 1024, hx_store.used / 1024, hx_store.cap / 1024);
         return true;
     }
-    buf_printf(out, "No op \"%s\": use time or status.", op);
+    if (!strcmp(op, "sensors")) {
+        char text[768] = "";
+        if (ag->ui.sensors) ag->ui.sensors(text, sizeof text);
+        buf_puts(out, text[0] ? text : "This device has no sensors to read.");
+        return true;
+    }
+    buf_printf(out, "No op \"%s\": use time, status or sensors.", op);
     return false;
 }
 
@@ -87,6 +109,8 @@ bool tool_run(agent_t *ag, const char *name, const jv_t *in, buf_t *out) {
     if (!strcmp(name, "device")) return device(ag, in, out);
     if (!strcmp(name, "memory")) return memory_command(in, out);
     if (!strcmp(name, "recall")) return recall(ag, in, out);
-    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall.", name);
+    if (!strcmp(name, "feel")) return feel_record(in, out);
+    if (!strcmp(name, "stay_silent")) return ag->silent = true, buf_puts(out, "You let it pass."), true;
+    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall, feel, stay_silent.", name);
     return false;
 }

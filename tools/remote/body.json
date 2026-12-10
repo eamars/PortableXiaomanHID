@@ -1,0 +1,8 @@
+[
+  [0.0, "look", "centre", 14000],
+  [0.5, "nudge", 0, -250],
+  [3.0, "express", "laugh"],
+  [7.0, "express", "surprised"],
+  [9.5, "nudge", 300, 0],
+  [14.0, "end"]
+]

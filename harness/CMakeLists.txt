@@ -5,7 +5,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 add_executable(harness
-    core/util.c core/http.c core/agent.c core/tools.c core/memory.c core/recall.c
+    core/util.c core/http.c core/agent.c core/tools.c core/memory.c core/recall.c core/mood.c
     platform/host/plat_host.c
     host/main.c)
 target_include_directories(harness PRIVATE core platform)

@@ -100,6 +100,7 @@ typedef struct {
     void (*tool)(const char *name, const char *summary);
     void (*note)(const char *line);             // the harness's own notes
     void (*stats)(const char *json);            // one line of measurements per request
+    void (*sensors)(char *out, size_t n);       // the device's sensors now, in words; NULL where there are none
 } hx_ui_t;
 
 // ---- the agent ----
@@ -112,6 +113,9 @@ typedef struct {
     int64_t last_active;  // epoch of the last turn
     buf_t pending;        // messages not yet in the transcript, in transcript form
     char face[24], look[16];
+    char news[512];       // set by the device before a turn: what it noticed since her last message (touches);
+                          // goes into that turn's [device] note, then is cleared
+    bool silent;          // she chose to let this turn pass without a word (stay_silent)
 } agent_t;
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);
 bool agent_turn(agent_t *ag, const char *user_text);
@@ -128,3 +132,8 @@ bool tool_run(agent_t *ag, const char *name, const jv_t *input, buf_t *result);
 bool memory_command(const jv_t *in, buf_t *out);
 void memory_list(buf_t *out);  // her memory files, one line each
 bool recall_search(const char *query, int limit, int skip_conv, buf_t *out);
+// Her feelings and mood (mood.c): record one; her mood's band, the face it rests on, and the paragraph she reads
+bool feel_record(const jv_t *in, buf_t *out);
+const char *mood_band(int64_t now);
+const char *mood_expression(int64_t now);
+void mood_paragraph(int64_t now, buf_t *out);  // nothing at a quiet band

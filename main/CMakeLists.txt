@@ -26,6 +26,8 @@ set(ALL_DEPS
     mdns
     fatfs
     harness
+    bno08x
+    XPowersLib
 )
 
 idf_component_register(
