@@ -18,13 +18,15 @@ usage (repo venv):  venv\\Scripts\\python.exe tools\\remote\\xh.py [--host xiaom
   record <script.json> [out.gif] [--fps 20]
                               her, frame by frame, as the board draws her: her clock is stopped and moved on a frame
                               at a time, and the script's events happen at their times (see tools/remote/*.json)
-  harness-setup [--tz POSIX_TZ]
-                              give her agent harness its settings and character (harness/settings/local.json,
-                              harness/characters/), with this computer's address for the engine; --tz is the time
-                              zone she reads the time in, e.g. "CET-1CEST,M3.5.0,M10.5.0/3" (UTC if left out)
+  harness-setup [settings.json] [--tz POSIX_TZ]
+                              give her agent harness its settings and character (harness/settings/local.json for
+                              Claude-chan, deepseek.json for DeepSeek-chan; her character from harness/characters/),
+                              with this computer's address for the engine; --tz is the time zone she reads the time
+                              in, e.g. "CET-1CEST,M3.5.0,M10.5.0/3" (UTC if left out). Each character keeps her own
+                              transcripts, memories and mood on the unit, in a folder named by her character file
   chat <text>                 a message for her (or /status, /compact, /reload); prints the chat until she is done.
                               The same in a browser: http://xiaoman.local/chat
-  file <path> [upload]        a file of her storage, e.g. data/conv/000001.jsonl; with a local file, replaces it
+  file <path> [upload]        a file of her storage, e.g. claude_chan/conv/000001.jsonl; with a local file, replaces it
   measure [--seconds 90] [--no-demo]
                               what the screen costs: refreshes, their time and how much of the screen each redraws,
                               while she idles, talks and moves (with the demo running unless --no-demo)
@@ -157,10 +159,11 @@ def record(unit, script_path, out, fps):
     print(f"{len(frames)} frames, {pathlib.Path(out).stat().st_size // 1024} KB: {out}")
 
 
-def harness_setup(unit, host, tz):
+def harness_setup(unit, host, tz, path=None):
     """Her settings for the unit: the computer's engine at this computer's address as the unit sees it"""
-    settings = json.loads((ROOT / "harness" / "settings" / "local.json").read_text(encoding="utf-8"))
-    character = (ROOT / "harness" / "settings" / settings["character"]).resolve()
+    path = pathlib.Path(path) if path else ROOT / "harness" / "settings" / "local.json"
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    character = (path.parent / settings["character"]).resolve()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.connect((socket.gethostbyname(host), 80))   # no packet is sent: this picks the address facing the unit
         here = s.getsockname()[0]
@@ -208,6 +211,7 @@ def chat(unit, text):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")      # her replies, also when written to a file
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="xiaoman.local")
     ap.add_argument("command")
@@ -275,7 +279,7 @@ def main():
         print(unit.post("/restart"))
         unit.wait_back()
     elif cmd == "harness-setup":
-        harness_setup(unit, a.host, a.tz)
+        harness_setup(unit, a.host, a.tz, args[0] if args else None)
     elif cmd == "chat":
         chat(unit, " ".join(args))
     elif cmd == "file":

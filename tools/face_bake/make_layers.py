@@ -5,6 +5,9 @@ cut to her head and shoulders (`crop` in characters/<name>/seeds/seeds.json), so
 size of her face, and split into layers: hair, face skin, eye whites, irises, lashes, brows, mouth, clothes. Her layer
 set takes from each seed what that state changes (TAKES): her body, skin and nose from the calm one; the eyes, brows or
 mouth from the others. Expressions are then settings of the layers (EXPRESSIONS), and the irises move under any lids.
+The calm seed is split once more uncut (`whole`; her wide seed, if make_seeds.py made one), for her picture beyond the
+crop (the `rest` layer: her body below her shoulders, her hair and headdress past the seed's edges), so the board can
+fill the screen with her where the crop would end her.
 
 Writes characters/<name>/layers/: one PNG per layer, cut to where it shows, and layers.json (where each sits, the
 order they are drawn in, the expressions). A sheet of her expressions built from the set goes to logs/layers_<name>.png.
@@ -34,6 +37,7 @@ SERVICE = "http://127.0.0.1:8191"
 SEED = 42
 TRIES = 3            # splits of a seed at most, until it has every part it must give
 ALPHA_FLOOR = 16     # see-through leaves faint alpha over the whole frame; below this a pixel is not part of the layer
+SOLID = 64           # a piece of a layer with no pixel this opaque is see-through's noise too, however strong elsewhere
 
 EYE = ["eyewhite", "irides", "eyelash"]
 OPEN = EYE + ["eyebrow"]          # a seed with open eyes
@@ -64,6 +68,9 @@ TURN_PX = 16
 DEPTH = {"back_hair": -0.35, "ears": -0.25, "earwear": -0.25, "headwear": 0.1, "face": 0.3, "front_hair": 0.55,
          "eyewhite": 0.8, "iris": 0.8, "eyelash": 0.8, "brow": 0.75, "mouth": 0.75, "nose": 1.0}
 IRIS = "surprised"   # whose irises are whole (wide eyes), to move under every other seed's lids
+WHOLE = "whole"      # the calm seed split whole, not cut to her head: her picture beyond the crop ("rest")
+OVERLAP = 8          # px of the rest kept inside the crop at its sides and top, so no seam shows
+BAND, FADE = 160, 48 # px at the crop's bottom the rest draws over the layers behind her face, and over which it fades in
 
 # Each of her expressions as the state of each part. "gaze" moves the irises, as a share of the eye's width and height.
 EXPRESSIONS = {
@@ -168,12 +175,15 @@ def split(name, states):
         pictures = []
         for s in todo:
             p = work / "crops" / f"{s}.png"
-            Image.open(seeds / f"{s}.png").convert("RGB").crop(crop).save(p)
+            if s == WHOLE:
+                Image.open(whole_seed(seeds)[0]).convert("RGB").save(p)
+            else:
+                Image.open(seeds / f"{s}.png").convert("RGB").crop(crop).save(p)
             pictures.append(str(p))
         python = SEE_THROUGH / "venv" / "Scripts" / "python.exe"
         subprocess.run([str(python), str(HERE / "see_through_split.py"), str(SEE_THROUGH), str(work / "split"),
                         str(SEED + t), *pictures], check=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-        missing = {s: [p for p in required(TAKES[s]) if not (work / "split" / s / f"{p}.png").exists()
+        missing = {s: [p for p in required(TAKES.get(s, {})) if not (work / "split" / s / f"{p}.png").exists()
                        or not shows(load(work / "split" / s / f"{p}.png"))] for s in todo}
         for s, parts in missing.items():
             if parts:
@@ -181,6 +191,59 @@ def split(name, states):
         todo = [s for s, parts in missing.items() if parts]
     for s in todo:
         print(f"{s}: still missing parts after {TRIES} splits; the set goes without them")
+
+
+def solid_pieces(a, block=4):
+    """The layer without its pieces that have no solid pixel: faint specks see-through leaves far from the part, which
+    would show as dots and stretch the layer's box. A soft edge is kept: it joins the solid part it borders. Pieces are
+    traced on a grid of `block` px, enough for specks that sit hundreds of pixels away."""
+    h, w = a.shape[:2]
+    H, W = -(-h // block), -(-w // block)
+    pad = np.zeros((H * block, W * block), np.uint8)
+    pad[:h, :w] = a[..., 3]
+    cells = pad.reshape(H, block, W, block).max(axis=(1, 3))
+    alive, reached = cells > 0, cells >= SOLID
+    while True:
+        grown = reached.copy()
+        grown[1:] |= reached[:-1]; grown[:-1] |= reached[1:]
+        grown[:, 1:] |= grown[:, :-1].copy(); grown[:, :-1] |= grown[:, 1:].copy()
+        grown &= alive
+        if (grown == reached).all():
+            break
+        reached = grown
+    keep = np.repeat(np.repeat(reached, block, 0), block, 1)[:h, :w]
+    out = a.copy()
+    out[..., 3] = np.where(keep, a[..., 3], 0)
+    return out
+
+
+def seen_white(white, src, face, iris):
+    """The eye white where her seed shows her eye open. see-through draws the whole eyeball, past the lids where the
+    seed shows skin (her inner corner, under the lower lid): there it would show as a pale patch once her iris moves.
+    A pixel shows skin when the seed's colour there is nearest the face layer's, of the face, eye white and iris; only
+    skin joined to the skin around the eye is cut, so the iris's pale highlights, inside the eye, are not."""
+    ys, xs = np.nonzero(white[..., 3])
+    if not len(xs):
+        return white
+    y0, y1, x0, x1 = max(ys.min() - 2, 0), ys.max() + 3, max(xs.min() - 2, 0), xs.max() + 3
+    w, sr, fa, ir = (a[y0:y1, x0:x1] for a in (white, src, face, iris))
+    dist = lambda a: np.abs(sr[..., :3].astype(np.int16) - a[..., :3].astype(np.int16)).sum(-1)
+    d_iris = np.where(ir[..., 3] > 64, dist(ir), 10 ** 4)
+    skin = (fa[..., 3] > 128) & (dist(fa) < dist(w)) & (dist(fa) < d_iris)
+    outside = w[..., 3] == 0
+    open_to, reached = skin | outside, outside.copy()
+    while True:
+        grown = reached.copy()
+        grown[1:] |= reached[:-1]; grown[:-1] |= reached[1:]; grown[:, 1:] |= reached[:, :-1]; grown[:, :-1] |= reached[:, 1:]
+        grown &= open_to
+        if (grown == reached).all():
+            break
+        reached = grown
+    cut_here = box_mean((reached & skin).astype(np.float32), 2) > 0.5
+    keep = np.asarray(Image.fromarray(((~cut_here) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1))) / 255
+    out = white.copy()
+    out[y0:y1, x0:x1, 3] = (w[..., 3] * keep).astype(np.uint8)
+    return out
 
 
 def halves(a, cx):
@@ -241,6 +304,56 @@ def fill_iris(own, whole):
     return np.asarray(filled)
 
 
+def whole_seed(seeds):
+    """The picture split whole, and where her calm picture sits in it: the wide one (make_seeds.py) if she has it."""
+    spec = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))
+    if (seeds / "wide.png").exists() and "wide" in spec:
+        return seeds / "wide.png", spec["wide"]
+    return seeds / "calm.png", [0, 0]
+
+
+def rest_of_picture(name, whole, box):
+    """Her picture beyond the crop (her body below her shoulders; with a wide seed, her hair beyond its sides and her
+    headdress above it), in the layer set's pixels: (x, y, RGBA), x and y may be negative. Its outline is the whole
+    split's (all its parts together); its colours are the picture's own, with its background taken out of the soft
+    edges. Kept outside the crop, OVERLAP px into it, and over the crop's bottom BAND, fading in: the crop cuts her
+    there, and see-through, seeing only the top of her sleeves, draws hair over them."""
+    if not (whole / "src_img.png").exists():
+        return None
+    seeds = CHARACTERS / name / "seeds"
+    path, (ox, oy) = whole_seed(seeds)
+    seed = np.asarray(Image.open(path).convert("RGB")).astype(np.float32)
+    H, W = seed.shape[:2]
+    crop = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))["crop"]
+    crop = [crop[0] + ox, crop[1] + oy, crop[2] + ox, crop[3] + oy]        # in the whole picture's pixels
+    s = (box[2] - box[0]) / (crop[2] - crop[0])                            # layer px per whole picture px
+    frame = np.asarray(Image.open(whole / "src_img.png").convert("RGBA"))
+    ys, xs = np.nonzero(frame[..., 3] > 0)
+    fx0, fy0, fx1, fy1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+    a = np.zeros(frame.shape[:2], np.float32)
+    for p in whole.glob("*.png"):
+        if p.stem not in ("src_img", "src_head", "head"):
+            a = 1 - (1 - a) * (1 - load(p)[..., 3] / 255)                # every part, as one outline
+    a = solid_pieces(np.dstack([np.zeros(a.shape + (3,), np.uint8), (a * 255).astype(np.uint8)])[fy0:fy1, fx0:fx1])
+    a = np.asarray(Image.fromarray(a[..., 3]).resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
+    bg = np.median(seed[a < 0.02], axis=0)
+    rgb = np.clip((seed - (1 - a[..., None]) * bg) / np.maximum(a[..., None], 0.05), 0, 255)
+    w, h = round(W * s), round(H * s)
+    out = np.asarray(Image.fromarray(np.dstack([rgb, a * 255]).astype(np.uint8)).resize((w, h), Image.LANCZOS)).copy()
+    x, y = round(-crop[0] * s), round(-crop[1] * s)                        # where the whole picture sits in the set
+    # Where it is kept: 1 outside the crop, fading to 0 inside it (OVERLAP at its sides and top, BAND at its bottom)
+    cx0, cy0, cx1, cy1 = -x, -y, -x + box[2] - box[0], -y + box[3] - box[1]  # the crop in this picture's pixels
+    gx, gy = np.arange(w)[None, :], np.arange(h)[:, None]
+    inx = np.clip(np.minimum(gx - cx0, cx1 - 1 - gx) / OVERLAP, 0, 1)
+    iny = np.clip(np.minimum((gy - cy0) / OVERLAP, (cy1 - BAND - gy) / FADE), 0, 1)
+    out[..., 3] = (out[..., 3] * (1 - inx * iny)).astype(np.uint8)
+    ys, xs = np.nonzero(out[..., 3] >= ALPHA_FLOOR)
+    if not len(xs):
+        return None
+    x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+    return int(x + x0), int(y + y0), out[y0:y1, x0:x1]
+
+
 def build(name):
     work = REPO / "logs" / "layers" / name / "split"
     out = CHARACTERS / name / "layers"
@@ -258,7 +371,7 @@ def build(name):
     layers = {}
 
     def keep(key, a):
-        a = a[box[1]:box[3], box[0]:box[2]]
+        a = solid_pieces(a[box[1]:box[3], box[0]:box[2]])
         ys, xs = np.nonzero(a[..., 3])
         if not len(xs):
             return
@@ -269,7 +382,8 @@ def build(name):
     for part in BODY:
         # Her body is the same in every seed, but see-through draws some parts on one split and not another (her flower
         # and bow): each part from the calm seed if it has it, else from the seed where it shows most.
-        found = [load(d / f"{part}.png") for d in [calm] + sorted(work.iterdir()) if (d / f"{part}.png").exists()]
+        found = [load(d / f"{part}.png") for d in [calm] + sorted(work.iterdir())
+                 if d.name != WHOLE and (d / f"{part}.png").exists()]
         found = [a for a in found if shows(a)]
         if found:
             chosen = found[0] if shows(load(calm / f"{part}.png")) else max(found, key=lambda a: int((a[..., 3] > 128).sum()))
@@ -295,6 +409,9 @@ def build(name):
         if take.get("eyes"):
             for part in (OPEN if take["eyes"] == "open" else SHUT):
                 a = load(d / f"{part}.png")
+                if part == "eyewhite":
+                    a = seen_white(a, np.asarray(Image.open(d / "src_img.png").convert("RGBA")), load(d / "face.png"),
+                                   load(d / "irides.png"))
                 for side, h in halves(a, cx).items():
                     if part == "irides":
                         irises[(state, side)] = h
@@ -308,9 +425,15 @@ def build(name):
         if whole is not None:
             keep(f"iris_{state}_{side}", fill_iris(own, whole))
 
+    rest = rest_of_picture(name, work / WHOLE, box)
+    if rest is not None:
+        x, y, a = rest
+        Image.fromarray(a).save(out / "rest.png")
+        layers["rest"] = [x, y, a.shape[1], a.shape[0]]
+
     # The ears go behind the face: see-through draws the ear her hair hides too, whole, and over the face a piece of
     # it showed between her strands.
-    order = (["back_hair", "neck", "topwear", "neckwear", "objects", "ears", "earwear", "face", "nose",
+    order = (["back_hair", "neck", "topwear", "neckwear", "objects", "ears", "earwear", "rest", "face", "nose",
               "eyewhite", "iris", "eyelash", "brow", "mouth", "front_hair", "headwear"])
     spec = {"size": [int(box[2] - box[0]), int(box[3] - box[1])], "order": order, "turn_px": TURN_PX, "depth": DEPTH,
             "layers": layers, "expressions": EXPRESSIONS}
@@ -355,6 +478,8 @@ def compose(folder, spec, state, background=(255, 255, 255)):
 
     c = Image.new("RGBA", (W, H), (*background, 255))
     for part in spec["order"]:
+        if part == "rest":
+            continue                  # her picture beyond the crop: the sheet shows her head
         if part in ("face", "nose"):
             over(c, get(part) if state["face"] == "calm" else get(f"{part}_{state['face']}"), part)
         elif part in ("eyewhite", "eyelash"):
@@ -399,7 +524,8 @@ def main():
     name, named = sys.argv[1], sys.argv[2:]
     work = REPO / "logs" / "layers" / name / "split"
     seeds = CHARACTERS / name / "seeds"
-    todo = named or [s for s in TAKES if (seeds / f"{s}.png").exists() and not (work / s).exists()]
+    todo = named or [s for s in [*TAKES, WHOLE] if (seeds / f"{'calm' if s == WHOLE else s}.png").exists()
+                     and not (work / s).exists()]
     if todo:
         split(name, todo)
     sheet(name, build(name))

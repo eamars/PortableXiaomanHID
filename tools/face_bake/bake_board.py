@@ -127,7 +127,59 @@ def bake(name, preview):
 # ---- A character with a layer set (make_layers.py): her layers, which the board composes -------------------------
 
 FORMAT_TEXT = 2
-BACK = {"back_hair", "neck", "topwear", "neckwear", "objects", "ears", "earwear"}
+BACK = {"rest", "back_hair", "neck", "topwear", "neckwear", "objects", "ears", "earwear"}
+HEAD = ("ears", "earwear", "headwear")       # what makes her head's width: kept on the panel where it can be
+
+
+def cut_edges(spec, folder):
+    """The sides of her picture where it is cut (a layer reaches that side of the set with solid pixels): her hair or
+    clothes end there, so the panel must not show that side."""
+    L = spec["layers"]
+    x0, y0 = min(v[0] for v in L.values()), min(v[1] for v in L.values())
+    x1, y1 = max(v[0] + v[2] for v in L.values()), max(v[1] + v[3] for v in L.values())
+    cut = set()
+    for key, (x, y, w, h) in L.items():
+        sides = {"left": (x == x0, lambda a: a[:, 0]), "right": (x + w == x1, lambda a: a[:, -1]),
+                 "top": (y == y0, lambda a: a[0]), "bottom": (y + h == y1, lambda a: a[-1])}
+        if any(hit for hit, _ in sides.values()):
+            a = np.asarray(Image.open(folder / f"{key}.png"))[..., 3]
+            cut |= {side for side, (hit, edge) in sides.items() if hit and (edge(a) > 128).sum() >= 8}
+    return (x0, y0, x1, y1), cut
+
+
+def fit(spec, folder, f, off, layouts):
+    """Her own size and place for one orientation's layouts (they share it: the board moves between them by the layouts'
+    own numbers): her eyes where Xiaoman's are (f, off), made smaller if her head is wider than a layout's panel (then
+    her head centred), and larger and moved where a cut side of her picture would show. Returns f and off, for
+    canvas = layer * f + off."""
+    L = spec["layers"]
+    (px0, py0, px1, py1), cut = cut_edges(spec, folder)
+    head = [q for q in HEAD if q in L]
+    hx0 = min(L[q][0] for q in head) if head else px0
+    hx1 = max(L[q][0] + L[q][2] for q in head) if head else px1
+    mid = eye_frame(spec)[0]
+    eyes = mid * f + off                                 # where her eyes are on the canvas
+    widest = max(layouts, key=lambda l: l["s"] / l["panel"][0])
+    g = min(f, widest["panel"][0] / (widest["s"] * (hx1 - hx0)))
+    for _ in range(100):
+        off = eyes - mid * g
+        if g < f:
+            off[0] = widest["cx"] - (hx0 + hx1) / 2 * g  # her head in the middle of the panel
+        # Each cut side off the panel by what a turn moves her picture: an interval of off per axis
+        lo, hi = np.array([-np.inf, -np.inf]), np.array([np.inf, np.inf])
+        for l in layouts:
+            s, c, size = l["s"], np.array([l["cx"], l["cy"]]), np.array(l["panel"])
+            b = abs(spec["depth"]["back_hair"]) * spec["turn_px"] * g * s + 1
+            # panel = (layer * g + off - c) * s + size / 2
+            for axis, (side0, side1, p0, p1) in enumerate((("left", "right", px0, px1), ("top", "bottom", py0, py1))):
+                if side0 in cut:
+                    hi[axis] = min(hi[axis], (-b - size[axis] / 2) / s + c[axis] - p0 * g)
+                if side1 in cut:
+                    lo[axis] = max(lo[axis], (size[axis] + b - size[axis] / 2) / s + c[axis] - p1 * g)
+        if (lo <= hi).all():
+            return g, np.minimum(np.maximum(off, lo), hi)
+        g *= 1.01                                        # her picture too small to hide its cut sides: larger
+    raise ValueError("no size hides the cut sides of her picture")
 
 
 def eye_frame(spec):
@@ -150,6 +202,10 @@ def bake_layers(name, preview):
     mid, dist = eye_frame(spec)
     f = SCALE * ref_dist / dist                          # layer-set pixels to canvas pixels
     off = ref_mid * SCALE - mid * f
+    own = {}                                             # her size and place per orientation
+    for panel in {L["panel"] for L in LAYOUTS.values()}:
+        group = [L for L in LAYOUTS.values() if L["panel"] == panel]
+        own[panel] = fit(spec, folder, f, off, group)
     depth_of = lambda key: spec["depth"].get(next((p for p in sorted(spec["depth"], key=len, reverse=True)
                                                    if key == p or key.startswith(p + "_")), ""), 0)
     order = {p: i for i, p in enumerate(spec["order"])}
@@ -157,9 +213,10 @@ def bake_layers(name, preview):
     OUT.mkdir(parents=True, exist_ok=True)
     images = []                                          # (name, x, y, w, h, format, depth, bytes)
     for layout, L in LAYOUTS.items():
-        k = f * L["s"]
         size = L["panel"]
-        t = (off - np.array([L["cx"], L["cy"]])) * L["s"] + np.array(size) / 2
+        f_, off_ = own[size]
+        k = f_ * L["s"]
+        t = (off_ - np.array([L["cx"], L["cy"]])) * L["s"] + np.array(size) / 2
         turn = spec["turn_px"] * k
         margin = int(np.ceil(turn)) + 2
         scaled = {}                                      # key: (x, y, RGBA) at the panel's scale, cut to the panel
@@ -206,7 +263,10 @@ def bake_layers(name, preview):
             ys, xs = np.nonzero(fa[..., 3] > 2)
             scaled[key] = (xs.min() - margin, ys.min() - margin, fa[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
 
-        sheet = Image.new("RGB", size) if preview else None
+        sheet = None
+        if preview:                                      # her calm face on the panel, as the board draws it
+            sheet = Image.new("RGBA", size, (0, 0, 0, 255))
+            sheet.alpha_composite(canvas, (max(x0, 0), max(y0, 0)), (max(-x0, 0), max(-y0, 0)))
         for key, (cx0, cy0, a) in sorted(scaled.items(), key=lambda kv: order.get(kv[0].split("_")[0], 99)):
             ys, xs = np.nonzero(a[..., 3] > 2)
             if not len(xs):
@@ -218,15 +278,30 @@ def bake_layers(name, preview):
             images.append((f"{layout}/{key}", int(cx0), int(cy0), a.shape[1], a.shape[0], FORMAT_RGB565A8,
                            int(round(depth_of(key) * 1000)),
                            rgb565(a[..., :3]).astype("<u2").tobytes() + alpha.tobytes()))
-            if sheet is not None and (key.endswith("_calm_L") or key.endswith("_calm_R") or "_" not in key):
-                ImageDraw.Draw(sheet).rectangle((cx0, cy0, cx0 + a.shape[1] - 1, cy0 + a.shape[0] - 1), outline=(255, 0, 0))
+            if sheet is not None and (key in order or key.endswith(("_calm", "_calm_L", "_calm_R"))):
+                if key.startswith("iris_"):              # an iris shows only on its eye white
+                    white = scaled.get(key.replace("iris_", "eyewhite_"))
+                    if white is None:
+                        continue
+                    a = a.copy()
+                    wx, wy, wa = white
+                    m = np.zeros(a.shape[:2], np.uint8)
+                    ox, oy = wx - cx0, wy - cy0
+                    sx0, sy0 = max(ox, 0), max(oy, 0)
+                    sx1, sy1 = min(ox + wa.shape[1], a.shape[1]), min(oy + wa.shape[0], a.shape[0])
+                    if sx1 > sx0 and sy1 > sy0:
+                        m[sy0:sy1, sx0:sx1] = wa[sy0 - oy:sy1 - oy, sx0 - ox:sx1 - ox, 3]
+                    a[..., 3] = np.minimum(a[..., 3], m)
+                layer = Image.new("RGBA", size, (0, 0, 0, 0))
+                layer.paste(Image.fromarray(a), (int(cx0), int(cy0)))
+                sheet.alpha_composite(layer)
         L_ = spec["layers"]
         ex = np.mean([(L_[s][0] + L_[s][2] / 2) for s in ("eyelash_calm_L", "eyelash_calm_R")]) * k + t[0]
         ey = np.mean([(L_[s][1] + L_[s][3] / 2) for s in ("eyelash_calm_L", "eyelash_calm_R")]) * k + t[1]
         meta = f"turn {turn:.2f}\neyes {ex:.0f} {ey:.0f}\n".encode()
         images.append((f"{layout}/meta", 0, 0, 0, 0, FORMAT_TEXT, 0, meta))
         if sheet is not None:
-            sheet.save(OUT / f"{name}_{layout}.png")
+            sheet.convert("RGB").save(OUT / f"{name}_{layout}.png")
     lines = []
     for ename, e in spec["expressions"].items():
         lines.append(f"{ename} {e['eyeL']} {e['eyeR']} {e['brows']} {e['mouth']} {e['face']} {1 if ename == 'neutral' else 0}")

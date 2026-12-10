@@ -1,0 +1,18 @@
+{
+  "name": "DeepSeek-chan",
+  "host": "127.0.0.1",
+  "port": 1919,
+  "path": "/v1/messages",
+  "model": "qwen38-next-uncensored-strata-vision",
+  "max_tokens": 8000,
+  "thinking": true,
+  "window": 262144,
+  "budget": 262144,
+  "compact_ratio": 0.7,
+  "quiet_s": 600,
+  "quiet_floor": 4000,
+  "tool_steps": 25,
+  "mem_cap": 1048576,
+  "store_cap": 8388608,
+  "character": "../characters/deepseek_chan.md"
+}

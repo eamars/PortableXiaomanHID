@@ -6,8 +6,12 @@ changes only her face. make_layers.py splits every seed into layers, and her lay
 that state changes, so the seeds must line up: each edit is moved back onto the calm picture (make_parts.align), and
 one that changed more than her face is asked again.
 
-usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_seeds.py <name> [state ...]
-With no states it makes every one that is missing; name states to make them again. Needs the image service
+`wide` is her calm picture extended by Qwen at the sides and the top (her hair and headdress where the LoRA's frame
+cut them), with the calm picture itself put back over its own place: make_layers.py takes from it her picture beyond
+the crop, so the board can fill the screen with her. Where the calm picture sits in it is `wide` in seeds.json.
+
+usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_seeds.py <name> [state ... | wide]
+With no states it makes every one that is missing, and `wide`; name states to make them again. Needs the image service
 (text_to_image_comfyui) running at http://127.0.0.1:8191.
 """
 
@@ -22,7 +26,7 @@ from make_parts import CHARACTERS, align, request, upload
 SEED = 20261215
 TRIES = 3
 MAX_CHANGED = 0.15    # of the picture: a good edit changes about 9% (Qwen retouches her hair a little); more redrew more than her face
-KEEP = (" Change only her face. Keep her head's position, angle and size, her hair, flower and bow, her outfit and pose, "
+KEEP = (" Change only her face. Keep her head's position, angle and size, her hair and everything she wears in it, her outfit and pose, "
         "the art style, line work and colours, and the plain white background exactly the same.")
 
 # state: what to ask for. What each one gives her layer set is in make_layers.py (TAKES).
@@ -41,11 +45,17 @@ STATES = {
     "dizzy": "Make her dizzy and dazed, as if she had just been shaken hard: her eyes squeezed shut in a wince, eyebrows tilted up in the middle, a small wavy open mouth.",
     "shy": "Make her shy: a deep blush across her cheeks, eyebrows raised slightly in the middle, a small embarrassed smile, eyes open looking slightly to the side.",
 }
+WIDE = ("Extend this picture into the plain empty margins on the left, right and top: continue her long flowing hair "
+        "outward where it reaches the edges, and the top of her headdress, on the same plain light background. Do not "
+        "change anything already in the picture: keep her face, hair, ears, headdress, outfit, pose, art style and "
+        "colours exactly the same.")
+PAD = (240, 128)      # px the wide picture adds at each side and at the top
+FEATHER = 24          # px over which the calm picture's own edge fades into Qwen's extension
 
 
-def edit(input_name, prompt, seed):
+def edit(input_name, prompt, seed, keep=KEEP):
     body = json.dumps({"workflow": "qwen-image-2.1-edit",
-                       "parameters": {"input_image": input_name, "prompt": prompt + KEEP, "seed": seed}}).encode()
+                       "parameters": {"input_image": input_name, "prompt": prompt + keep, "seed": seed}}).encode()
     job = json.loads(request("POST", "/project/generate", body, {"Content-Type": "application/json"}))
     url = (job.get("job_url") or f"/project/jobs/{job['job_id']}").replace("http://127.0.0.1:8191", "")
     while True:
@@ -59,10 +69,45 @@ def edit(input_name, prompt, seed):
     return Image.open(io.BytesIO(request("GET", state["outputs"][0]["url"].replace("http://127.0.0.1:8191", "")))).convert("RGB")
 
 
+def widen(folder):
+    """The wide picture: the calm one on a larger plain canvas, extended by Qwen, moved back onto it, and the calm
+    picture put back over its own place, its edges fading into the extension where Qwen continued them."""
+    import numpy as np
+    from PIL import Image
+    calm = Image.open(folder / "calm.png").convert("RGB")
+    a = np.asarray(calm)
+    bg = tuple(int(v) for v in np.median(np.concatenate([a[:40, :40], a[:40, -40:]]).reshape(-1, 3), axis=0))
+    W, H = calm.size
+    padded = Image.new("RGB", (W + 2 * PAD[0], H + PAD[1]), bg)
+    padded.paste(calm, PAD)
+    padded.save(folder / "wide_padded.png")
+    source = upload(folder / "wide_padded.png")
+    (folder / "wide_padded.png").unlink()
+    img, dx, dy, _ = align(padded, edit(source, WIDE, SEED, keep=""))
+    print(f"wide: moved {dx},{dy} px")
+    # The calm picture over its place, fading out over FEATHER px at the edges the extension continues (not the bottom)
+    m = np.ones((H, W), np.float32)
+    ramp = np.minimum(np.arange(W) / FEATHER, 1)
+    m *= np.minimum(ramp, ramp[::-1])[None, :]
+    m *= np.minimum(np.arange(H) / FEATHER, 1)[:, None]
+    out = np.asarray(img).astype(np.float32)
+    region = out[PAD[1]:, PAD[0]:PAD[0] + W]
+    out[PAD[1]:, PAD[0]:PAD[0] + W] = region * (1 - m[..., None]) + a * m[..., None]
+    Image.fromarray(out.round().astype(np.uint8)).save(folder / "wide.png")
+    spec = json.loads((folder / "seeds.json").read_text(encoding="utf-8"))
+    spec["wide"] = list(PAD)
+    (folder / "seeds.json").write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
+
+
 def main():
     from PIL import Image
     name, wanted = sys.argv[1], sys.argv[2:]
     folder = CHARACTERS / name / "seeds"
+    if "wide" in wanted or (not wanted and not (folder / "wide.png").exists()):
+        widen(folder)
+    wanted = [w for w in wanted if w != "wide"] if wanted else None
+    if wanted == []:
+        return
     calm = Image.open(folder / "calm.png").convert("RGB")
     source = upload(folder / "calm.png")
     for state in wanted or [s for s in STATES if not (folder / f"{s}.png").exists()]:

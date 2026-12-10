@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #include "esp_heap_caps.h"
@@ -24,7 +25,7 @@
 #define TAG "Her"
 
 #define SETTINGS HER_ROOT "/settings.json"
-#define DATA HER_ROOT "/data"
+#define SHARED_DATA HER_ROOT "/data"   // before characters had their own: one folder for whoever she was
 #define CHAT_BYTES (48 * 1024)
 #define INBOX 4
 #define TASK_STACK (32 * 1024)
@@ -220,8 +221,10 @@ static void ui_stats(const char *json) {
 }
 
 // ------------------------------------------------------------ her task
-// The time zone is in her settings ("tz", POSIX form), so wall-clock times she reads are local
-static void set_time_zone(void) {
+// From her settings: the time zone ("tz", POSIX form), so wall-clock times she reads are local; and her data folder,
+// one per character (named by her character file), so each keeps her own transcripts, memories and mood
+static void read_settings(char *data, size_t size) {
+    snprintf(data, size, "%s", SHARED_DATA);
     FILE *f = fopen(SETTINGS, "rb");
     if (f == NULL) {
         return;
@@ -236,6 +239,23 @@ static void set_time_zone(void) {
         setenv("TZ", tz, 1);
         tzset();
     }
+    const char *character = jstr(jget(s, "character"), "");
+    const char *base = strrchr(character, '/');
+    base = base ? base + 1 : character;
+    const char *dot = strrchr(base, '.');
+    const int len = dot ? (int) (dot - base) : (int) strlen(base);
+    if (len > 0 && len < 40) {
+        snprintf(data, size, HER_ROOT "/%.*s", len, base);
+        // The shared folder of an older firmware is hers: the character set when the unit started this firmware
+        struct stat st;
+        if (stat(data, &st) != 0 && stat(SHARED_DATA, &st) == 0) {
+            if (rename(SHARED_DATA, data) == 0) {
+                ESP_LOGI(TAG, "Her data moved to %s", data);
+            } else {
+                ESP_LOGW(TAG, "Could not move her data to %s", data);
+            }
+        }
+    }
     jarena_free(&a);
 }
 
@@ -244,10 +264,11 @@ static void open_her(void) {
         agent_close(&ag);
         ready = false;
     }
-    set_time_zone();
+    char data[64];
+    read_settings(data, sizeof data);
     const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors};
     char err[300];
-    ready = agent_open(&ag, SETTINGS, DATA, ui, err, sizeof(err));
+    ready = agent_open(&ag, SETTINGS, data, ui, err, sizeof(err));
     if (!ready) {
         ESP_LOGW(TAG, "Not started: %s", err);
         chat_line("[harness] Not started: %s. Upload her settings from the computer: "
