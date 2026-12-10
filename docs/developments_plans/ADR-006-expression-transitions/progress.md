@@ -25,3 +25,4 @@
 
 - `face_layers`: the state's `dip` (0 to 1) turns each iris down by 5% of its eye white's width and toward her nose by 2%; `face_view.c` eases it to 1 while a blink is under way (`DIP_EASE`, about as fast as her lids close) and back with `LOOK_EASE` as they open.
 - On the unit (firmware c3405f69291114c4), DeepSeek-chan in portrait: her irises sit about 1 px lower under her half-shut lids, and stay 1 px low for 80 ms after her eyes open, then rise. At this size the dip is one pixel; in landscape it is about 1.6 times larger. Her lower lids stay where they are through the blink (her drawings, placed by step 1).
+- The owner had the dip doubled (10% of the eye white's width down, 4% in). On the unit (firmware 89b8b259c77950a4): her irises sit 2 px lower under her half-shut lids, and after her eyes open they rise back in two steps over about 140 ms, matching the frame before the blink exactly by 300 ms.
