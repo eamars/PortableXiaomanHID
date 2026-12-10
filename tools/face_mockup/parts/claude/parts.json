@@ -1,0 +1,61 @@
+{
+ "name": "Claude-chan",
+ "name_zh": "Claude娘",
+ "width": 864,
+ "height": 1152,
+ "regions": {
+  "eyeL": {
+   "x": 257,
+   "y": 351,
+   "w": 156,
+   "h": 125,
+   "states": {
+    "open": "eyeL_open.png",
+    "closed": "eyeL_closed.png",
+    "half": "eyeL_half.png",
+    "happy": "eyeL_happy.png",
+    "wide": "eyeL_wide.png",
+    "left": "eyeL_left.png",
+    "right": "eyeL_right.png",
+    "up": "eyeL_up.png",
+    "down": "eyeL_down.png",
+    "sad": "eyeL_sad.png",
+    "annoyed": "eyeL_annoyed.png"
+   }
+  },
+  "eyeR": {
+   "x": 444,
+   "y": 308,
+   "w": 163,
+   "h": 136,
+   "states": {
+    "open": "eyeR_open.png",
+    "closed": "eyeR_closed.png",
+    "half": "eyeR_half.png",
+    "happy": "eyeR_happy.png",
+    "wide": "eyeR_wide.png",
+    "left": "eyeR_left.png",
+    "right": "eyeR_right.png",
+    "up": "eyeR_up.png",
+    "down": "eyeR_down.png",
+    "sad": "eyeR_sad.png",
+    "annoyed": "eyeR_annoyed.png"
+   }
+  },
+  "mouth": {
+   "x": 374,
+   "y": 475,
+   "w": 148,
+   "h": 78,
+   "states": {
+    "smile": "mouth_smile.png",
+    "a": "mouth_a.png",
+    "talk": "mouth_talk.png",
+    "o": "mouth_o.png",
+    "laugh": "mouth_laugh.png",
+    "frown": "mouth_frown.png",
+    "pout": "mouth_pout.png"
+   }
+  }
+ }
+}

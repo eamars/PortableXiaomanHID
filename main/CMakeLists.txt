@@ -1,0 +1,42 @@
+# Sources by role (AGENTS.md): app wiring, board bring-up, shared helpers, services (no UI), the UI (its core and
+# its views), test and diagnostic tools.
+file(GLOB_RECURSE SRC_FILES "*.c" "*.cpp")  # a new file needs `idf.py reconfigure`
+set(MAIN_INCLUDE_DIRS app board common services ui/core ui/views tools)
+
+set(ALL_DEPS
+    freertos
+    esp_timer
+    esp_app_format
+    esp_driver_gpio
+    esp_driver_i2c
+    esp_driver_spi
+    esp_lcd
+    esp_lcd_touch
+    esp_lcd_sh8601
+    esp_lcd_touch_ft3168
+    lvgl
+    esp_lvgl_port
+    nvs_flash
+    esp_partition
+    esp_netif
+    esp_event
+    esp_wifi
+    esp_http_server
+    app_update
+    mdns
+)
+
+idf_component_register(
+    SRCS ${SRC_FILES}
+    INCLUDE_DIRS ${MAIN_INCLUDE_DIRS}
+    REQUIRES ${ALL_DEPS})
+
+# Her face, baked by tools/face_bake/bake_board.py: `idf.py flash` writes it to the `face` partition when it is there
+# (over Wi-Fi: POST it to the remote control's /face)
+set(FACE_CHARACTER "xiaoman" CACHE STRING "The character whose face idf.py flash writes")
+set(FACE_PACK "${CMAKE_SOURCE_DIR}/tools/face_bake/board/${FACE_CHARACTER}.bin")
+if(EXISTS "${FACE_PACK}")
+    esptool_py_flash_to_partition(flash "face" "${FACE_PACK}")
+else()
+    message(WARNING "No face at ${FACE_PACK}: run tools/face_bake/bake_board.py ${FACE_CHARACTER}")
+endif()

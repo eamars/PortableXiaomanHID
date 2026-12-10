@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xiaoman face mockup</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; min-height: 100vh; background: #16171b; color: #d9dce3;
+    font: 14px/1.45 system-ui, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .stage { flex: 1; display: flex; align-items: center; justify-content: center; width: 100%; padding: 24px 16px 8px; box-sizing: border-box; }
+  .device { background: #030304; box-shadow: 0 0 0 1px #2b2d33, 0 18px 50px rgba(0,0,0,.55); }
+  canvas { display: block; touch-action: none; cursor: pointer; background: #000; }
+  canvas.native { image-rendering: pixelated; }
+  .controls { width: 100%; max-width: 980px; padding: 8px 16px 24px; box-sizing: border-box; display: grid; gap: 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .row > span { width: 92px; color: #8d92a0; }
+  button {
+    font: inherit; color: #d9dce3; background: #262830; border: 1px solid #343743; border-radius: 8px;
+    padding: 6px 12px; cursor: pointer;
+  }
+  button:hover { background: #30333d; }
+  button[aria-pressed="true"] { background: #e8833a; border-color: #e8833a; color: #121212; }
+  .note { color: #8d92a0; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="stage"><div class="device" id="device"><canvas id="screen"></canvas></div></div>
+
+<div class="controls">
+  <div class="row" id="styles"><span>Style</span>
+    <button data-style="close">Anime close-up</button>
+    <button data-style="full">Full portrait</button>
+    <button data-style="minimal">Minimal on black</button>
+  </div>
+  <div class="row" id="orients"><span>Screen</span>
+    <button data-orient="landscape">Landscape 456 × 280</button>
+    <button data-orient="portrait">Portrait 280 × 456</button>
+  </div>
+  <div class="row" id="exprs"><span>Expression</span></div>
+  <div class="row"><span>Behaviour</span>
+    <button id="talk">Talk</button>
+    <button id="auto">Auto-play</button>
+    <button id="native">Native pixels</button>
+  </div>
+  <div class="note" id="note"></div>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------------------------------------------------------
+// Xiaoman's face, drawn on a canvas the size of the Open Weapon Mount Computer's panel (280 x 456 AMOLED, used in
+// either orientation). Everything is drawn in "head units" (hu): the origin is midway between the eyes, the eyes sit
+// at x = +-46, the chin at y = +137, the crown at y = -170. A camera per style and orientation maps hu to pixels.
+// Every moving value is a spring toward a target, so changes of expression, gaze and pose are always smooth.
+// ---------------------------------------------------------------------------------------------------------------
+
+const TAU = Math.PI * 2;
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const rand = (a, b) => a + Math.random() * (b - a);
+const smooth = t => t * t * (3 - 2 * t);
+
+class Spring {
+  constructor(x, w, z = 1) { this.x = x; this.v = 0; this.t = x; this.w = w; this.z = z; }
+  step(dt) {
+    const a = this.w * this.w * (this.t - this.x) - 2 * this.z * this.w * this.v;
+    this.v += a * dt; this.x += this.v * dt;
+  }
+  snap(x) { this.x = this.t = x; this.v = 0; }
+}
+
+// ---- Panel and cameras -----------------------------------------------------------------------------------------
+const PANEL = { landscape: [456, 280], portrait: [280, 456] };
+const PANEL_MM = { landscape: [35.6, 21.8], portrait: [21.8, 35.6] };
+const CORNER_PX = 30;          // the panel's rounded corners
+const CAMERA = {               // s: pixels per hu; cy: the hu y at the screen's centre
+  landscape: { close: { s: 1.85, cy: 22 }, full: { s: 0.80, cy: 15 }, minimal: { s: 2.0, cy: 16 } },
+  portrait:  { close: { s: 1.32, cy: 10 }, full: { s: 0.95, cy: 70 }, minimal: { s: 1.6, cy: 30 } },
+};
+
+// ---- Expressions ---------------------------------------------------------------------------------------------
+// open: how far each eye is open (1 normal, above 1 wide); smile: the lower lid pushed up by the cheek (1 = the
+// closed happy arc); tilt: the upper lids, + angry (inner end down), - sad (inner end up); browY: brows up;
+// browA: brows, + angry, - worried; mw/mo/mc: the mouth's half-width, opening and curve (+ smile, - frown);
+// teeth; blush 0..1 (above 0.6 adds shy hatching); pupil size; headTilt in degrees; biasX/Y: where she prefers to
+// look (-1..1); mouthX: the mouth moved to one side; sparkle: an extra highlight in the eyes.
+const BASE = { openL: 1, openR: 1, smileL: .12, smileR: .12, tilt: 0, browY: 0, browA: 0, mw: 8, mo: 0, mc: .55,
+               teeth: 0, blush: .3, pupil: 1, headTilt: 0, biasX: 0, biasY: 0, mouthX: 0, sparkle: 0 };
+const EXPR = {
+  neutral:   {},
+  happy:     { openL: .62, openR: .62, smileL: .6, smileR: .6, browY: 3, mw: 15, mo: .42, mc: 1, blush: .55, headTilt: 3, sparkle: 1 },
+  laugh:     { openL: 0, openR: 0, smileL: 1, smileR: 1, browY: 4, mw: 19, mo: .85, mc: 1, teeth: 1, blush: .7, headTilt: 4 },
+  wink:      { openL: 1, openR: 0, smileL: .35, smileR: 1, mw: 13, mo: .15, mc: 1, blush: .5, headTilt: -4, sparkle: 1 },
+  shy:       { openL: .62, openR: .62, smileL: .35, smileR: .35, browY: 1, browA: -.5, mw: 6, mc: .4, blush: 1, headTilt: -6, biasX: -.55, biasY: .45 },
+  surprised: { openL: 1.18, openR: 1.18, smileL: 0, smileR: 0, browY: 9, mw: 6.5, mo: .9, mc: 0, pupil: .72, blush: .2 },
+  thinking:  { openL: .85, openR: .85, smileL: .05, smileR: .05, browY: 3, browA: -.4, mw: 6, mc: -.15, mouthX: 7, headTilt: -5, biasX: .6, biasY: -.65 },
+  sad:       { openL: .72, openR: .72, smileL: 0, smileR: 0, tilt: -1, browY: 2, browA: -1, mw: 10, mo: .05, mc: -.8, blush: .15, biasY: .35, headTilt: -3 },
+  pout:      { openL: .78, openR: .78, smileL: .05, smileR: .05, tilt: 1, browY: -2, browA: 1, mw: 7, mc: -.5, blush: .6, headTilt: 5 },
+  sleepy:    { openL: .28, openR: .24, smileL: .1, smileR: .1, browY: -2, browA: -.3, mw: 6, mo: .08, mc: .2, blush: .3, headTilt: 7, biasY: .3 },
+};
+const SPEED = { openL: 22, openR: 22, smileL: 14, smileR: 14, tilt: 12, browY: 12, browA: 12, mw: 16, mo: 18, mc: 14,
+                teeth: 16, blush: 5, pupil: 8, headTilt: 4, biasX: 6, biasY: 6, mouthX: 10, sparkle: 6 };
+
+const P = {};
+for (const k in BASE) P[k] = new Spring(BASE[k], SPEED[k]);
+const gaze = { x: new Spring(0, 34), y: new Spring(0, 34) };              // where the irises point, -1..1
+const head = { x: new Spring(0, 3.6, .85), y: new Spring(0, 3.6, .85) };  // the head follows the gaze, slowly
+const sway = new Spring(0, 7, .28);                                       // hair, lagging behind the head
+const bob = new Spring(0, 9, .45);                                        // a vertical jolt: surprise, giggles
+const cam = { s: new Spring(1.85, 7), cy: new Spring(22, 7) };
+
+// ---- State ----------------------------------------------------------------------------------------------------
+let style = "close", orient = "landscape", nativePixels = false;
+let chosen = "neutral", shown = "neutral";      // the chosen expression, and the one on screen (a tap shows another briefly)
+let tempUntil = 0, talking = false, autoPlay = true;
+let time = 0, nextSaccade = 1, nextBlink = 2.2, blinkT = -1, blinkDur = .24, syllable = 0, laughT = 0;
+let pointer = null;                             // the pointer over the screen, in hu, or null
+let zzz = [], nextZ = 0;
+
+function applyExpr(name) {
+  const t = { ...BASE, ...EXPR[name] };
+  for (const k in t) P[k].t = t[k];
+  if (talking) talkTargets();
+  if (name !== shown) {
+    if (Math.random() < .8) startBlink();
+    if (name === "surprised") bob.v -= 70;
+    if (name === "laugh") laughT = 1.3;
+    nextSaccade = 0;
+  }
+  shown = name;
+  blinkDur = name === "sleepy" ? .6 : .24;
+}
+function choose(name) { chosen = name; tempUntil = 0; applyExpr(name); refreshButtons(); }
+function react(name, seconds) { tempUntil = time + seconds; applyExpr(name); }
+
+function startBlink() { if (blinkT < 0 || blinkT > blinkDur * .7) blinkT = 0; }
+function blinkAmount() {
+  if (blinkT < 0) return 0;
+  const d = blinkDur, t = blinkT;
+  if (t < .3 * d) return smooth(t / (.3 * d));
+  if (t < .42 * d) return 1;
+  return 1 - smooth(clamp((t - .42 * d) / (.58 * d), 0, 1));
+}
+
+function saccade() {
+  const bx = P.biasX.t, by = P.biasY.t;
+  const held = Math.abs(bx) + Math.abs(by) > .2;
+  const amp = held ? .12 : (Math.random() < .15 ? .75 : .32);
+  let x = bx + rand(-amp, amp), y = by + rand(-amp * .6, amp * .6);
+  if (!held && Math.random() < .35) { x = bx * .5; y = by * .5; }
+  if (Math.hypot(x - gaze.x.x, y - gaze.y.x) > .6 && Math.random() < .5) startBlink();
+  gaze.x.t = clamp(x, -1, 1); gaze.y.t = clamp(y, -1, 1);
+  nextSaccade = shown === "sleepy" ? rand(2, 4.5) : rand(.5, 2.6);
+}
+
+function talkTargets() {
+  const closed = Math.random() < .18;
+  P.mo.t = closed ? .03 : rand(.25, .9);
+  P.mw.t = Math.max(EXPR[shown].mw ?? BASE.mw, 9) * rand(.8, 1.2);
+}
+
+// ---- Auto-play ------------------------------------------------------------------------------------------------
+const PLAYLIST = [["neutral", 3], ["happy", 2.6], ["neutral", 3.2, true], ["wink", 2], ["thinking", 3],
+                  ["surprised", 1.6], ["laugh", 2.4], ["shy", 3], ["pout", 2.4], ["sad", 2.6], ["sleepy", 4.5],
+                  ["happy", 3, true]];
+let playIndex = -1, playNext = 0;
+function autoStep() {
+  playIndex = (playIndex + 1) % PLAYLIST.length;
+  const [name, seconds, talk] = PLAYLIST[playIndex];
+  setTalking(!!talk);
+  choose(name);
+  playNext = time + seconds;
+}
+
+// ---- Update ---------------------------------------------------------------------------------------------------
+function update(dt) {
+  time += dt;
+  if (autoPlay && time >= playNext) autoStep();
+  if (tempUntil && time >= tempUntil) { tempUntil = 0; applyExpr(chosen); }
+
+  if (pointer) {
+    gaze.x.t = clamp(pointer.x / 110, -1, 1);
+    gaze.y.t = clamp(pointer.y / 80, -1, 1);
+  } else if ((nextSaccade -= dt) <= 0) saccade();
+
+  if ((nextBlink -= dt) <= 0) {
+    startBlink();
+    nextBlink = Math.random() < .15 ? .35 : (shown === "sleepy" ? rand(1.5, 3) : rand(2, 5.5));
+  }
+  if (blinkT >= 0 && (blinkT += dt) > blinkDur) blinkT = -1;
+
+  if (talking && (syllable -= dt) <= 0) { syllable = rand(.07, .16); talkTargets(); }
+  if (laughT > 0) { const before = laughT; laughT -= dt; if (Math.floor(before / .2) !== Math.floor(laughT / .2)) bob.v -= 32; }
+
+  if (shown === "sleepy" && time >= nextZ) { zzz.push({ x: 66, y: -28, age: 0 }); nextZ = time + 1.4; }
+  zzz = zzz.filter(z => (z.age += dt) < 2.6);
+
+  head.x.t = gaze.x.t; head.y.t = gaze.y.t;
+  sway.t = clamp(-head.x.v * 1.4, -8, 8);
+
+  const c = CAMERA[orient][style];
+  cam.s.t = c.s; cam.cy.t = c.cy;
+
+  // Springs in small steps, so the stiff ones stay stable at any frame rate
+  const n = Math.ceil(dt / (1 / 240)), h = dt / n;
+  const all = [...Object.values(P), gaze.x, gaze.y, head.x, head.y, sway, bob, cam.s, cam.cy];
+  for (let i = 0; i < n; i++) for (const s of all) s.step(h);
+}
+
+// ---- Drawing: shapes ------------------------------------------------------------------------------------------
+const SKIN = "#fde6d8", SKIN_SHADE = "#f1c6b6", SKIN_LINE = "#8a5a4e";
+const HAIR_TOP = "#2b2f3c", HAIR_BOTTOM = "#0e0f14", HAIR_LINE = "#050507";
+
+const FACE = (() => {
+  const p = new Path2D();
+  p.moveTo(-93, -80);
+  p.bezierCurveTo(-95, 0, -88, 58, -60, 98);
+  p.bezierCurveTo(-40, 122, -16, 134, 0, 137);
+  p.bezierCurveTo(16, 134, 40, 122, 60, 98);
+  p.bezierCurveTo(88, 58, 95, 0, 93, -80);
+  p.bezierCurveTo(90, -160, -90, -160, -93, -80);
+  p.closePath();
+  return p;
+})();
+const JAW = (() => {
+  const p = new Path2D();
+  p.moveTo(-94, -10);
+  p.bezierCurveTo(-92, 40, -84, 66, -60, 98);
+  p.bezierCurveTo(-40, 122, -16, 134, 0, 137);
+  p.bezierCurveTo(16, 134, 40, 122, 60, 98);
+  p.bezierCurveTo(84, 66, 92, 40, 94, -10);
+  return p;
+})();
+const BACK_HAIR = (() => {
+  const p = new Path2D();
+  p.moveTo(0, -172);
+  p.bezierCurveTo(96, -174, 143, -112, 144, -30);
+  p.bezierCurveTo(145, 50, 141, 118, 135, 150);
+  p.bezierCurveTo(129, 167, 108, 171, 92, 161);
+  p.lineTo(60, 110); p.lineTo(-60, 110); p.lineTo(-92, 161);
+  p.bezierCurveTo(-108, 171, -129, 167, -135, 150);
+  p.bezierCurveTo(-141, 118, -145, 50, -144, -30);
+  p.bezierCurveTo(-143, -112, -96, -174, 0, -172);
+  p.closePath();
+  return p;
+})();
+const CAP = (() => {
+  const p = new Path2D();
+  p.moveTo(-114, -48);
+  p.bezierCurveTo(-120, -142, -62, -170, 0, -170);
+  p.bezierCurveTo(62, -170, 120, -142, 114, -48);
+  p.lineTo(92, -96); p.lineTo(-92, -96);
+  p.closePath();
+  return p;
+})();
+
+// The fringe: locks hanging from the hairline, swept towards her left (the viewer's right), as in her pictures.
+// [root x, tip x, tip y, width at the root]
+const LOCKS = [[-110, -101, -6, 30], [-84, -69, -30, 34], [-54, -34, -19, 36], [-23, 0, -1, 32],
+               [8, 25, -24, 32], [38, 58, -31, 34], [68, 86, -15, 32], [99, 104, 10, 28]];
+const rootY = x => -138 + (x / 110) ** 2 * 40;   // inside the cap, which hides the roots
+
+function lockPath(L, sw) {
+  const [rx, tx0, ty, w] = L, ry = rootY(rx), len = ty - ry, tx = tx0 + sw * len / 120, dx = tx - rx;
+  const p = new Path2D();
+  p.moveTo(rx - w / 2, ry);
+  p.quadraticCurveTo(rx - w / 2 + dx * .3 - 2, ry + len * .62, tx, ty);
+  p.quadraticCurveTo(rx + w / 2 + dx * .6 + 2, ry + len * .52, rx + w / 2, ry);
+  p.closePath();
+  return p;
+}
+function sideLockPath(sd, sw) {   // sd -1: the viewer's left; the long locks that frame the face down to the jaw
+  const X = x => sd * x, t = sw * .9;
+  const p = new Path2D();
+  p.moveTo(X(84), -104);
+  p.bezierCurveTo(X(117), -64, X(116), 52, X(100) + t, 150);
+  p.bezierCurveTo(X(94) + t, 112, X(84), 30, X(80), -50);
+  p.closePath();
+  return p;
+}
+
+function hairFill(y0, y1) {
+  const g = ctx.createLinearGradient(0, y0, 0, y1);
+  g.addColorStop(0, HAIR_TOP); g.addColorStop(1, HAIR_BOTTOM);
+  return g;
+}
+
+// ---- Drawing: the parts ---------------------------------------------------------------------------------------
+function drawBody(breathe) {
+  ctx.save();
+  ctx.translate(head.x.x * 2, breathe * 1.4);
+  // neck
+  ctx.fillStyle = SKIN;
+  ctx.beginPath(); ctx.moveTo(-27, 90); ctx.lineTo(-29, 182); ctx.lineTo(29, 182); ctx.lineTo(27, 90); ctx.fill();
+  ctx.fillStyle = SKIN_SHADE;
+  ctx.beginPath(); ctx.ellipse(0, 132, 34, 18, 0, 0, TAU); ctx.fill();
+  // T-shirt, with the whale-tail emblem from her pictures
+  const shirt = new Path2D();
+  shirt.moveTo(-34, 166);
+  shirt.quadraticCurveTo(0, 198, 34, 166);
+  shirt.bezierCurveTo(70, 174, 132, 182, 160, 214);
+  shirt.lineTo(178, 340); shirt.lineTo(-178, 340); shirt.lineTo(-160, 214);
+  shirt.bezierCurveTo(-132, 182, -70, 174, -34, 166);
+  shirt.closePath();
+  ctx.fillStyle = "#f3efe8"; ctx.fill(shirt);
+  ctx.strokeStyle = "#3a3434"; ctx.lineWidth = 1.3; ctx.stroke(shirt);
+  ctx.strokeStyle = "#dcd6cc"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(-31, 170); ctx.quadraticCurveTo(0, 199, 31, 170); ctx.stroke();
+  ctx.strokeStyle = "rgba(140,128,118,.35)"; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(-118, 200); ctx.quadraticCurveTo(-96, 240, -104, 300);
+  ctx.moveTo(116, 204); ctx.quadraticCurveTo(98, 246, 108, 306);
+  ctx.moveTo(-20, 230); ctx.quadraticCurveTo(-10, 270, -26, 320);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(150,110,100,.4)"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(-26, 178); ctx.quadraticCurveTo(-14, 182, -6, 180);
+  ctx.moveTo(26, 178); ctx.quadraticCurveTo(14, 182, 6, 180); ctx.stroke();
+  // whale tail
+  ctx.save(); ctx.translate(60, 238); ctx.fillStyle = "#1f2633";
+  ctx.beginPath();
+  ctx.moveTo(0, 7);
+  ctx.quadraticCurveTo(-2, 0, -10, -3); ctx.quadraticCurveTo(-6, -2, -4, -6);
+  ctx.quadraticCurveTo(0, -1, 0, -1);
+  ctx.quadraticCurveTo(0, -1, 4, -6); ctx.quadraticCurveTo(6, -2, 10, -3);
+  ctx.quadraticCurveTo(2, 0, 0, 7);
+  ctx.fill(); ctx.restore();
+  ctx.restore();
+}
+
+function drawBackHair() {
+  ctx.fillStyle = hairFill(-170, 170); ctx.fill(BACK_HAIR);
+  ctx.strokeStyle = "rgba(120,136,175,.35)"; ctx.lineWidth = 2; ctx.stroke(BACK_HAIR);   // rim light, so black hair reads on black
+}
+
+function drawFace() {
+  const g = ctx.createRadialGradient(0, 10, 20, 0, 10, 150);
+  g.addColorStop(0, "#fff0e6"); g.addColorStop(1, SKIN);
+  ctx.fillStyle = g; ctx.fill(FACE);
+  ctx.strokeStyle = SKIN_LINE; ctx.lineWidth = 1.4; ctx.stroke(JAW);
+}
+
+function drawForeheadShadow(ox, oy, sw) {
+  ctx.save();
+  ctx.clip(FACE);
+  ctx.translate(ox, oy + 7);
+  ctx.fillStyle = SKIN_SHADE;
+  ctx.fill(CAP);
+  for (const L of LOCKS) ctx.fill(lockPath(L, sw));
+  ctx.restore();
+}
+
+function drawBangs(sw) {
+  const locks = LOCKS.map(L => lockPath(L, sw));
+  const sides = [sideLockPath(-1, sw), sideLockPath(1, sw)];
+  const fill = hairFill(-170, 20);
+  for (const s of sides) { ctx.fillStyle = hairFill(-110, 150); ctx.fill(s); ctx.strokeStyle = HAIR_LINE; ctx.lineWidth = 1.2; ctx.stroke(s); }
+  for (const p of locks) { ctx.fillStyle = fill; ctx.fill(p); ctx.strokeStyle = HAIR_LINE; ctx.lineWidth = 1.2; ctx.stroke(p); }
+  ctx.fillStyle = fill; ctx.fill(CAP);
+  // the sheen ring and strand highlights, kept inside the hair
+  const all = new Path2D(); all.addPath(CAP); for (const p of locks) all.addPath(p);
+  ctx.save(); ctx.clip(all);
+  ctx.strokeStyle = "rgba(150,165,205,.33)"; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.ellipse(0, -58, 104, 70, 0, Math.PI * 1.13, Math.PI * 1.87); ctx.stroke();
+  ctx.strokeStyle = "rgba(150,165,205,.22)"; ctx.lineWidth = 1.4;
+  for (const [rx, tx0, ty] of LOCKS) {
+    const ry = rootY(rx), tx = tx0 + sw * (ty - ry) / 120;
+    ctx.beginPath(); ctx.moveTo(rx + 3, ry + 14); ctx.quadraticCurveTo(lerp(rx, tx, .3) + 4, lerp(ry, ty, .45), lerp(rx, tx, .7) + 1, lerp(ry, ty, .75)); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// One eye. sd: -1 the viewer's left, +1 the viewer's right. Local x runs from the inner corner (-25) outwards (+28).
+function eyeCurves(open, smile, tilt) {
+  const N = 20, up = [], lo = [], hLo = lerp(8, -16, smile);
+  for (let i = 0; i <= N; i++) {
+    const u = i / N, lx = lerp(-25, 28, u);
+    const lower = lerp(9, 6, u) + hLo * Math.sin(Math.PI * u);
+    const S = Math.sin(Math.PI * Math.pow(u, 1.25));
+    const upOpen = lerp(3, -3, u) - 27 * S + tilt * (1 - 2 * u) * 7 * Math.min(1, open);
+    const upper = Math.min(lower, lower + (upOpen - lower) * open);
+    up.push([lx, upper]); lo.push([lx, lower]);
+  }
+  return { up, lo };
+}
+
+function drawEye(sd, open, smile, minimal) {
+  const cx = sd * 46, W = ([x, y]) => [cx + sd * x, y];
+  const { up, lo } = eyeCurves(open, smile, P.tilt.x);
+  const region = new Path2D();
+  up.forEach((q, i) => { const [x, y] = W(q); i ? region.lineTo(x, y) : region.moveTo(x, y); });
+  for (let i = lo.length - 1; i >= 0; i--) { const [x, y] = W(lo[i]); region.lineTo(x, y); }
+  region.closePath();
+  let gap = 0; for (let i = 0; i < up.length; i++) gap = Math.max(gap, lo[i][1] - up[i][1]);
+
+  if (gap > .6) {
+    ctx.save(); ctx.clip(region);
+    if (!minimal) { ctx.fillStyle = "#f8f9ff"; ctx.fill(region); }
+    // iris
+    const ix = cx + gaze.x.x * 9.5, iy = 1 + gaze.y.x * 6;
+    const g = ctx.createLinearGradient(0, iy - 20, 0, iy + 20);
+    g.addColorStop(0, "#1f2638"); g.addColorStop(.55, "#4a5c82"); g.addColorStop(1, "#a3b7d4");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(ix, iy, 16, 19.5, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = "#131826"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = "rgba(185,205,235,.28)"; ctx.beginPath(); ctx.ellipse(ix, iy + 7, 10, 8, 0, 0, TAU); ctx.fill();
+    const pu = P.pupil.x;
+    ctx.fillStyle = "#0c0f18"; ctx.beginPath(); ctx.ellipse(ix, iy - 1, 6.5 * pu, 8.5 * pu, 0, 0, TAU); ctx.fill();
+    // the lid's shadow on the eye
+    if (!minimal) {
+      ctx.fillStyle = "rgba(50,55,95,.22)"; ctx.beginPath();
+      up.forEach((q, i) => { const [x, y] = W(q); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      for (let i = up.length - 1; i >= 0; i--) { const [x, y] = W(up[i]); ctx.lineTo(x, y + 7); }
+      ctx.fill();
+    }
+    // highlights (the light comes from the upper left for both eyes)
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.ellipse(ix - 5.5, iy - 8, 4.6, 5.6, -.3, 0, TAU); ctx.fill();
+    ctx.globalAlpha = .9; ctx.beginPath(); ctx.arc(ix + 6, iy + 7.5, 2.1, 0, TAU); ctx.fill();
+    const sp = P.sparkle.x;
+    if (sp > .05) {
+      ctx.globalAlpha = sp; const sx = ix + 7.5, sy = iy - 9, r = 3.4;
+      ctx.beginPath(); ctx.moveTo(sx, sy - r); ctx.quadraticCurveTo(sx, sy, sx + r, sy); ctx.quadraticCurveTo(sx, sy, sx, sy + r);
+      ctx.quadraticCurveTo(sx, sy, sx - r, sy); ctx.quadraticCurveTo(sx, sy, sx, sy - r); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // the upper lash line, thicker towards the outer corner, with a small flick
+  const lash = minimal ? "#eef1f8" : "#1e1719";
+  ctx.fillStyle = lash; ctx.beginPath();
+  up.forEach((q, i) => { const u = i / (up.length - 1), [x, y] = W(q); const th = 1.3 + 3.4 * Math.pow(u, 1.4); i ? ctx.lineTo(x, y - th) : ctx.moveTo(x, y - th); });
+  const [ox, oy] = W(up[up.length - 1]);
+  ctx.lineTo(ox + sd * 7, oy - 6); ctx.lineTo(ox + sd * 1, oy + 2);
+  for (let i = up.length - 1; i >= 0; i--) { const u = i / (up.length - 1), [x, y] = W(up[i]); ctx.lineTo(x, y + (.5 + 1.2 * u)); }
+  ctx.closePath(); ctx.fill();
+  // the lower lid: a few strokes on its outer part
+  ctx.strokeStyle = minimal ? "rgba(225,230,242,.55)" : "rgba(140,92,84,.75)"; ctx.lineWidth = 1.2; ctx.lineCap = "round";
+  ctx.beginPath();
+  for (let i = 8; i < lo.length; i++) { const [x, y] = W(lo[i]); i === 8 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+  ctx.stroke();
+}
+
+function drawBrow(sd, minimal) {
+  const yIn = -36 - P.browY.x + P.browA.x * 6, yOut = -41 - P.browY.x - P.browA.x * 2.5;
+  ctx.strokeStyle = minimal ? "rgba(225,230,242,.8)" : "rgba(46,34,38,.8)";
+  ctx.lineWidth = 2.6; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(sd * 21, yIn); ctx.quadraticCurveTo(sd * 46, Math.min(yIn, yOut) - 6, sd * 68, yOut); ctx.stroke();
+}
+
+function drawMouth(minimal) {
+  const w = P.mw.x, o = clamp(P.mo.x, 0, 1.2), c = P.mc.x, mx = P.mouthX.x, my = 76;
+  const yU = x => -c * 4 * (x / w) ** 2;
+  const yL = x => yU(x) + o * 15 * Math.pow(Math.max(0, 1 - (x / w) ** 2), .8);
+  const N = 16, line = minimal ? "#eef1f8" : "#8a4a44";
+  ctx.save(); ctx.translate(mx, my);
+  if (o < .06) {
+    ctx.strokeStyle = line; ctx.lineWidth = 1.7; ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let i = 0; i <= N; i++) { const x = lerp(-w, w, i / N); i ? ctx.lineTo(x, yU(x)) : ctx.moveTo(x, yU(x)); }
+    ctx.stroke();
+  } else {
+    const m = new Path2D();
+    for (let i = 0; i <= N; i++) { const x = lerp(-w, w, i / N); i ? m.lineTo(x, yU(x)) : m.moveTo(x, yU(x)); }
+    for (let i = N; i >= 0; i--) { const x = lerp(-w, w, i / N); m.lineTo(x, yL(x)); }
+    m.closePath();
+    ctx.fillStyle = minimal ? "#2a1218" : "#7c2f36"; ctx.fill(m);
+    ctx.save(); ctx.clip(m);
+    ctx.fillStyle = "#e8848e"; ctx.beginPath(); ctx.ellipse(0, yL(0) + 1, w * .62, 2 + o * 5, 0, 0, TAU); ctx.fill();
+    if (P.teeth.x > .05) { ctx.fillStyle = "#fff"; ctx.globalAlpha = P.teeth.x; ctx.fillRect(-w, -10, 2 * w, 10 + 3.6 * P.teeth.x); }
+    ctx.restore();
+    ctx.strokeStyle = line; ctx.lineWidth = 1.3; ctx.lineJoin = "round"; ctx.stroke(m);
+  }
+  ctx.restore();
+}
+
+function drawCheeks(minimal) {
+  const b = P.blush.x;
+  for (const sd of [-1, 1]) {
+    const x = sd * 54, y = 31;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, 24);
+    g.addColorStop(0, `rgba(255,120,145,${.42 * b})`); g.addColorStop(1, "rgba(255,120,145,0)");
+    ctx.fillStyle = g; ctx.save(); ctx.translate(x, y); ctx.scale(1, .45); ctx.translate(-x, -y);
+    ctx.beginPath(); ctx.arc(x, y, 24, 0, TAU); ctx.fill(); ctx.restore();
+    if (b > .6) {
+      ctx.strokeStyle = `rgba(225,85,110,${(b - .6) * 2})`; ctx.lineWidth = 1.2; ctx.lineCap = "round";
+      ctx.beginPath();
+      for (let i = -1; i <= 1; i++) { ctx.moveTo(x + i * 7 + 2, y - 4); ctx.lineTo(x + i * 7 - 2, y + 4); }
+      ctx.stroke();
+    }
+  }
+  // the mole under her left eye (the viewer's right), and a small nose
+  ctx.fillStyle = minimal ? "#c9d3e6" : "#4a3030";
+  ctx.beginPath(); ctx.arc(64, 25, 1.5, 0, TAU); ctx.fill();
+  if (!minimal) {
+    ctx.strokeStyle = "#d39b8b"; ctx.lineWidth = 1.5; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(2, 38); ctx.lineTo(4, 44); ctx.lineTo(1, 45); ctx.stroke();
+  }
+}
+
+function drawZzz(minimal) {
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const z of zzz) {
+    const k = z.age / 2.6;
+    ctx.globalAlpha = Math.sin(Math.PI * k) * .9;
+    ctx.fillStyle = minimal ? "#c9d3e6" : "#9fb0d0";
+    ctx.font = `bold ${10 + k * 8}px system-ui, sans-serif`;
+    ctx.fillText("z", z.x + k * 34 + Math.sin(k * 9) * 3, z.y - k * 40);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---- Drawing: the frame ---------------------------------------------------------------------------------------
+const canvas = document.getElementById("screen");
+const ctx = canvas.getContext("2d");
+let displayScale = 2, pixelRatio = 1;
+
+function draw() {
+  const [w, h] = PANEL[orient];
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, w, h);
+  const minimal = style === "minimal";
+  const hx = head.x.x, hy = head.y.x, breathe = Math.sin(time * TAU / 4.2);
+  const sw = sway.x;
+
+  ctx.save();
+  ctx.translate(w / 2, h / 2); ctx.scale(cam.s.x, cam.s.x); ctx.translate(0, -cam.cy.x);
+  if (!minimal) drawBody(breathe);
+
+  // the head: follows the gaze a little, tilts, breathes
+  ctx.translate(hx * 5, hy * 3.5 + bob.x + breathe * .8);
+  ctx.translate(0, 120); ctx.rotate((P.headTilt.x - hx * 2.2) * Math.PI / 180); ctx.translate(0, -120);
+  // depth: the far layers move less than the near ones when she turns
+  const layer = (f, fn) => { ctx.save(); ctx.translate(hx * f, hy * f * .7); fn(); ctx.restore(); };
+
+  if (!minimal) {
+    layer(-3, drawBackHair);
+    drawFace();
+    drawForeheadShadow(hx * 3.5, hy * 3.5 * .7, sw);
+  }
+  layer(2.5, () => {
+    drawCheeks(minimal);
+    const b = blinkAmount();
+    drawEye(-1, P.openL.x * (1 - b), P.smileL.x, minimal);
+    drawEye(1, P.openR.x * (1 - b), P.smileR.x, minimal);
+    drawMouth(minimal);
+  });
+  if (!minimal) layer(3.5, () => drawBangs(sw));
+  layer(3, () => { drawBrow(-1, minimal); drawBrow(1, minimal); });
+  drawZzz(minimal);
+  ctx.restore();
+}
+
+// ---- Page: size, controls, input ------------------------------------------------------------------------------
+const device = document.getElementById("device");
+const controls = document.querySelector(".controls");
+
+function layout() {
+  const [w, h] = PANEL[orient];
+  const bezel = 14;
+  const availW = Math.min(window.innerWidth - 48, 1100);
+  const availH = window.innerHeight - controls.offsetHeight - 64;
+  displayScale = Math.max(.5, Math.min(availW / (w + 2 * bezel), availH / (h + 2 * bezel)));
+  pixelRatio = nativePixels ? 1 : displayScale * (window.devicePixelRatio || 1);
+  canvas.width = Math.round(w * pixelRatio); canvas.height = Math.round(h * pixelRatio);
+  canvas.style.width = `${w * displayScale}px`; canvas.style.height = `${h * displayScale}px`;
+  canvas.style.borderRadius = `${CORNER_PX * displayScale}px`;
+  canvas.classList.toggle("native", nativePixels);
+  device.style.padding = `${bezel * displayScale}px`;
+  device.style.borderRadius = `${(CORNER_PX + bezel) * displayScale}px`;
+  const [mw, mh] = PANEL_MM[orient];
+  document.getElementById("note").textContent =
+    `The panel is ${w} × ${h} pixels, ${mw} × ${mh} mm; shown here ${displayScale.toFixed(1)} times its pixel size` +
+    `${nativePixels ? ", at its own resolution" : ""}. Point at the screen and she looks at the pointer; ` +
+    `tap her face, or pat the top of her head.`;
+}
+
+function refreshButtons() {
+  for (const b of document.querySelectorAll("[data-style]")) b.setAttribute("aria-pressed", b.dataset.style === style);
+  for (const b of document.querySelectorAll("[data-orient]")) b.setAttribute("aria-pressed", b.dataset.orient === orient);
+  for (const b of document.querySelectorAll("[data-expr]")) b.setAttribute("aria-pressed", b.dataset.expr === chosen);
+  document.getElementById("talk").setAttribute("aria-pressed", talking);
+  document.getElementById("auto").setAttribute("aria-pressed", autoPlay);
+  document.getElementById("native").setAttribute("aria-pressed", nativePixels);
+}
+
+function setTalking(on) {
+  talking = on;
+  if (!on) { const t = { ...BASE, ...EXPR[shown] }; P.mo.t = t.mo; P.mw.t = t.mw; }
+  refreshButtons();
+}
+
+const exprRow = document.getElementById("exprs");
+for (const name of Object.keys(EXPR)) {
+  const b = document.createElement("button");
+  b.dataset.expr = name; b.textContent = name[0].toUpperCase() + name.slice(1);
+  exprRow.appendChild(b);
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.style) { style = b.dataset.style; }
+  else if (b.dataset.orient) { orient = b.dataset.orient; const c = CAMERA[orient][style]; cam.s.snap(c.s); cam.cy.snap(c.cy); layout(); }
+  else if (b.dataset.expr) { autoPlay = false; choose(b.dataset.expr); }
+  else if (b.id === "talk") { autoPlay = false; setTalking(!talking); }
+  else if (b.id === "auto") { autoPlay = !autoPlay; playNext = time; }
+  else if (b.id === "native") { nativePixels = !nativePixels; layout(); }
+  refreshButtons();
+});
+
+function toHead(e) {
+  const r = canvas.getBoundingClientRect(), [w, h] = PANEL[orient];
+  const px = (e.clientX - r.left) / r.width * w, py = (e.clientY - r.top) / r.height * h;
+  return { x: (px - w / 2) / cam.s.x, y: (py - h / 2) / cam.s.x + cam.cy.x };
+}
+canvas.addEventListener("pointermove", e => { pointer = toHead(e); });
+canvas.addEventListener("pointerleave", () => { pointer = null; nextSaccade = .3; });
+canvas.addEventListener("pointerdown", e => {
+  const p = toHead(e);
+  pointer = p;
+  startBlink();
+  if (p.y < -70) react("shy", 2.2);          // a pat on the head
+  else react(shown === "happy" ? "laugh" : "happy", 1.6);
+});
+window.addEventListener("resize", layout);
+
+// What a remote (later: Xiaoman herself) will be able to say to the face
+window.xiaoman = {
+  express: name => { if (EXPR[name]) { autoPlay = false; choose(name); } },
+  talk: on => setTalking(!!on),
+  look: (x, y) => { pointer = { x: clamp(x, -1, 1) * 110, y: clamp(y, -1, 1) * 80 }; },
+  lookAround: () => { pointer = null; },
+};
+
+// ---- Run ------------------------------------------------------------------------------------------------------
+layout(); refreshButtons();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

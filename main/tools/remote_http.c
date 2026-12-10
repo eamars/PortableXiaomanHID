@@ -1,0 +1,412 @@
+#include "remote_http.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "app_cfg.h"
+#include "esp_app_desc.h"
+#include "esp_check.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_lvgl_port.h"
+#include "lvgl.h"
+#include "face_view.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "log_ring.h"
+#include "lvgl_display.h"
+#include "display_flush.h"
+#include "wifi.h"
+
+#define TAG "RemoteHTTP"
+
+#define REPLY_SIZE 1024
+#define CHUNK 4096
+#define SAY_MAX 2048
+#define RESTART_DELAY_MS 500
+
+static const char HELP[] =
+    "XiaomanHID remote control\n"
+    "GET  /status                    the firmware, Wi-Fi, memory and her state\n"
+    "GET  /stats                     what the display did since the previous /stats (refreshes, time, pixels)\n"
+    "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
+    "GET  /touches                   the touches since the previous /touches\n"
+    "GET  /screen                    what the screen shows, as LVGL draws it (BMP, landscape)\n"
+    "POST /express?name=happy        neutral happy laugh wink shy surprised thinking sad pout sleepy\n"
+    "POST /look?dir=left&ms=2000     left right up down centre\n"
+    "POST /say                       the body (UTF-8 text) in the speech bubble\n"
+    "POST /demo?on=1                 cycle the expressions and lines by herself (on=0 stops)\n"
+    "POST /rotate?deg=270            turn the screen to the other landscape (90, 270)\n"
+    "POST /tear_free?on=0            each area waits for the panel's scan (1, the default) or is sent at once (0)\n"
+    "POST /ota                       the body is a new firmware (build/XiaomanHID.bin); restarts into it\n"
+    "POST /face                      the body is a new face (tools/face_bake/board/<name>.bin); restarts\n"
+    "POST /restart\n";
+
+
+static esp_err_t reply(httpd_req_t *req, const char *status, const char *type, const char *body) {
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, type);
+    return httpd_resp_sendstr(req, body);
+}
+
+
+static esp_err_t reply_json(httpd_req_t *req, const char *json) {
+    return reply(req, "200 OK", "application/json", json);
+}
+
+
+static bool query(httpd_req_t *req, const char *key, char *value, size_t size) {
+    char q[128];
+    return httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+           httpd_query_key_value(q, key, value, size) == ESP_OK;
+}
+
+
+static void restart_task(void *arg) {
+    (void) arg;
+    vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
+    esp_restart();
+}
+
+
+static void restart_soon(void) {
+    xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
+}
+
+
+static esp_err_t help_get(httpd_req_t *req) {
+    return reply(req, "200 OK", "text/plain", HELP);
+}
+
+
+static esp_err_t status_get(httpd_req_t *req) {
+    char *buf = malloc(REPLY_SIZE);
+    char face[384], net[128], elf[17];
+    esp_app_get_elf_sha256(elf, sizeof(elf));
+    if (buf == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    face_view_status(face, sizeof(face));
+    wifi_status(net, sizeof(net));
+    snprintf(buf, REPLY_SIZE,
+             "{\"firmware\":\"%s\",\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"wifi\":%s,\"her\":%s,"
+             "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u}",
+             esp_app_get_description()->version, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), net, face,
+             (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    esp_err_t ret = reply_json(req, buf);
+    free(buf);
+    return ret;
+}
+
+
+static esp_err_t stats_get(httpd_req_t *req) {
+    display_stats_t s;
+    display_stats_take(&s);
+    display_flush_timing_t t;
+    display_flush_take_timing(&t);
+    const uint32_t screen = FACE_SCREEN_W * FACE_SCREEN_H;
+    char buf[REPLY_SIZE];
+    snprintf(buf, sizeof(buf),
+             "{\"window_ms\":%lu,\"refreshes\":%lu,\"refresh_avg_us\":%lu,\"refresh_max_us\":%lu,"
+             "\"render_avg_us\":%lu,\"render_max_us\":%lu,\"flushed_px\":%llu,\"flushed_max_px\":%lu,"
+             "\"full_flushes\":%lu,\"screen_px\":%lu,\"flushes\":%lu,\"write_avg_us\":%lu,\"write_max_us\":%lu,"
+             "\"te_wait_avg_us\":%lu,\"te_wait_max_us\":%lu}",
+             (unsigned long) s.window_ms, (unsigned long) s.refreshes, (unsigned long) s.refresh_avg_us,
+             (unsigned long) s.refresh_max_us, (unsigned long) s.render_avg_us, (unsigned long) s.render_max_us,
+             (unsigned long long) s.flushed_px, (unsigned long) s.flushed_max_px, (unsigned long) s.full_flushes,
+             (unsigned long) screen, (unsigned long) t.frames, (unsigned long) t.write_avg_us,
+             (unsigned long) t.write_max_us, (unsigned long) t.te_wait_avg_us, (unsigned long) t.te_wait_max_us);
+    return reply_json(req, buf);
+}
+
+
+static esp_err_t log_get(httpd_req_t *req) {
+    char value[16];
+    uint32_t at = query(req, "from", value, sizeof(value)) ? strtoul(value, NULL, 10) : 0;
+    char *buf = malloc(CHUNK);
+    if (buf == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    // Up to what is logged now; lines logged while this is sent come with the next read
+    const uint32_t end = log_ring_end();
+    char next[16];
+    snprintf(next, sizeof(next), "%lu", (unsigned long) end);
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_set_hdr(req, "X-Log-Next", next);
+    while (at < end) {
+        uint32_t after, oldest;
+        size_t n = log_ring_read(at, buf, end - at < CHUNK ? end - at : CHUNK, &after, &oldest);
+        if (n == 0 || httpd_resp_send_chunk(req, buf, n) != ESP_OK) {
+            break;
+        }
+        at = after;
+    }
+    free(buf);
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+
+// The screen as LVGL draws it, as a 24-bit BMP. Drawn again for the picture, so it costs one full render
+static esp_err_t screen_get(httpd_req_t *req) {
+    lv_draw_buf_t *shot = NULL;
+    if (lvgl_port_lock(1000)) {
+        shot = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+        lvgl_port_unlock();
+    }
+    if (shot == NULL) {
+        return reply(req, "500 Internal Server Error", "text/plain", "no snapshot\n");
+    }
+    const uint32_t w = shot->header.w, h = shot->header.h, row = w * 3;   // 456 * 3 needs no padding
+    const uint32_t size = 54 + row * h;
+    uint8_t head[54] = {'B', 'M'};
+    #define PUT32(at, v) do { head[at] = (v) & 255; head[at + 1] = ((v) >> 8) & 255; \
+                              head[at + 2] = ((v) >> 16) & 255; head[at + 3] = ((v) >> 24) & 255; } while (0)
+    PUT32(2, size);
+    PUT32(10, 54);
+    PUT32(14, 40);
+    PUT32(18, w);
+    PUT32(22, h);
+    head[26] = 1;
+    head[28] = 24;
+    PUT32(34, row * h);
+    #undef PUT32
+    httpd_resp_set_type(req, "image/bmp");
+    esp_err_t ret = httpd_resp_send_chunk(req, (const char *) head, sizeof(head));
+    uint8_t *line = malloc(row);
+    for (int32_t y = (int32_t) h - 1; y >= 0 && line != NULL && ret == ESP_OK; y--) {
+        const uint16_t *px = (const uint16_t *) (shot->data + y * shot->header.stride);
+        for (uint32_t x = 0; x < w; x++) {
+            const uint16_t c = px[x];
+            line[x * 3] = (uint8_t) ((c & 0x1F) << 3);
+            line[x * 3 + 1] = (uint8_t) (((c >> 5) & 0x3F) << 2);
+            line[x * 3 + 2] = (uint8_t) ((c >> 11) << 3);
+        }
+        ret = httpd_resp_send_chunk(req, (const char *) line, row);
+    }
+    free(line);
+    lv_draw_buf_destroy(shot);
+    return ret == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : ret;
+}
+
+
+static esp_err_t touches_get(httpd_req_t *req) {
+    char buf[REPLY_SIZE];
+    face_view_take_touches(buf, sizeof(buf));
+    return reply_json(req, buf);
+}
+
+
+static esp_err_t express_post(httpd_req_t *req) {
+    char name[24];
+    if (!query(req, "name", name, sizeof(name)) || !face_view_express(name)) {
+        return reply(req, "400 Bad Request", "text/plain", "unknown expression\n");
+    }
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static esp_err_t look_post(httpd_req_t *req) {
+    char dir[16], ms[16];
+    const uint32_t hold = query(req, "ms", ms, sizeof(ms)) ? strtoul(ms, NULL, 10) : 2000;
+    if (!query(req, "dir", dir, sizeof(dir)) || !face_view_look(dir, hold)) {
+        return reply(req, "400 Bad Request", "text/plain", "unknown direction\n");
+    }
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static esp_err_t say_post(httpd_req_t *req) {
+    if (req->content_len == 0 || req->content_len > SAY_MAX) {
+        return reply(req, "400 Bad Request", "text/plain", "say 1 to 2048 bytes\n");
+    }
+    char *text = malloc(req->content_len + 1);
+    if (text == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    size_t got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, text + got, req->content_len - got);
+        if (n <= 0) {
+            free(text);
+            return ESP_FAIL;
+        }
+        got += n;
+    }
+    text[got] = '\0';
+    face_view_say(text);
+    free(text);
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static esp_err_t demo_post(httpd_req_t *req) {
+    char on[4] = "1";
+    query(req, "on", on, sizeof(on));
+    face_view_demo(on[0] != '0');
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static esp_err_t rotate_post(httpd_req_t *req) {
+    char deg[8];
+    if (!query(req, "deg", deg, sizeof(deg)) || !face_view_rotate(atoi(deg))) {
+        return reply(req, "400 Bad Request", "text/plain", "deg is 90 or 270\n");
+    }
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static esp_err_t tear_free_post(httpd_req_t *req) {
+    char on[4] = "1";
+    query(req, "on", on, sizeof(on));
+    display_flush_set_tear_free(on[0] != '0');
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static esp_err_t restart_post(httpd_req_t *req) {
+    reply(req, "200 OK", "text/plain", "restarting\n");
+    restart_soon();
+    return ESP_OK;
+}
+
+
+// Receive the body in chunks and hand each to `write`
+typedef esp_err_t (*sink_t)(void *ctx, const void *data, size_t len);
+
+static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx) {
+    char *buf = malloc(CHUNK);
+    if (buf == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    size_t left = req->content_len;
+    esp_err_t ret = ESP_OK;
+    while (left > 0 && ret == ESP_OK) {
+        int n = httpd_req_recv(req, buf, left < CHUNK ? left : CHUNK);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        if (n <= 0) {
+            ret = ESP_FAIL;
+            break;
+        }
+        ret = write(ctx, buf, n);
+        left -= n;
+    }
+    free(buf);
+    return ret;
+}
+
+
+static esp_err_t ota_sink(void *ctx, const void *data, size_t len) {
+    return esp_ota_write(*(esp_ota_handle_t *) ctx, data, len);
+}
+
+
+static esp_err_t ota_post(httpd_req_t *req) {
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (part == NULL || req->content_len == 0 || req->content_len > part->size) {
+        return reply(req, "400 Bad Request", "text/plain", "no room for this firmware\n");
+    }
+    ESP_LOGI(TAG, "Firmware upload: %u bytes into %s", (unsigned) req->content_len, part->label);
+    esp_ota_handle_t ota;
+    esp_err_t ret = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota);
+    if (ret == ESP_OK) {
+        ret = receive(req, ota_sink, &ota);
+        esp_err_t end = esp_ota_end(ota);
+        ret = ret == ESP_OK ? end : ret;
+    }
+    if (ret == ESP_OK) {
+        ret = esp_ota_set_boot_partition(part);
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Firmware upload failed: %s", esp_err_to_name(ret));
+        return reply(req, "500 Internal Server Error", "text/plain", esp_err_to_name(ret));
+    }
+    ESP_LOGI(TAG, "Firmware written, restarting into it");
+    reply(req, "200 OK", "text/plain", "ok, restarting\n");
+    restart_soon();
+    return ESP_OK;
+}
+
+
+typedef struct {
+    const esp_partition_t *part;
+    size_t at;
+} face_write_t;
+
+static esp_err_t face_sink(void *ctx, const void *data, size_t len) {
+    face_write_t *w = ctx;
+    esp_err_t ret = esp_partition_write(w->part, w->at, data, len);
+    w->at += len;
+    return ret;
+}
+
+
+static esp_err_t face_post(httpd_req_t *req) {
+    const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "face");
+    if (part == NULL || req->content_len < 16 || req->content_len > part->size) {
+        return reply(req, "400 Bad Request", "text/plain", "no room for this face\n");
+    }
+    ESP_LOGI(TAG, "Face upload: %u bytes", (unsigned) req->content_len);
+    // The screen draws from the partition: take the face off it before the partition changes
+    face_view_stop("Updating her face...");
+    const size_t erase = (req->content_len + part->erase_size - 1) / part->erase_size * part->erase_size;
+    esp_err_t ret = esp_partition_erase_range(part, 0, erase);
+    face_write_t w = {.part = part, .at = 0};
+    if (ret == ESP_OK) {
+        ret = receive(req, face_sink, &w);
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Face upload failed: %s", esp_err_to_name(ret));
+        reply(req, "500 Internal Server Error", "text/plain", esp_err_to_name(ret));
+    } else {
+        ESP_LOGI(TAG, "Face written, restarting");
+        reply(req, "200 OK", "text/plain", "ok, restarting\n");
+    }
+    restart_soon();
+    return ESP_OK;
+}
+
+
+esp_err_t remote_http_start(void) {
+    httpd_handle_t server = NULL;
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.server_port = REMOTE_HTTP_PORT;
+    cfg.stack_size = REMOTE_HTTP_STACK;
+    cfg.max_uri_handlers = 16;
+    cfg.recv_wait_timeout = 10;
+    cfg.send_wait_timeout = 10;
+    cfg.lru_purge_enable = true;
+    ESP_RETURN_ON_ERROR(httpd_start(&server, &cfg), TAG, "start");
+
+    const httpd_uri_t uris[] = {
+        {.uri = "/", .method = HTTP_GET, .handler = help_get},
+        {.uri = "/status", .method = HTTP_GET, .handler = status_get},
+        {.uri = "/stats", .method = HTTP_GET, .handler = stats_get},
+        {.uri = "/log", .method = HTTP_GET, .handler = log_get},
+        {.uri = "/touches", .method = HTTP_GET, .handler = touches_get},
+        {.uri = "/screen", .method = HTTP_GET, .handler = screen_get},
+        {.uri = "/express", .method = HTTP_POST, .handler = express_post},
+        {.uri = "/look", .method = HTTP_POST, .handler = look_post},
+        {.uri = "/say", .method = HTTP_POST, .handler = say_post},
+        {.uri = "/demo", .method = HTTP_POST, .handler = demo_post},
+        {.uri = "/rotate", .method = HTTP_POST, .handler = rotate_post},
+        {.uri = "/tear_free", .method = HTTP_POST, .handler = tear_free_post},
+        {.uri = "/restart", .method = HTTP_POST, .handler = restart_post},
+        {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
+        {.uri = "/face", .method = HTTP_POST, .handler = face_post},
+    };
+    for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
+        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "%s", uris[i].uri);
+    }
+    ESP_LOGI(TAG, "Remote control on port %d", REMOTE_HTTP_PORT);
+    return ESP_OK;
+}

@@ -1,0 +1,26 @@
+# Build output and generated configuration (ESP-IDF)
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# Editors and tools
+.vscode/
+.idea/
+.clangd
+.cache/
+*.swp
+*~
+.DS_Store
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Device-test session logs (tools/remote_control/rc_run.py)
+logs/
+tools/face_bake/board/
+
+# Claude Code personal settings
+.claude/settings.local.json

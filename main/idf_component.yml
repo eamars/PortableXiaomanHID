@@ -1,0 +1,9 @@
+## IDF Component Manager Manifest File: the same versions as the Open Weapon Mount Computer's firmware
+dependencies:
+  idf:
+    version: '>=6.1.0'
+  lvgl/lvgl: ^9.5.0
+  espressif/esp_lvgl_port: ^2.9.2
+  espressif/esp_lcd_touch: ^1.2.1
+  espressif/esp_lcd_sh8601: ^3.0.0
+  espressif/mdns: ^1.8.2

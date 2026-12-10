@@ -1,0 +1,17 @@
+[
+ {
+  "id": "xiaoman",
+  "name": "Xiaoman",
+  "name_zh": "小满"
+ },
+ {
+  "id": "claude",
+  "name": "Claude-chan",
+  "name_zh": "Claude娘"
+ },
+ {
+  "id": "deepseek",
+  "name": "DeepSeek-chan",
+  "name_zh": "DeepSeek娘"
+ }
+]

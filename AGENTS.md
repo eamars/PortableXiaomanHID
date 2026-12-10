@@ -1,0 +1,51 @@
+# Working on this repository
+
+Firmware for XiaomanHID: Xiaoman's animated face on the Open Weapon Mount Computer's board (ESP32-S3, 280 × 456 AMOLED touch screen), carried by the OpenAutoTurret's pan and tilt (see the [README](README.md)). This page is for anyone, person or agent, about to change it.
+
+The project copies the layout, rules and process of the [Open Weapon Mount Computer firmware](../OpenWeaponMountComputerFirmware/AGENTS.md), on the same board. When this page says nothing on a matter, that project's AGENTS.md is the guide, and its board code is the starting point for ours.
+
+## Build, flash
+
+- **Build:** ESP-IDF v6.1.1, as the Open Weapon Mount Computer firmware uses. `idf.py build`. Run it from PowerShell or cmd: ESP-IDF refuses Git Bash (MSys).
+- **Flash over Wi-Fi first** (the owner's direction, ADR-001): `venv\Scripts\python.exe tools/remote/xh.py ota` uploads `build/XiaomanHID.bin` and checks that the unit restarted into it; `xh.py face` uploads her face. USB (`idf.py -p <port> flash`, which writes her face too) is for a new partition table, a unit without Wi-Fi, or one that does not start.
+- **The unit's Wi-Fi network** is the one the Open Weapon Mount Computer's firmware set up on it (the Wi-Fi driver keeps it in NVS). It answers at `xiaoman.local`.
+  - `sdkconfig` is generated and not tracked. Change `sdkconfig.defaults` (the target) or `sdkconfig.defaults.esp32s3` (everything else), then delete `sdkconfig` and run `idf.py reconfigure`.
+  - `main/` is built by a recursive glob: after adding or removing a source file, run `idf.py reconfigure`.
+- **Host tools:** Python from the venv at the repo root (`venv/`, built from `requirements.txt`). Never a second venv.
+
+## The face, from her pictures to the screen
+
+Her look comes from her own pictures (`references/xiaoman/`), changed only with the local Qwen image editor (the `text_to_image_comfyui` service at `http://127.0.0.1:8191`), never redrawn in another style (ADR-001).
+
+- `tools/face_bake/characters/<name>/`: one folder per character (Xiaoman, Claude-chan, DeepSeek-chan): her base picture (`base.png`), where her eyes and mouth are on it (`face.json`), and the edits her parts are cut from.
+- `tools/face_bake/make_base.py <name>`: makes her base picture, front on, on black, from one of her pictures (Claude-chan's and DeepSeek-chan's are in the Open Weapon Mount Computer's `docs/user_manual/explore/art/`).
+- `tools/face_bake/make_parts.py <name> [part ...]`: asks Qwen for each state of the eyes and the mouth, on that part's band of the picture only (given the whole picture, Qwen turns her head), moves each edit back onto the base and asks again when an edit redrew too much. The prompts are in the script.
+- `tools/face_bake/bake.py [name ...]`: cuts the parts with a soft edge into `tools/face_mockup/parts/<name>/`, every character scaled so her eyes sit where Xiaoman's do.
+- `tools/face_bake/bake_board.py [name] [--preview]`: bakes her face for the board, at the panel's pixels in LVGL's formats, each part cut to where it differs from her picture, into `tools/face_bake/board/<name>.bin` for the `face` partition.
+- `tools/face_mockup/index.html`: the face as the board would draw it, at the panel's size, in both orientations, with the speech bubble and a view of what the board would redraw. Serve it with `venv\Scripts\python.exe tools/face_mockup/serve.py` (caching off) and open `http://localhost:8765`. `vector_sketch.html` beside it is an early sketch drawn with shapes, kept only for its motion.
+
+## Where code goes
+
+`main/` is in folders by role, as in the Open Weapon Mount Computer firmware.
+
+| Folder | What belongs there |
+|---|---|
+| `app/` | `app_main`: start-up order and wiring; the build-time settings |
+| `board/` | Bring-up of the board: panel and touch, the LVGL port, the panel flush; the pins |
+| `common/` | Helpers with no UI: settings in NVS, small data structures |
+| `services/` | Each owns its state and one task, and starts at boot without the UI: Wi-Fi, the power manager, the link to Xiaoman |
+| `ui/core/` | The face's engine: the parts, the springs, the expressions |
+| `ui/views/` | What is on screen: the face, and any page besides it |
+| `tools/` | Device tests and diagnostics: the remote control over Wi-Fi |
+
+On the computer, `tools/remote/xh.py` drives the unit over Wi-Fi: her commands, the display's numbers (`measure`), the screen as LVGL draws it (`screen`), the log, uploads. `GET http://xiaoman.local/` lists the unit's own commands.
+
+Our own drivers go in `components/`.
+
+## Decisions and ADRs
+
+Work is planned and recorded as architecture decision records in [docs/developments_plans](docs/developments_plans/README.md), in the Open Weapon Mount Computer firmware's form: plain words; what we want, the owner's direction, what we know (measured or checked), what we do, how the unit shows it works. An ADR is approved by the owner before work starts, and one is open at a time.
+
+## Do not
+
+- Do not reuse a log tag for something else: device tests match on log lines.
