@@ -670,14 +670,22 @@
    "eyeR": "happy",
    "brows": "happy",
    "mouth": "happy",
-   "face": "calm"
+   "face": "calm",
+   "turn": [
+    0,
+    -0.3
+   ]
   },
   "laugh": {
    "eyeL": "laugh",
    "eyeR": "laugh",
    "brows": "laugh",
    "mouth": "laugh",
-   "face": "calm"
+   "face": "calm",
+   "turn": [
+    0,
+    -0.3
+   ]
   },
   "wink": {
    "eyeL": "calm",
@@ -691,42 +699,66 @@
    "eyeR": "shy",
    "brows": "shy",
    "mouth": "shy",
-   "face": "shy"
+   "face": "shy",
+   "turn": [
+    -0.4,
+    0.7
+   ]
   },
   "surprised": {
    "eyeL": "surprised",
    "eyeR": "surprised",
    "brows": "surprised",
    "mouth": "surprised",
-   "face": "calm"
+   "face": "calm",
+   "turn": [
+    0,
+    -0.5
+   ]
   },
   "thinking": {
    "eyeL": "thinking",
    "eyeR": "thinking",
    "brows": "thinking",
    "mouth": "thinking",
-   "face": "calm"
+   "face": "calm",
+   "turn": [
+    0.6,
+    -0.7
+   ]
   },
   "sad": {
    "eyeL": "sad",
    "eyeR": "sad",
    "brows": "sad",
    "mouth": "sad",
-   "face": "calm"
+   "face": "calm",
+   "turn": [
+    0,
+    0.8
+   ]
   },
   "pout": {
    "eyeL": "pout",
    "eyeR": "pout",
    "brows": "pout",
    "mouth": "pout",
-   "face": "calm"
+   "face": "calm",
+   "turn": [
+    0.4,
+    0
+   ]
   },
   "sleepy": {
    "eyeL": "sleepy",
    "eyeR": "sleepy",
    "brows": "calm",
    "mouth": "calm",
-   "face": "calm"
+   "face": "calm",
+   "turn": [
+    0,
+    0.5
+   ]
   },
   "dizzy": {
    "eyeL": "dizzy",

@@ -304,7 +304,9 @@ def bake_layers(name, preview):
             sheet.convert("RGB").save(OUT / f"{name}_{layout}.png")
     lines = []
     for ename, e in spec["expressions"].items():
-        lines.append(f"{ename} {e['eyeL']} {e['eyeR']} {e['brows']} {e['mouth']} {e['face']} {1 if ename == 'neutral' else 0}")
+        tx, ty = e.get("turn", [0, 0])
+        lines.append(f"{ename} {e['eyeL']} {e['eyeR']} {e['brows']} {e['mouth']} {e['face']} {1 if ename == 'neutral' else 0}"
+                     f" {tx:g} {ty:g}")
     images.append(("expressions", 0, 0, 0, 0, FORMAT_TEXT, 0, ("\n".join(lines) + "\n").encode()))
 
     head = struct.pack("<4sII", b"XFAC", 3, len(images))

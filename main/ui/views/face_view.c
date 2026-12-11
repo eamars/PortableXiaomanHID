@@ -87,19 +87,20 @@ typedef struct {
     const char *eyeL, *eyeR, *mouth;
     bool gaze;                      // she looks around with this expression
     const char *brows, *face;       // a face of layers: the seed of her brows and of her skin
+    float turn_x, turn_y;           // a face of layers: her head's small turn with it (as look_t's)
 } expression_t;
 
 static const expression_t EXPRESSIONS[] = {
-    {"neutral",   "open",    "open",    "smile", true, NULL, NULL},
-    {"happy",     "happy",   "happy",   "a",     false, NULL, NULL},
-    {"laugh",     "happy",   "happy",   "laugh", false, NULL, NULL},
-    {"wink",      "open",    "happy",   "smile", false, NULL, NULL},
-    {"shy",       "down",    "down",    "smile", false, NULL, NULL},
-    {"surprised", "wide",    "wide",    "o",     false, NULL, NULL},
-    {"thinking",  "up",      "up",      "pout",  false, NULL, NULL},
-    {"sad",       "sad",     "sad",     "frown", false, NULL, NULL},
-    {"pout",      "annoyed", "annoyed", "pout",  false, NULL, NULL},
-    {"sleepy",    "half",    "half",    "smile", false, NULL, NULL},
+    {"neutral",   "open",    "open",    "smile", true, NULL, NULL, 0, 0},
+    {"happy",     "happy",   "happy",   "a",     false, NULL, NULL, 0, 0},
+    {"laugh",     "happy",   "happy",   "laugh", false, NULL, NULL, 0, 0},
+    {"wink",      "open",    "happy",   "smile", false, NULL, NULL, 0, 0},
+    {"shy",       "down",    "down",    "smile", false, NULL, NULL, 0, 0},
+    {"surprised", "wide",    "wide",    "o",     false, NULL, NULL, 0, 0},
+    {"thinking",  "up",      "up",      "pout",  false, NULL, NULL, 0, 0},
+    {"sad",       "sad",     "sad",     "frown", false, NULL, NULL, 0, 0},
+    {"pout",      "annoyed", "annoyed", "pout",  false, NULL, NULL, 0, 0},
+    {"sleepy",    "half",    "half",    "smile", false, NULL, NULL, 0, 0},
 };
 #define EXPRESSION_COUNT (sizeof(EXPRESSIONS) / sizeof(EXPRESSIONS[0]))
 
@@ -229,7 +230,7 @@ static const expression_t *find_expression(const char *name) {
 
 // ---- A face of layers -----------------------------------------------------------------------------------------
 
-// Her expressions from the pack: a line each, "name eyeL eyeR brows mouth face gaze"
+// Her expressions from the pack: a line each, "name eyeL eyeR brows mouth face gaze [turn_x turn_y]"
 static size_t load_layered_expressions(void) {
     const face_image_t *t = face_pack_find("expressions");
     if (t == NULL) {
@@ -242,13 +243,14 @@ static size_t load_layered_expressions(void) {
     char *save = NULL;
     for (char *line = strtok_r(layered_names, "\n", &save); line != NULL && n < LAYERED_EXPRESSIONS_MAX;
          line = strtok_r(NULL, "\n", &save)) {
-        char *f[7], *s2 = NULL;
+        char *f[9], *s2 = NULL;
         int k = 0;
-        for (char *w = strtok_r(line, " ", &s2); w != NULL && k < 7; w = strtok_r(NULL, " ", &s2)) {
+        for (char *w = strtok_r(line, " ", &s2); w != NULL && k < 9; w = strtok_r(NULL, " ", &s2)) {
             f[k++] = w;
         }
-        if (k == 7) {
-            layered_expressions[n++] = (expression_t) {f[0], f[1], f[2], f[4], f[6][0] == '1', f[3], f[5]};
+        if (k >= 7) {
+            layered_expressions[n++] = (expression_t) {f[0], f[1], f[2], f[4], f[6][0] == '1', f[3], f[5],
+                                                       k == 9 ? strtof(f[7], NULL) : 0, k == 9 ? strtof(f[8], NULL) : 0};
         }
     }
     return n;
@@ -296,8 +298,8 @@ static void layers_rest(void) {
     }
     fv.look_to[0] = look ? look->gaze_x : 0;
     fv.look_to[1] = look ? look->gaze_y : 0;
-    fv.look_to[2] = look ? look->turn_x : 0;
-    fv.look_to[3] = look ? look->turn_y : 0;
+    fv.look_to[2] = look ? look->turn_x : e->turn_x;
+    fv.look_to[3] = look ? look->turn_y : e->turn_y;
     layers_show(false);
 }
 

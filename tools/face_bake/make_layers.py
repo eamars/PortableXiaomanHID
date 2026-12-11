@@ -62,9 +62,10 @@ TAKES = {
     "smile": {"eyes": "open", "mouth": True},
 }
 # A small turn of her head, drawn by moving each layer by its depth: what is nearer the viewer moves further, the back
-# of her head moves the other way (as Live2D draws a small head angle). The share of TURN_PX each part moves for a full
-# turn; a state's "turn" is [across, up-down], each from -1 to 1. Larger turns are the turret's.
-TURN_PX = 16
+# of her head moves the other way (as Live2D draws a small head angle). The share of a full turn each part moves; a
+# full turn is TURN_SHARE of her face's width, so every character turns alike whatever her layers' resolution; a
+# state's "turn" is [across, up-down], each from -1 to 1. Larger turns are the turret's.
+TURN_SHARE = 0.046
 DEPTH = {"back_hair": -0.35, "ears": -0.25, "earwear": -0.25, "headwear": 0.1, "face": 0.3, "front_hair": 0.55,
          "eyewhite": 0.8, "iris": 0.8, "eyelash": 0.8, "brow": 0.75, "mouth": 0.75, "nose": 1.0}
 IRIS = "surprised"   # whose irises are whole (wide eyes), to move under every other seed's lids
@@ -76,17 +77,22 @@ OVERLAP = 8          # px of the rest kept inside the crop at its sides and top,
 BAND, FADE = 160, 48 # px at the crop's bottom the rest draws over the layers behind her face, and over which it fades in
 
 # Each of her expressions as the state of each part. "gaze" moves the irises, as a share of the eye's width and height.
+# "turn" is her head's small turn with the expression, [across, up-down] as a share of a full turn (see TURN_SHARE; + is
+# to the right and down on the screen): up and toward where her eyes look while she thinks (both characters look
+# right), down when sad or shy, back when surprised.
 EXPRESSIONS = {
     "neutral": {"eyeL": "calm", "eyeR": "calm", "brows": "calm", "mouth": "calm", "face": "calm"},
-    "happy": {"eyeL": "happy", "eyeR": "happy", "brows": "happy", "mouth": "happy", "face": "calm"},
-    "laugh": {"eyeL": "laugh", "eyeR": "laugh", "brows": "laugh", "mouth": "laugh", "face": "calm"},
+    "happy": {"eyeL": "happy", "eyeR": "happy", "brows": "happy", "mouth": "happy", "face": "calm", "turn": [0, -0.3]},
+    "laugh": {"eyeL": "laugh", "eyeR": "laugh", "brows": "laugh", "mouth": "laugh", "face": "calm", "turn": [0, -0.3]},
     "wink": {"eyeL": "calm", "eyeR": "happy", "brows": "calm", "mouth": "happy", "face": "calm"},
-    "shy": {"eyeL": "shy", "eyeR": "shy", "brows": "shy", "mouth": "shy", "face": "shy"},
-    "surprised": {"eyeL": "surprised", "eyeR": "surprised", "brows": "surprised", "mouth": "surprised", "face": "calm"},
-    "thinking": {"eyeL": "thinking", "eyeR": "thinking", "brows": "thinking", "mouth": "thinking", "face": "calm"},
-    "sad": {"eyeL": "sad", "eyeR": "sad", "brows": "sad", "mouth": "sad", "face": "calm"},
-    "pout": {"eyeL": "pout", "eyeR": "pout", "brows": "pout", "mouth": "pout", "face": "calm"},
-    "sleepy": {"eyeL": "sleepy", "eyeR": "sleepy", "brows": "calm", "mouth": "calm", "face": "calm"},
+    "shy": {"eyeL": "shy", "eyeR": "shy", "brows": "shy", "mouth": "shy", "face": "shy", "turn": [-0.4, 0.7]},
+    "surprised": {"eyeL": "surprised", "eyeR": "surprised", "brows": "surprised", "mouth": "surprised", "face": "calm",
+                  "turn": [0, -0.5]},
+    "thinking": {"eyeL": "thinking", "eyeR": "thinking", "brows": "thinking", "mouth": "thinking", "face": "calm",
+                 "turn": [0.6, -0.7]},
+    "sad": {"eyeL": "sad", "eyeR": "sad", "brows": "sad", "mouth": "sad", "face": "calm", "turn": [0, 0.8]},
+    "pout": {"eyeL": "pout", "eyeR": "pout", "brows": "pout", "mouth": "pout", "face": "calm", "turn": [0.4, 0]},
+    "sleepy": {"eyeL": "sleepy", "eyeR": "sleepy", "brows": "calm", "mouth": "calm", "face": "calm", "turn": [0, 0.5]},
     "dizzy": {"eyeL": "dizzy", "eyeR": "dizzy", "brows": "dizzy", "mouth": "dizzy", "face": "calm"},
     "smile": {"eyeL": "smile", "eyeR": "smile", "brows": "smile", "mouth": "smile", "face": "calm"},
 }
@@ -99,7 +105,6 @@ SHEET = {
     "look down": {**EXPRESSIONS["neutral"], "gaze": [0, 0.12], "turn": [0, 1]},
     "talk": {**EXPRESSIONS["neutral"], "mouth": "talk"},
     "talk a": {**EXPRESSIONS["neutral"], "mouth": "talk_a"},
-    "thinking, turned": {**EXPRESSIONS["thinking"], "turn": [0.7, -0.5]},
 }
 
 
@@ -447,7 +452,8 @@ def build(name, out=None):
     # it showed between her strands.
     order = (["back_hair", "neck", "topwear", "neckwear", "objects", "ears", "earwear", "rest", "face", "nose",
               "eyewhite", "iris", "eyelash", "brow", "mouth", "front_hair", "headwear"])
-    spec = {"size": [int(box[2] - box[0]), int(box[3] - box[1])], "order": order, "turn_px": TURN_PX, "depth": DEPTH,
+    turn_px = round(TURN_SHARE * layers["face"][2]) if "face" in layers else 16
+    spec = {"size": [int(box[2] - box[0]), int(box[3] - box[1])], "order": order, "turn_px": turn_px, "depth": DEPTH,
             "layers": layers, "expressions": EXPRESSIONS}
     (out / "layers.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
     print(f"{len(layers)} layers in {out}")
@@ -472,7 +478,7 @@ def compose(folder, spec, state, background=(255, 255, 255)):
     def over(canvas, a, part=None):
         if a is None:
             return
-        k = DEPTH.get(part, 0) * TURN_PX
+        k = DEPTH.get(part, 0) * spec["turn_px"]
         dx, dy = int(round(tx * k)), int(round(ty * k * 0.6))
         canvas.alpha_composite(Image.fromarray(a), (max(dx, 0), max(dy, 0)), (max(-dx, 0), max(-dy, 0)))
 
