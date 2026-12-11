@@ -3,25 +3,24 @@
 Her calm picture (characters/<name>/seeds/calm.png) is the start: Qwen redraws a picture of her upright, calm and on
 white, a few times, into logs/seeds/<name>/ with a sheet of them, and `calm N` takes the one you pick (its seed's crop,
 her head and shoulders, is the top square of the picture unless seeds.json says otherwise), and drops what was made
-from the calm picture before it (her seeds, her wide picture). `calm --from PICTURE ...`
+from the calm picture before it (her seeds). `calm --from PICTURE ...`
 starts from pictures drawn by her LoRA route: each is cut to her head and shoulders, square, and doubled by the anime
 upscaler first, so her face fills the seed (a LoRA picture of her whole upper body leaves her face too small for the
 board's largest layout). With no pictures, `calm` starts from her base picture (make_base.py): a character with no LoRA
-(Xiaoman, whose look comes only from her own pictures). Take one that shows her whole head with room above it: a
-headdress or hair cut by the picture's top edge shows on the screen as her picture cut off (make_layers.py stops on
-one). Each state here is one edit of it that
+(Xiaoman, whose look comes only from her own pictures). Take one that shows her whole head and her upper
+torso, nothing of her cut by the picture's top or sides: a cut shows on the screen as her picture cut off, and
+make_layers.py stops on one. Each state here is one edit of it that
 changes only her face. make_layers.py splits every seed into layers, and her layer set takes from each seed the parts
 that state changes, so the seeds must line up: each edit is moved back onto the calm picture (make_parts.align), and
 one that changed more than her face is asked again.
 
-`wide` is her calm picture extended by Qwen at the sides and the top (her hair and headdress where the LoRA's frame
-cut them), with the calm picture itself put back over its own place: make_layers.py takes from it her picture beyond
-the crop, so the board can fill the screen with her. Where the calm picture sits in it is `wide` in seeds.json.
+`extend` makes her calm picture larger, for one that cuts her at its sides or has too little of her below her chin:
+Qwen continues it EXTEND px at each side and at the bottom, to a square, and the calm picture's own pixels are put back
+over their place, so her face is the one taken. Her seeds made from the smaller picture go with it.
 
-usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_seeds.py <name> [state ... | wide | calm [N | --from PICTURE ...]]
-With no states it makes every one that is missing; name states to make them again. `wide` is made only when named:
-a character needs it only where her picture cuts her hair or headdress (DeepSeek-chan), and its prompt is written for
-long hair. Needs the image service
+usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_seeds.py <name> [state ... | extend | calm [N | --from PICTURE ...]]
+With no states it makes every one that is missing; name states to make them again, each with seeds after the one it
+was made with (seeds.json keeps them), so it comes out different. Needs the image service
 (text_to_image_comfyui) running at http://127.0.0.1:8191.
 """
 
@@ -59,17 +58,17 @@ STATES = {
     "dizzy": "Make her dizzy and dazed, as if she had just been shaken hard: her eyes squeezed shut in a wince, eyebrows tilted up in the middle, a small wavy open mouth.",
     "shy": "Make her shy: a deep blush across her cheeks, eyebrows raised slightly in the middle, a small embarrassed smile, eyes open looking slightly to the side.",
 }
-WIDE = ("Extend this picture into the plain empty margins on the left, right and top: continue her long flowing hair "
-        "outward where it reaches the edges, and the top of her headdress, on the same plain light background. Do not "
-        "change anything already in the picture: keep her face, hair, ears, headdress, outfit, pose, art style and "
-        "colours exactly the same.")
+EXTEND_PROMPT = ("Extend this picture into the plain empty margins on the left, right and bottom: continue whatever of "
+                 "her reaches the edges (her hair, ears, shoulders, sleeves and outfit), her upper body continuing down, "
+                 "on the same plain light background. Do not change anything already in the picture: keep her face, "
+                 "hair, ears, headdress, outfit, pose, art style and colours exactly the same.")
 CALM = ("Redraw this same girl facing the viewer straight on: head upright and level, centred, shoulders square, both "
         "eyes fully open looking straight at the viewer and clear of her bangs, a calm neutral face, relaxed eyebrows, "
         "her mouth gently closed, not smiling. Keep {keep}, the same framing, and the same anime art style, line work and "
         "colours. Plain pure white background.")
 CALM_TRIES = 6
 CALM_TRIES_EACH = 2   # tries per picture, for `calm --from`
-PAD = (240, 128)      # px the wide picture adds at each side and at the top
+EXTEND = 96           # px `extend` adds at each side; at the bottom, what makes the picture square
 FEATHER = 24          # px over which the calm picture's own edge fades into Qwen's extension
 
 
@@ -89,34 +88,38 @@ def edit(input_name, prompt, seed, keep=KEEP):
     return Image.open(io.BytesIO(request("GET", state["outputs"][0]["url"].replace("http://127.0.0.1:8191", "")))).convert("RGB")
 
 
-def widen(folder):
-    """The wide picture: the calm one on a larger plain canvas, extended by Qwen, moved back onto it, and the calm
-    picture put back over its own place, its edges fading into the extension where Qwen continued them."""
+def extend(folder):
+    """Her calm picture larger: on a larger plain canvas, continued by Qwen, moved back onto it, and the calm picture put
+    back over its own place, its edges fading into Qwen's continuation where it continues them (not at the top). Her
+    seeds made from the smaller picture go; the crop is the whole picture."""
     import numpy as np
     from PIL import Image
     calm = Image.open(folder / "calm.png").convert("RGB")
     a = np.asarray(calm)
     bg = tuple(int(v) for v in np.median(np.concatenate([a[:40, :40], a[:40, -40:]]).reshape(-1, 3), axis=0))
     W, H = calm.size
-    padded = Image.new("RGB", (W + 2 * PAD[0], H + PAD[1]), bg)
-    padded.paste(calm, PAD)
-    padded.save(folder / "wide_padded.png")
-    source = upload(folder / "wide_padded.png")
-    (folder / "wide_padded.png").unlink()
-    img, dx, dy, _ = align(padded, edit(source, WIDE, SEED, keep=""))
-    print(f"wide: moved {dx},{dy} px")
-    # The calm picture over its place, fading out over FEATHER px at the edges the extension continues (not the bottom)
+    side, bottom = EXTEND, max(W + 2 * EXTEND - H, EXTEND)
+    padded = Image.new("RGB", (W + 2 * side, H + bottom), bg)
+    padded.paste(calm, (side, 0))
+    padded.save(folder / "extend_padded.png")
+    source = upload(folder / "extend_padded.png")
+    (folder / "extend_padded.png").unlink()
+    img, dx, dy, _ = align(padded, edit(source, EXTEND_PROMPT, SEED, keep=""))
+    print(f"extend: Qwen's picture moved {dx},{dy} px back onto hers")
     m = np.ones((H, W), np.float32)
     ramp = np.minimum(np.arange(W) / FEATHER, 1)
     m *= np.minimum(ramp, ramp[::-1])[None, :]
-    m *= np.minimum(np.arange(H) / FEATHER, 1)[:, None]
+    m *= np.minimum(np.arange(H)[::-1] / FEATHER, 1)[:, None]
     out = np.asarray(img).astype(np.float32)
-    region = out[PAD[1]:, PAD[0]:PAD[0] + W]
-    out[PAD[1]:, PAD[0]:PAD[0] + W] = region * (1 - m[..., None]) + a * m[..., None]
-    Image.fromarray(out.round().astype(np.uint8)).save(folder / "wide.png")
-    spec = json.loads((folder / "seeds.json").read_text(encoding="utf-8"))
-    spec["wide"] = list(PAD)
-    (folder / "seeds.json").write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
+    region = out[:H, side:side + W]
+    out[:H, side:side + W] = region * (1 - m[..., None]) + a * m[..., None]
+    for p in folder.glob("*.png"):
+        p.unlink()
+    big = Image.fromarray(out.round().astype(np.uint8))
+    big.save(folder / "calm.png")
+    (folder / "seeds.json").write_text(json.dumps({"crop": [0, 0, big.width, big.height]}, indent=1) + "\n",
+                                       encoding="utf-8")
+    print(f"extend: her calm picture is {big.width}x{big.height}; make her seeds again")
 
 
 CLOSE_SIDE = 0.85      # her head and shoulders cut by pixels: a square this share of the picture's shorter side
@@ -157,7 +160,7 @@ def calm_candidates(name, take=None, pictures=()):
     import make_base
     folder, out = CHARACTERS / name / "seeds", CHARACTERS.parents[2] / "logs" / "seeds" / name
     if take is not None:
-        # Her seeds, her wide picture and their crop were made from the calm picture she had: they go with it
+        # Her seeds and their crop were made from the calm picture she had: they go with it
         folder.mkdir(parents=True, exist_ok=True)
         gone = [p.name for p in folder.glob("*.png") if p.name != "calm.png"]
         for p in folder.glob("*.png"):
@@ -202,19 +205,25 @@ def main():
         else:
             calm_candidates(name, int(wanted[1]) if len(wanted) > 1 else None)
         return
-    if "wide" in wanted:                 # only for a character whose picture cuts her hair or headdress at its edges
-        widen(folder)
-    wanted = [w for w in wanted if w != "wide"] if wanted else None
-    if wanted == []:
+    if wanted == ["extend"]:
+        extend(folder)
         return
+    wanted = wanted or None
     calm = Image.open(folder / "calm.png").convert("RGB")
     source = upload(folder / "calm.png")
+    spec_path = folder / "seeds.json"
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    used = spec.setdefault("seeds", {})      # the seed each state's picture was made with
     for state in wanted or [s for s in STATES if not (folder / f"{s}.png").exists()]:
-        for t in range(TRIES):
-            img, dx, dy, changed = align(calm, edit(source, STATES[state], SEED + t))
-            print(f"{state}: moved {dx},{dy} px, changed {changed:.1%}")
+        # Made again, a state starts after the seed it had: the same seed would draw the same picture
+        start = used[state] + 1 if state in used else SEED + TRIES if (folder / f"{state}.png").exists() else SEED
+        for seed in range(start, start + TRIES):
+            img, dx, dy, changed = align(calm, edit(source, STATES[state], seed))
+            print(f"{state}: seed {seed}, moved {dx},{dy} px, changed {changed:.1%}")
             if changed <= MAX_CHANGED:
                 img.save(folder / f"{state}.png")
+                used[state] = seed
+                spec_path.write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
                 break
         else:
             print(f"{state}: every edit changed more than her face; none kept")

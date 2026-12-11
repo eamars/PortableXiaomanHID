@@ -6,9 +6,11 @@ size of her face, and split into layers: hair, face skin, eye whites, irises, la
 set takes from each seed what that state changes (TAKES): her body, skin and nose from the calm one; the eyes, brows or
 mouth from the others. Her expressions are settings of the layers (her animation, animation.json), and the irises move
 under any lids.
-The calm seed is split once more uncut (`whole`; her wide seed, if make_seeds.py made one), for her picture beyond the
-crop (the `rest` layer: her body below her shoulders, her hair and headdress past the seed's edges), so the board can
-fill the screen with her where the crop would end her.
+The calm seed is split once more uncut (`whole`), for her picture beyond the crop (the `rest` layer: her body below
+her shoulders), so the board can fill the screen with her where the crop would end her.
+What see-through is sent must show her whole head and her upper torso: nothing of her on its top, left or right
+edge, and below her chin at least TORSO times her face's height. Her calm split is checked first, and the script stops
+on a picture that fails (make_seeds.py `extend` makes hers larger).
 
 Writes characters/<name>/layers/: one PNG per layer, cut to where it shows, and layers.json (where each sits, the
 order they are drawn in, the expressions). A sheet of her expressions built from the set goes to logs/layers_<name>.png.
@@ -150,7 +152,7 @@ def shows(a, least=40):
 
 
 def split_input(seeds, state):
-    """The picture see-through splits for a state: its seed cut to the crop, or the whole calm (or wide) picture."""
+    """The picture see-through splits for a state: its seed cut to the crop, or the whole calm picture."""
     if state == WHOLE:
         return Image.open(whole_seed(seeds)[0]).convert("RGB")
     crop = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))["crop"]
@@ -318,16 +320,12 @@ def fill_iris(own, whole):
 
 
 def whole_seed(seeds):
-    """The picture split whole, and where her calm picture sits in it: the wide one (make_seeds.py) if she has it."""
-    spec = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))
-    if (seeds / "wide.png").exists() and "wide" in spec:
-        return seeds / "wide.png", spec["wide"]
+    """The picture split whole, and where her calm picture sits in it."""
     return seeds / "calm.png", [0, 0]
 
 
 def rest_of_picture(name, whole, box):
-    """Her picture beyond the crop (her body below her shoulders; with a wide seed, her hair beyond its sides and her
-    headdress above it), in the layer set's pixels: (x, y, RGBA), x and y may be negative. Its outline is the whole
+    """Her picture beyond the crop (her body below her shoulders), in the layer set's pixels: (x, y, RGBA), x and y may be negative. Its outline is the whole
     split's (all its parts together); its colours are the picture's own, with its background taken out of the soft
     edges. Kept outside the crop, OVERLAP px into it, and over the crop's bottom BAND, fading in: the crop cuts her
     there, and see-through, seeing only the top of her sleeves, draws hair over them. Kept too wherever the picture
@@ -613,19 +611,28 @@ def anchor_eyes(folder, layers):
     return moves
 
 
-HEAD_TOP = ("headwear", "front hair", "back hair")   # what the top of her picture must not cut
-CUT_PX = 8                                          # solid pixels on the top row that make a cut
+CUT_PX = 8      # solid pixels of her on an edge of what see-through is sent that make a cut
+TORSO = 0.75    # her upper torso: at least this many times her face's height below her chin
 
 
-def head_cut(work):
-    """The parts of her head the top edge of her calm seed's crop cuts: her headdress or hair ends there in a straight
-    line, which shows on the screen as her picture cut off, whatever room the board leaves above her."""
-    cut = []
-    for part in HEAD_TOP:
-        p = work / "calm" / f"{part}.png"
-        if p.exists() and (np.asarray(Image.open(p))[0, :, 3] > 128).sum() >= CUT_PX:
-            cut.append(part)
-    return cut
+def cut_off(work):
+    """What is wrong with the picture her calm split was made from, in words: her cut by its top or sides (a cut shows
+    on the screen as her picture cut off, whatever room the board leaves), or too little of her below her chin. The
+    bottom may cut her body below her upper torso."""
+    wrong = []
+    for p in sorted((work / "calm").glob("*.png")):
+        if p.stem in ("src_img", "src_head", "head"):
+            continue
+        a = np.asarray(Image.open(p))[..., 3] > 128
+        edges = [e for e, row in (("top", a[0]), ("left", a[:, 0]), ("right", a[:, -1])) if row.sum() >= CUT_PX]
+        if edges:
+            wrong.append(f"her {p.stem} is cut by the {' and '.join(edges)}")
+        if p.stem == "face":
+            rows = np.nonzero(a.any(1))[0]
+            if len(rows) and a.shape[0] - rows[-1] < TORSO * (rows[-1] - rows[0]):
+                wrong.append(f"below her chin is {(a.shape[0] - rows[-1]) / (rows[-1] - rows[0]):.2f} of her face's "
+                             f"height, under {TORSO}")
+    return wrong
 
 
 def main():
@@ -641,12 +648,15 @@ def main():
         return not (work / s).exists() or not sent.exists() or \
             fingerprint(Image.open(sent).convert("RGB")) != fingerprint(split_input(seeds, s))
     todo = named or [s for s in [*TAKES, WHOLE] if (seeds / f"{'calm' if s == WHOLE else s}.png").exists() and stale(s)]
+    if "calm" in todo:                   # first, so a picture that cuts her stops the script before the other splits
+        split(name, ["calm"])
+        todo.remove("calm")
+    wrong = cut_off(work)
+    if wrong:
+        sys.exit(f"{name}: what see-through is sent must show her whole head and upper torso: {'; '.join(wrong)}. "
+                 f"Make her calm picture larger (make_seeds.py {name} extend) or draw it again, then her seeds")
     if todo:
         split(name, todo)
-    cut = head_cut(work)
-    if cut:
-        sys.exit(f"{name}: her calm picture cuts the top of her head ({', '.join(cut)}): draw it again with room above "
-                 f"her head (make_seeds.py {name} calm --from PICTURE ...), then her seeds")
     out = REPO / "logs" / "layers" / name / "draft" if draft else None
     spec, moves = build(name, out)
     sheet(name, spec, out)
