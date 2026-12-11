@@ -35,13 +35,16 @@ Each girl can show more of what she feels: anger, contempt, sulking at you, and 
 | lip bite | fails: a grimace | fails | fails |
 | kiss, first prompt: eyes shut, puckered lips | strange | strange | strange |
 | kiss, second prompt: a small "3" pucker in her line art, eyes gently closed, light blush | too small | too small | too small |
-| kiss, third prompt: her seed and the reference kiss in words, a large rounded pink pucker, eyes gently closed | works | works, pucker too big | works |
+| kiss, third prompt: her seed and the reference kiss in words, a large rounded pink pucker, eyes gently closed | too big, too vivid | too big, too vivid | too big, too vivid |
+| kiss, asked "small, a faint pink" from her seed | too small | too small | too small |
+| kiss, the third one edited: "a third smaller, much paler, matte" | works | works | works |
 | tease: a wink and her tongue out | works | works | works |
 
 - Every edit stayed on her face (2–4% of the picture for Xiaoman, 6–10% for the others, as their earlier seeds).
 - The lip bite fails on all three, so the prompt is at fault, not the girl.
 - The kiss took three prompts. The first two drew the pucker too small to see at the board's size (the owner: "the mouth was rendered too small"; the second, asked for line art only, was smaller still). Qwen's text-to-image model, asked for the classic anime kiss face, showed what reads (`logs/emotion_probe/kiss_ref/sheet.png`): a filled, rounded pink pucker, taller than wide, about a sixth of the face's width, under gently closed eyes. That kiss described in words, on her own seed picture (the owner's direction: her seed, and text for the expression; the reference pictures are in another style), draws a pucker that reads at the board's size on all three (`logs/emotion_probe/kiss_try3.png`); on Claude-chan it comes out larger than the references'.
-- The lesson for every new face: at the board's size her face is about 126 px wide, so a feature must be judged there, not on the seed. A text-to-image reference shows what the expression should look like; her own seed and a description of it keep her style.
+- The third kiss's lips stood out too much and looked aggressive (the owner). Asked from her seed for a small, faint pucker, Qwen drew it too small again: it jumps between extremes and does not follow a size given as a share of her face. Asked instead to change the large kiss relatively ("a third smaller, much paler, matte"), it lands between them (`logs/emotion_probe/kiss_try5.png`).
+- The lesson for every new face: at the board's size her face is about 126 px wide, so a feature must be judged there, not on the seed. A text-to-image reference shows what the expression should look like; her own seed and a description of it keep her style; a feature that comes out too strong is toned down by a second, relative edit of that seed, not by a new description.
 
 **What it costs in her pack**, measured from each state in the current packs (all three layouts together):
 - A state with eyes, brows and a mouth of its own: 90–130 KB. Shut eyes or a mouth only: 10–50 KB. A skin of its own (a blush, like shy's): about 300 KB.
@@ -50,7 +53,7 @@ Each girl can show more of what she feels: anger, contempt, sulking at you, and 
 ## What we do
 
 1. **The emotions** (one shared list, each girl's own pictures):
-   - **New seeds:** angry, contempt, sultry, flushed, kiss (the third prompt; its eyes, mouth and blush all from its seed), tease. Each is judged at the board's size before it is taken. (prompts in `make_seeds.py`, what each gives the set in `make_layers.py`). The lip bite is left out unless a new prompt draws it.
+   - **New seeds:** angry, contempt, sultry, flushed, kiss (the third prompt, then the relative edit; its eyes, mouth and blush all from its seed), tease. Each is judged at the board's size before it is taken. (prompts in `make_seeds.py`, what each gives the set in `make_layers.py`). The lip bite is left out unless a new prompt draws it.
    - **Composed from layers, no seed:** sulk (不理你), with her head turned away and her chin up. It is held until she changes it, not a moment.
    - **In her animation** (`animation.json`): each new expression's head pose (angry a little down, contempt and sulk chin up and aside); kiss and tease are moments that settle into a smile.
    - A blushing state reuses shy's skin where the comparison shows its blush is close enough, and has its own skin (flushed's tears) where not.
