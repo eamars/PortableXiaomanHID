@@ -230,10 +230,12 @@ def cut_edges(spec, folder):
 def fit(spec, folder, f, off, layouts):
     """Her own size and place for one orientation's layouts (they share it: the board moves between them by the layouts'
     own numbers): her eyes where Xiaoman's are (f, off), made smaller if her head is wider than a layout's panel (then
-    her head centred), and larger and moved where a cut side of her picture would show. Returns f and off, for
+    her head centred), and larger and moved where a cut side of her picture, or the top of her head, would show (no
+    empty band above her). Returns f and off, for
     canvas = layer * f + off."""
     L = spec["layers"]
     (px0, py0, px1, py1), cut = cut_edges(spec, folder)
+    cut = cut | {"top"}       # nothing above her head either: an empty band at the screen's top shows its pixels off
     head = [q for q in HEAD if q in L]
     hx0 = min(L[q][0] for q in head) if head else px0
     hx1 = max(L[q][0] + L[q][2] for q in head) if head else px1
