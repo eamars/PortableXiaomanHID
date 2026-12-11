@@ -87,9 +87,9 @@ typedef struct {
 } expression_t;
 
 // Her expressions come with her face: each part's seed, from the pack's "expressions"
-#define LAYERED_EXPRESSIONS_MAX 16
+#define LAYERED_EXPRESSIONS_MAX 32
 static expression_t layered_expressions[LAYERED_EXPRESSIONS_MAX];
-static char layered_names[1024];
+static char layered_names[2048];
 
 // Where she looks, on a face of layers: her irises (a share of her eye whites) and a small turn of her head with them
 typedef struct {
@@ -229,8 +229,23 @@ static struct {
 } fv;
 
 
+// Her random choices (blinks, glances, talking mouths): the chip's, or a fixed sequence from a seed while her clock is
+// stopped for recording (face_view_fix), so a recording can be made again, here or on the computer (animate.py)
+static uint32_t fixed_rng;
+
+static uint32_t face_random(void) {
+    if (fixed_rng == 0) {
+        return esp_random();
+    }
+    fixed_rng ^= fixed_rng << 13;   // xorshift32
+    fixed_rng ^= fixed_rng >> 17;
+    fixed_rng ^= fixed_rng << 5;
+    return fixed_rng;
+}
+
+
 static uint32_t rand_between(uint32_t lo, uint32_t hi) {
-    return lo + esp_random() % (hi - lo + 1);
+    return lo + face_random() % (hi - lo + 1);
 }
 
 
@@ -663,7 +678,7 @@ static void speech_tick(uint32_t now) {
             fv.next_char_ms = now + 1000 / (cjk ? TYPE_CPS_CJK : TYPE_CPS);
         }
         if ((int32_t) (now - fv.next_mouth_ms) >= 0) {
-            fv.mouth_now = anim.talk[esp_random() % anim.talk_n];   // NULL: her expression's own mouth
+            fv.mouth_now = anim.talk[face_random() % anim.talk_n];   // NULL: her expression's own mouth
             layers_show(false);
             fv.next_mouth_ms = now + rand_between(anim.talk_every[0], anim.talk_every[1]);
         }
@@ -884,7 +899,7 @@ static void screen_event_cb(lv_event_t *e) {
 // ---- Her own life: blinking, glancing, the demo ---------------------------------------------------------------
 
 static void blink(void) {
-    const bool twice = anim.double_in > 0 && esp_random() % anim.double_in == 0 && anim.twice_n > 0;
+    const bool twice = anim.double_in > 0 && face_random() % anim.double_in == 0 && anim.twice_n > 0;
     fv.blink_seq = twice ? anim.twice : anim.once;
     fv.blink_step = 0;
     fv.blink_steps = twice ? anim.twice_n : anim.once_n;
@@ -977,7 +992,7 @@ static void tick_cb(lv_timer_t *t) {
         fv.next_glance = now + rand_between(anim.glance_after[0], anim.glance_after[1]);
         apply_rest();
     } else if (!fv.gaze_held && (int32_t) (now - fv.next_glance) >= 0) {
-        fv.gaze = fv.gaze == NULL && anim.looks_n > 0 ? anim.looks[esp_random() % anim.looks_n].name : NULL;
+        fv.gaze = fv.gaze == NULL && anim.looks_n > 0 ? anim.looks[face_random() % anim.looks_n].name : NULL;
         fv.next_glance = now + (fv.gaze ? rand_between(anim.glance_look[0], anim.glance_look[1])
                                         : rand_between(anim.glance_rest[0], anim.glance_rest[1]));
         apply_rest();
@@ -1201,6 +1216,9 @@ void face_view_settle(void) {
 
 
 void face_view_motion(float ax, float hang) {
+    if (fixed_rng != 0) {
+        return;                    // a recording made again: her bangs hang straight, as no motion repeats
+    }
     motion_ax = ax;
     motion_hang = hang;
 }
@@ -1259,6 +1277,38 @@ bool face_view_look(const char *direction, uint32_t hold_ms) {
     apply_rest();
     lvgl_port_unlock();
     return true;
+}
+
+
+void face_view_fix(uint32_t seed) {
+    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
+        return;
+    }
+    fixed_rng = seed;
+    if (seed != 0) {
+        // From rest: her first expression, at you, nothing under way; her blink and glance clocks from the seed
+        const uint32_t now = lv_tick_get();
+        fv.shown = fv.expr = fv.mood = &fv.exprs[0];
+        fv.react_until = fv.emotion_until = 0;
+        fv.gaze = NULL;
+        fv.gaze_held = false;
+        memset(fv.look, 0, sizeof(fv.look));
+        memset(fv.look_to, 0, sizeof(fv.look_to));
+        memset(fv.iris_off, 0, sizeof(fv.iris_off));
+        memset(fv.brow_off, 0, sizeof(fv.brow_off));
+        fv.pass[0] = fv.pass[1] = false;
+        fv.blush = 0;
+        fv.blush_face = NULL;
+        fv.blink_steps = 0;
+        fv.hair = fv.hair_v = 0;
+        fv.sway_px = 0;
+        motion_ax = motion_hang = 0;
+        fv.spring_ms = now;
+        fv.next_blink = now + rand_between(anim.blink_every[0], anim.blink_every[1]);
+        fv.next_glance = now + rand_between(anim.glance_rest[0], anim.glance_rest[1]);
+        layers_show(true);
+    }
+    lvgl_port_unlock();
 }
 
 

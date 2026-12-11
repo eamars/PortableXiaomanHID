@@ -59,7 +59,8 @@ static const char HELP[] =
     "POST /demo?on=1                 cycle the expressions and lines by herself (on=0 stops)\n"
     "POST /touch?x=300&y=140         a touch, into her events as a real one: a tap; to_x=&to_y= a stroke to there;\n"
     "                                ms= how long the finger stayed (700 or more, without moving: a hold)\n"
-    "POST /clock?run=0               stop her clock (run=1 runs it); step=50 moves it 50 ms on, to record frames\n"
+    "POST /clock?run=0               stop her clock (run=1 runs it); step=50 moves it 50 ms on, to record frames;\n"
+    "                                run=0&seed=N also puts her at rest with fixed random choices (tools/face_bake/animate.py)\n"
     "POST /rotate?deg=270            turn the screen: 0 or 180 portrait, 90 or 270 landscape (kept; it no longer turns\n"
     "                                with gravity); auto=1: it turns with gravity again\n"
     "GET  /body                      her body: gravity (m/s², the IMU's axes), stillness, asleep, knocks, shakes, pickups\n"
@@ -436,6 +437,9 @@ static esp_err_t clock_post(httpd_req_t *req) {
             }
             lvgl_port_unlock();
         }
+        char seed[12];
+        const bool seeded = v[0] == '0' && query(req, "seed", seed, sizeof(seed));
+        face_view_fix(seeded ? strtoul(seed, NULL, 10) : 0);
     } else if (query(req, "step", v, sizeof(v)) && clock_stopped) {
         const uint32_t ms = strtoul(v, NULL, 10);
         if (lvgl_port_lock(1000)) {

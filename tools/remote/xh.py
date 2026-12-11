@@ -18,7 +18,7 @@ usage (repo venv):  venv\\Scripts\\python.exe tools\\remote\\xh.py [--host xiaom
   touch <x> <y> [<to_x> <to_y>] [--ms 100]
                               a touch at x, y on the screen as she is drawn (to to_x, to_y: a stroke; --ms 700 or
                               more without moving: a hold); it goes into her events as a real one
-  record <script.json> [out.gif] [--fps 20]
+  record <script.json> [out.gif] [--fps 20] [--seed N]
                               her, frame by frame, as the board draws her: her clock is stopped and moved on a frame
                               at a time, and the script's events happen at their times (see tools/remote/*.json)
   harness-setup [settings.json] [--tz POSIX_TZ]
@@ -119,11 +119,12 @@ def measure(unit, seconds, demo):
           "as the mockup counts it; full: refreshes that redrew the whole screen")
 
 
-def record(unit, script_path, out, fps):
+def record(unit, script_path, out, fps, seed=0):
     """Record her as the board draws her: stop her clock, then for each frame do the script's events that are due, move
     the clock on one frame and take the screen. The script is a JSON list of [seconds, command, args...], with the
     commands express, look (dir, ms), say (text), tap (x, y: into her events; her face does not change by itself),
-    rotate (deg), nudge (x: px/s pushed into her bangs), and end"""
+    rotate (deg), nudge (x: px/s pushed into her bangs), and end. With a seed she starts from rest and her random choices
+    (blinks, glances) are a fixed sequence, as tools/face_bake/animate.py draws them. Returns the frames"""
     from PIL import Image
     script = sorted(json.loads(pathlib.Path(script_path).read_text(encoding="utf-8")), key=lambda e: e[0])
     end = next((e[0] for e in script if e[1] == "end"), script[-1][0] + 3)
@@ -138,7 +139,7 @@ def record(unit, script_path, out, fps):
         "end": lambda: None,
     }
     frames, at, t0 = [], 0, time.time()
-    unit.post("/clock?run=0")
+    unit.post("/clock?run=0" + (f"&seed={seed}" if seed else ""))
     try:
         for n in range(int(end * 1000) // frame_ms):
             now = n * frame_ms
@@ -159,6 +160,7 @@ def record(unit, script_path, out, fps):
     gif = [f.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG) for f in frames]
     gif[0].save(out, save_all=True, append_images=gif[1:], duration=frame_ms, loop=0, optimize=False)
     print(f"{len(frames)} frames, {pathlib.Path(out).stat().st_size // 1024} KB: {out}")
+    return frames
 
 
 def harness_setup(unit, host, tz, path=None):
@@ -223,6 +225,7 @@ def main():
     ap.add_argument("--no-demo", action="store_true")
     ap.add_argument("--follow", action="store_true")
     ap.add_argument("--fps", type=int, default=20)
+    ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tz")
     a = ap.parse_args()
     unit = Unit(a.host)
@@ -244,7 +247,7 @@ def main():
         to = f"&to_x={args[2]}&to_y={args[3]}" if len(args) >= 4 else ""
         print(unit.post(f"/touch?x={args[0]}&y={args[1]}{to}&ms={a.ms or 100}"))
     elif cmd == "record":
-        record(unit, args[0], args[1] if len(args) > 1 else ROOT / "logs" / "her.gif", a.fps)
+        record(unit, args[0], args[1] if len(args) > 1 else ROOT / "logs" / "her.gif", a.fps, a.seed)
     elif cmd == "events":
         at = 0 if not a.follow else int(unit.request("/events?from=4294967295")[1]["X-Events-Next"])
         while True:

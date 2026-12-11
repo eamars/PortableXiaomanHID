@@ -45,6 +45,10 @@ uint32_t face_view_touch_ago_ms(void);
 // False if the direction is unknown
 bool face_view_look(const char *direction, uint32_t hold_ms);
 
+// For recording: seed != 0 puts her at rest (her first expression, at you, her bangs straight and kept so) and makes
+// her random choices a fixed sequence from the seed, so a recording can be made again; 0 gives them and her motion back
+void face_view_fix(uint32_t seed);
+
 // Say a text (UTF-8) in the speech bubble, typed out while her mouth talks
 void face_view_say(const char *text);
 
