@@ -1,10 +1,12 @@
 """Make a character's seed pictures: her calm picture edited by the local Qwen image editor into each state of her face.
 
-Her calm picture (characters/<name>/seeds/calm.png) is the start: drawn by her LoRA route, front on, on white, and
-straightened by Qwen so her head is upright and both eyes are clear of her hair. A character with no LoRA (Xiaoman, whose
-look comes only from her own pictures) starts from her base picture (make_base.py) instead: `calm` has Qwen redraw it
-upright, calm and on white, a few times, into logs/seeds/<name>/ with a sheet of them, and `calm N` takes the one you
-pick (its seed's crop, her head and shoulders, is the top square of the picture unless seeds.json says otherwise). Each state here is one edit of it that
+Her calm picture (characters/<name>/seeds/calm.png) is the start: Qwen redraws a picture of her upright, calm and on
+white, a few times, into logs/seeds/<name>/ with a sheet of them, and `calm N` takes the one you pick (its seed's crop,
+her head and shoulders, is the top square of the picture unless seeds.json says otherwise). `calm --from PICTURE ...`
+starts from pictures drawn by her LoRA route: each is cut to her head and shoulders, square, and doubled by the anime
+upscaler first, so her face fills the seed (a LoRA picture of her whole upper body leaves her face too small for the
+board's largest layout). With no pictures, `calm` starts from her base picture (make_base.py): a character with no LoRA
+(Xiaoman, whose look comes only from her own pictures). Each state here is one edit of it that
 changes only her face. make_layers.py splits every seed into layers, and her layer set takes from each seed the parts
 that state changes, so the seeds must line up: each edit is moved back onto the calm picture (make_parts.align), and
 one that changed more than her face is asked again.
@@ -13,7 +15,7 @@ one that changed more than her face is asked again.
 cut them), with the calm picture itself put back over its own place: make_layers.py takes from it her picture beyond
 the crop, so the board can fill the screen with her. Where the calm picture sits in it is `wide` in seeds.json.
 
-usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_seeds.py <name> [state ... | wide | calm [N]]
+usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_seeds.py <name> [state ... | wide | calm [N | --from PICTURE ...]]
 With no states it makes every one that is missing; name states to make them again. `wide` is made only when named:
 a character needs it only where her picture cuts her hair or headdress (DeepSeek-chan), and its prompt is written for
 long hair. Needs the image service
@@ -63,6 +65,7 @@ CALM = ("Redraw this same girl facing the viewer straight on: head upright and l
         "her mouth gently closed, not smiling. Keep {keep}, the same framing, and the same anime art style, line work and "
         "colours. Plain pure white background.")
 CALM_TRIES = 6
+CALM_TRIES_EACH = 2   # tries per picture, for `calm --from`
 PAD = (240, 128)      # px the wide picture adds at each side and at the top
 FEATHER = 24          # px over which the calm picture's own edge fades into Qwen's extension
 
@@ -113,8 +116,18 @@ def widen(folder):
     (folder / "seeds.json").write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
 
 
-def calm_candidates(name, take=None):
-    """Her calm picture from her base picture, for a character with no LoRA: candidates, or the one taken."""
+def close_up(path, tmp):
+    """The picture cut to her head and shoulders, square, and doubled by the anime upscaler: its name on the service."""
+    import make_base
+    cut = make_base.job("/project/images/transform", {"image": upload(path), "resize": {"width": 576},
+                                                      "crop": {"around": "face", "framing": "head-and-shoulders",
+                                                               "aspect": "1:1"}})
+    up = make_base.job("/project/images/upscale", {"image": cut["name"], "scale": 2, "look": "anime"})
+    return make_base.upload_from(up["outputs"][0]["url"], tmp)
+
+
+def calm_candidates(name, take=None, pictures=()):
+    """Her calm picture, from her LoRA's pictures or else her base picture: candidates, or the one taken."""
     import shutil
     from PIL import Image, ImageDraw
     import make_base
@@ -130,14 +143,18 @@ def calm_candidates(name, take=None):
         print(f"{name}: calm {take} taken")
         return
     out.mkdir(parents=True, exist_ok=True)
-    source = upload(CHARACTERS / name / "base.png")
     prompt = CALM.format(keep=make_base.CHARACTERS[name]["keep"])
+    if pictures:
+        jobs = [(close_up(pathlib.Path(p), out / "_close.png"), t, pathlib.Path(p).name)
+                for p in pictures for t in range(CALM_TRIES_EACH)]
+    else:
+        jobs = [(upload(CHARACTERS / name / "base.png"), t, "base.png") for t in range(CALM_TRIES)]
     shots = []
-    for t in range(CALM_TRIES):
+    for n, (source, t, picture) in enumerate(jobs):
         img = edit(source, prompt, SEED + t, keep="")
-        img.save(out / f"calm_{t}.png")
+        img.save(out / f"calm_{n}.png")
         shots.append(img)
-        print(f"calm {t}: {img.size}")
+        print(f"calm {n}: from {picture}, seed {SEED + t}, {img.size}")
     h = 640
     small = [i.resize((round(i.width * h / i.height), h)) for i in shots]
     sheet = Image.new("RGB", (sum(i.width for i in small), h + 28), "white")
@@ -155,7 +172,10 @@ def main():
     name, wanted = sys.argv[1], sys.argv[2:]
     folder = CHARACTERS / name / "seeds"
     if wanted[:1] == ["calm"]:
-        calm_candidates(name, int(wanted[1]) if len(wanted) > 1 else None)
+        if wanted[1:2] == ["--from"]:
+            calm_candidates(name, pictures=wanted[2:])
+        else:
+            calm_candidates(name, int(wanted[1]) if len(wanted) > 1 else None)
         return
     if "wide" in wanted:                 # only for a character whose picture cuts her hair or headdress at its edges
         widen(folder)

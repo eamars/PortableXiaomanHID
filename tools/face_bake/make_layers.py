@@ -14,12 +14,13 @@ Writes characters/<name>/layers/: one PNG per layer, cut to where it shows, and 
 order they are drawn in, the expressions). A sheet of her expressions built from the set goes to logs/layers_<name>.png.
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_layers.py <name> [state ...]
-Splits the seeds not split yet (name states to split them again), then builds the set. Splitting needs see-through
+Splits the seeds not split yet or split from another picture (name states to split them again), then builds the set. Splitting needs see-through
 (github.com/shitagaki-lab/see-through) installed beside this repository, or where SEE_THROUGH says, with its own Python
 in its venv folder; about 1.5 minutes a seed on a GPU with 16 GB free (CUDA_VISIBLE_DEVICES picks the GPU). It first
 asks the image service to free its GPU memory.
 """
 
+import hashlib
 import json
 import os
 import pathlib
@@ -148,11 +149,23 @@ def shows(a, least=40):
     return int((a[..., 3] > 128).sum()) >= least
 
 
+def split_input(seeds, state):
+    """The picture see-through splits for a state: its seed cut to the crop, or the whole calm (or wide) picture."""
+    if state == WHOLE:
+        return Image.open(whole_seed(seeds)[0]).convert("RGB")
+    crop = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))["crop"]
+    return Image.open(seeds / f"{state}.png").convert("RGB").crop(crop)
+
+
+def fingerprint(picture):
+    """What a split was made from: a new seed or crop makes its split stale."""
+    return hashlib.sha256(repr(picture.size).encode() + picture.tobytes()).hexdigest()
+
+
 def split(name, states):
     """see-through on the seeds' crops, into logs/layers/<name>/split/<state>/; a seed missing a part it must give is
     split again with the next seed."""
     seeds = CHARACTERS / name / "seeds"
-    crop = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))["crop"]
     work = REPO / "logs" / "layers" / name
     (work / "crops").mkdir(parents=True, exist_ok=True)
     try:
@@ -168,10 +181,7 @@ def split(name, states):
         pictures = []
         for s in todo:
             p = work / "crops" / f"{s}.png"
-            if s == WHOLE:
-                Image.open(whole_seed(seeds)[0]).convert("RGB").save(p)
-            else:
-                Image.open(seeds / f"{s}.png").convert("RGB").crop(crop).save(p)
+            split_input(seeds, s).save(p)
             pictures.append(str(p))
         python = SEE_THROUGH / "venv" / "Scripts" / "python.exe"
         subprocess.run([str(python), str(HERE / "see_through_split.py"), str(SEE_THROUGH), str(work / "split"),
@@ -182,6 +192,9 @@ def split(name, states):
             if parts:
                 print(f"{s}: no {', '.join(parts)} (split {t + 1})")
         todo = [s for s, parts in missing.items() if parts]
+    for s in states:
+        if (work / "split" / s).exists():
+            (work / "split" / s / "source.sha256").write_text(fingerprint(split_input(seeds, s)) + "\n")
     for s in todo:
         print(f"{s}: still missing parts after {TRIES} splits; the set goes without them")
 
@@ -605,8 +618,14 @@ def main():
     name, named = sys.argv[1], [a for a in sys.argv[2:] if a != "--draft"]
     work = REPO / "logs" / "layers" / name / "split"
     seeds = CHARACTERS / name / "seeds"
-    todo = named or [s for s in [*TAKES, WHOLE] if (seeds / f"{'calm' if s == WHOLE else s}.png").exists()
-                     and not (work / s).exists()]
+    def stale(s):
+        made, sent = work / s / "source.sha256", work.parent / "crops" / f"{s}.png"
+        if made.exists():
+            return made.read_text().strip() != fingerprint(split_input(seeds, s))
+        # a split from before fingerprints: the picture it was sent is kept in crops/
+        return not (work / s).exists() or not sent.exists() or \
+            fingerprint(Image.open(sent).convert("RGB")) != fingerprint(split_input(seeds, s))
+    todo = named or [s for s in [*TAKES, WHOLE] if (seeds / f"{'calm' if s == WHOLE else s}.png").exists() and stale(s)]
     if todo:
         split(name, todo)
     out = REPO / "logs" / "layers" / name / "draft" if draft else None
