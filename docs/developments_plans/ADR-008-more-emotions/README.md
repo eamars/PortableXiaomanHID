@@ -6,13 +6,16 @@
 
 Each girl can show more of what she feels: anger, contempt, sulking at you, and some flirtatious and erotic faces, not only the eleven she has (neutral, smile, happy, laugh, wink, shy, surprised, thinking, sad, pout, sleepy). The same emotions for Xiaoman, Claude-chan and DeepSeek-chan, each drawn in her own picture's style.
 
-What happens to her (a touch on her screen, a knock, a shake, being picked up, being lifted from her sleep) is something she answers as she chooses, never a reflex of the face. She is told in words what happened, for a touch where on her and how (a tap on her nose, a stroke down her hair), and her face shows what she makes of it.
+What the board does by itself is what a body does without a thought (blinking, glancing about, her bangs swinging, the screen staying upright); whatever needs a thought is her agent's. What happens to her (a touch on her screen, a knock, a shake, being picked up, being lifted from her sleep) is something she answers as she chooses, never a reflex of the face. She is told in words what happened, for a touch where on her and how (a tap on her nose, a stroke down her hair), and her face shows what she makes of it.
+
+The controls her agent has (her expression, where she looks, what she says) and the events she is told of are one interface, offered over the network as today, so that another agent can drive the unit the same way: when her own agent is not running, or when the unit serves as the face and senses of a dedicated agent on a computer (as Claude Code drives it now).
 
 ## The owner's direction (2026-12-11)
 
 - "consider if you need to add more emotions and how. For example, 鄙视，生气，不理你 etc. Some erotic emotions are also welcome. Not only Xiaoman, but all girls."
 - "I want you to decouple the touch event. The touch event shall be considered as an input event to the agent, not to be responded at real time to the UI. And the touch shall be translated to AI readable text, not a coordinate or such, like a specific location being touched so the agent don't need to perform transform etc."
 - "I don't want any direct event to control the UI. Like the pickup event should still be input as a agent input."
+- "any reaction that is not controlled by people's mind (for example blink) belongs to the UI, and anything that requires human to 'think', goes to the agent. And the agent will have the interface to control the UI just like what we are using today. And I want the external agent control interface just like today to expose those controls in case the agent is not running, or the same service is repurposed as the HID for the dedicated agent, like you."
 - From ADR-007: the pipeline is proven first and the girls follow it unchanged; states and commands are compiled on the computer, not worked out on the board.
 
 ## What we know (2026-12-11)
@@ -61,6 +64,8 @@ What happens to her (a touch on her screen, a knock, a shake, being picked up, b
   - the unit moving: her bangs swing as a spring (`face_view_motion`).
   A touch does not wake her: her sleep follows how the unit is held.
 
+**The interface today** (`remote_http.c`, `GET /` lists it): an outside agent can already set her expression (`/express`), where she looks (`/look`), and what the bubble says (`/say`), through the same face functions her own agent's face tool calls. It cannot learn what she can show (`/express` names a fixed list in its help text), and it is not told what happens to her: `/touches` gives raw coordinates, and her body's events (knocks, pickups, waking) reach only her own agent. Her own agent cannot be switched off but by taking away her settings.
+
 **Where on her a touch is, in words** (`logs/touch_map_probe.png`): from her design layers, each spot of the screen is the part drawn on top there at rest, and her face skin is divided by its features (forehead above her brows; her cheeks beside her nose, down to her mouth; her chin below it). Probed in portrait on all three, the screen reads as forehead, her left or right eye and eyebrow, cheeks, nose, lips, chin, ears, bangs, hair, headdress, neck, chest, shoulders, and beside her. Her left is the viewer's right. Two faults to fix in the build: the edges of her nose and lips have gaps that read as "beside her", and the chest and shoulders are split by a straight line, not her clothes.
 
 **What it costs in her pack**, measured from each state in the current packs (all three layouts together):
@@ -84,14 +89,20 @@ What happens to her (a touch on her screen, a knock, a shake, being picked up, b
    - the screen turning to stay upright: it keeps her picture the right way up, and waiting for her turn would leave her upside down for seconds;
    - her bangs swinging with the motion: physics, as her blinking is;
    - the screen dark while she lies face down: it darkens a screen nobody can see, and saves its power.
-5. **Each girl through the pipeline:** her seeds, the split, the bake, `compare.py` against her design, `check_board.py` on the unit, her recording.
+5. **One interface, for her agent and any other** (`face_view.c`, `her.c`, `remote_http.c`):
+   - **What she can show** comes from her pack: her faces and looks, each with its line on when to show it. Her face tool takes them (step 2), and `GET /faces` gives the same list, so an outside agent reads it instead of a list in the help text.
+   - **The controls** stay as today (`/express`, `/look`, `/say`), the same calls her face tool makes; the last command wins, whoever sends it.
+   - **What happens to her, in words:** every event (a touch where on her and how, a knock, a shake, a pickup, falling asleep, waking) goes into one feed, in the words her agent gets. Her own agent reads it; `GET /events?from=N` gives it to anyone else, as `/log` does its lines (the next position in a header; `wait=SECONDS` to hold the request until there is one). `/touches` (coordinates) goes; `/touch` and `/event` stay, to test the path, and now produce events like real ones.
+   - **Her own agent can be switched off** (`POST /her?on=0`, kept across restarts): events then go only to the feed, and nothing on the unit answers them, for an agent on a computer to drive her. `xh.py` gets `events` and `her on|off`.
+6. **Each girl through the pipeline:** her seeds, the split, the bake, `compare.py` against her design, `check_board.py` on the unit, her recording.
 
 **Not in this ADR:**
 - A feeling kind for desire, so her mood could rest on a sultry face. That changes how she behaves, not only what her face can show; it comes back if the owner wants it once she has the faces.
 
 ## How the unit shows it works
 
-- A touch on her nose, a stroke down her hair, three taps on her head each reach her as a line saying where and how (her chat log shows it), and her face changes only when she answers. A knock, a shake, a pickup, a wake likewise: recorded on the unit, her face does not change before her turn. The time from the finger to her face is measured on the unit (her turn on the local engine; not measured before).
+- A touch on her nose, a stroke down her hair, three taps on her head each reach her as a line saying where and how (her chat log shows it), and her face changes only when she answers. A knock, a shake, a pickup, a wake likewise: recorded on the unit, her face does not change before her turn.
+- With her own agent off, an agent on the computer reads her events (`xh.py events`), and drives her face and bubble through the same controls; its touches arrive in the same words. The time from the finger to her face is measured on the unit (her turn on the local engine; not measured before).
 
 - Each girl's new faces, on the unit, match her pack as the board's copy draws them, pixel for pixel (`check_board.py`); `compare.py` keeps her within about 1% of her design.
 - Asked in chat to be angry, sulk, or flirt, she shows the face, and the owner judges how each looks on each girl.
@@ -100,5 +111,6 @@ What happens to her (a touch on her screen, a knock, a shake, being picked up, b
 
 - **Which emotions.** Recommended: the six seeds that worked and the sulk. Cost of more: another 90–300 KB a face per girl, and a probe first.
 - **No event drives her face** (steps 3 and 4), as the owner directs. Its cost: her face answers a touch, a knock or a pickup only after her turn starts (3 s of gathering, then the engine's time to her face), where today it answers at once; while the computer's engine is off, she shows nothing of them.
+- **Her own agent off, by a switch** (step 5). Recommended: a dedicated agent should not have her answering beside it. Cost of not having it: both answer every event, the last command wins, and her settings must be removed to stop her.
 - **What stays on the board** (step 4): the screen turning upright, her bangs' swing, the screen dark face down. Recommended, for the reasons there. The cost of giving them to her too: a turn's delay before her picture is the right way up, bangs that hang still while she is carried, and a tool for her to put the screen out.
 - **Her list of faces from her pack** (step 2). Recommended: one list, made once, cannot drift from what her pack holds. Cost of keeping it in the harness's code: every new face is a firmware change and two character files, and a list that names a face her pack lacks fails only when she uses it.
