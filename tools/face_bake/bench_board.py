@@ -25,7 +25,7 @@ SECONDS, EVERY = 40, 0.8
 
 def main():
     label = sys.argv[1] if len(sys.argv) > 1 else ""
-    unit = xh.Unit("xiaoman.local")
+    unit = xh.Unit(xh.default_host())
     unit.post("/express?name=neutral")
     time.sleep(11)                                       # past one stats window, so the workload's windows are its own
     start = int(unit.request("/log?from=999999999")[1]["X-Log-Next"])

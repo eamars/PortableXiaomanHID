@@ -26,8 +26,9 @@
 // 270 landscape. LVGL turns the picture (the panel's controller cannot)
 #define FACE_ROTATION_DEFAULT 90
 
-// The unit's network name (mDNS: xiaoman.local)
-#define WIFI_HOSTNAME "xiaoman"
+// The unit's network name, with its number (ADR-009): xiaoman-<n>.local; its set-up access point XIAOMAN_<n>
+#define WIFI_HOSTNAME_PREFIX "xiaoman-"
+#define WIFI_SETUP_AP_PREFIX "XIAOMAN_"
 
 // The remote control over HTTP
 #define REMOTE_HTTP_PORT 80

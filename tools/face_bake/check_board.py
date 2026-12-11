@@ -43,7 +43,7 @@ def main():
     name, wanted = sys.argv[1], sys.argv[2:]
     board = Board(HERE / "board" / f"{name}.bin", "portrait")
     exprs = pack_expressions(board.pack)
-    unit = xh.Unit("xiaoman.local")
+    unit = xh.Unit(xh.default_host())
     rows = []
     unit.post("/clock?run=0&seed=1")      # stopped, from rest, her bangs straight however the unit lies
     try:

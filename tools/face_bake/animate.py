@@ -271,7 +271,7 @@ def main():
         return
     sys.path.insert(0, str(REPO / "tools" / "remote"))
     import xh
-    unit_frames = xh.record(xh.Unit("xiaoman.local"), script_path, REPO / "logs" / f"animate_{name}_unit.gif", fps,
+    unit_frames = xh.record(xh.Unit(xh.default_host()), script_path, REPO / "logs" / f"animate_{name}_unit.gif", fps,
                             seed=seed)
     worst = []
     for n, (a, b) in enumerate(zip(frames, unit_frames)):

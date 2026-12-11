@@ -1,7 +1,9 @@
 """Drive the XiaomanHID unit over Wi-Fi: her face's commands, the display's numbers, the log, new firmware or a new face.
 
-usage (repo venv):  venv\\Scripts\\python.exe tools\\remote\\xh.py [--host xiaoman.local] <command> [args]
+usage (repo venv):  venv\\Scripts\\python.exe tools\\remote\\xh.py [--host xiaoman-<n>.local] <command> [args]
+Without --host it drives the one unit on the network (find).
 
+  find                        the units on the network: name and address
   status                      firmware, Wi-Fi, memory and her state
   express <name>              neutral happy laugh wink shy surprised thinking sad pout sleepy
   look <dir> [--ms 2000]      left right up down centre
@@ -28,7 +30,7 @@ usage (repo venv):  venv\\Scripts\\python.exe tools\\remote\\xh.py [--host xiaom
                               in, e.g. "CET-1CEST,M3.5.0,M10.5.0/3" (UTC if left out). Each character keeps her own
                               transcripts, memories and mood on the unit, in a folder named by her character file
   chat <text>                 a message for her (or /status, /compact, /reload); prints the chat until she is done.
-                              The same in a browser: http://xiaoman.local/chat
+                              The same in a browser: http://xiaoman-<n>.local/chat
   file <path> [upload]        a file of her storage, e.g. claude_chan/conv/000001.jsonl; with a local file, replaces it
   measure [--seconds 90] [--no-demo]
                               what the screen costs: refreshes, their time and how much of the screen each redraws,
@@ -47,6 +49,40 @@ import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+def find(seconds=2.0):
+    """The units on the network, by mDNS (each announces _xiaoman._tcp): [(name, address)]"""
+    from zeroconf import ServiceBrowser, Zeroconf
+    found = {}
+
+    class Listener:
+        def add_service(self, zc, kind, name):
+            info = zc.get_service_info(kind, name, 2000)
+            if info and info.parsed_addresses():
+                found[name.split(".")[0]] = info.parsed_addresses()[0]
+
+        update_service = add_service
+
+        def remove_service(self, zc, kind, name):
+            pass
+
+    zc = Zeroconf()
+    try:
+        ServiceBrowser(zc, "_xiaoman._tcp.local.", Listener())
+        time.sleep(seconds)
+    finally:
+        zc.close()
+    return sorted(found.items())
+
+
+def default_host():
+    """The one unit on the network. A unit on firmware from before ADR-009 announces no _xiaoman service and answers
+    at xiaoman.local, so with none found that is tried (to update such a unit)"""
+    units = find()
+    if len(units) > 1:
+        sys.exit("More than one unit: give --host, one of " + ", ".join(f"{n}.local ({a})" for n, a in units))
+    return units[0][1] if units else "xiaoman.local"
 
 
 class Unit:
@@ -219,7 +255,7 @@ def chat(unit, text):
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")      # her replies, also when written to a file
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--host", default="xiaoman.local")
+    ap.add_argument("--host")
     ap.add_argument("command")
     ap.add_argument("args", nargs="*")
     ap.add_argument("--ms", type=int)
@@ -230,8 +266,13 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tz")
     a = ap.parse_args()
-    unit = Unit(a.host)
     cmd, args = a.command, a.args
+    if cmd == "find":
+        for n, address in find():
+            print(f"{n}.local  {address}")
+        return
+    a.host = a.host or default_host()
+    unit = Unit(a.host)
 
     if cmd == "status":
         print(json.dumps(unit.get_json("/status"), indent=1))
