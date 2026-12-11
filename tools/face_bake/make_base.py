@@ -16,7 +16,7 @@ import time
 
 from PIL import Image
 
-from make_parts import SERVICE, request, upload
+from image_service import SERVICE, request, upload
 
 HERE = pathlib.Path(__file__).parent
 WORKSPACE = HERE.parents[2]

@@ -13,8 +13,7 @@ Later, each girl's agent runs on the unit and chooses what the face shows: her e
 
 ## Where it stands
 
-- [The face mockup](tools/face_mockup/index.html): each character's face as the board would draw it, in a browser, at the panel's own size, with her speech bubble. Her face is her own picture: every expression is a Qwen edit of it ([tools/face_bake](tools/face_bake)).
-- The firmware shows Xiaoman's face on the unit, in landscape: she blinks, looks around and at a touch, changes expression, and talks in her speech bubble. A computer on the same Wi-Fi drives her and updates the unit ([tools/remote/xh.py](tools/remote/xh.py)).
+- The firmware shows each girl's face on the unit (Xiaoman, Claude-chan, DeepSeek-chan), in landscape or portrait, composed from her layer set: every expression is a Qwen edit of her own picture, split into layers ([tools/face_bake](tools/face_bake)). She blinks and glances around by herself, and her agent chooses her expression and what she says in her speech bubble; a touch, a knock or being picked up reaches her agent in words. A computer on the same Wi-Fi can drive her instead, and updates the unit ([tools/remote/xh.py](tools/remote/xh.py)).
 
 Decisions are recorded as ADRs in [docs/developments_plans](docs/developments_plans/README.md).
 

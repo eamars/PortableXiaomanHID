@@ -11,7 +11,7 @@ board's largest layout). With no pictures, `calm` starts from her base picture (
 torso, nothing of her cut by the picture's top or sides: a cut shows on the screen as her picture cut off, and
 make_layers.py stops on one. Each state here is one edit of it that
 changes only her face. make_layers.py splits every seed into layers, and her layer set takes from each seed the parts
-that state changes, so the seeds must line up: each edit is moved back onto the calm picture (make_parts.align), and
+that state changes, so the seeds must line up: each edit is moved back onto the calm picture (image_service.align), and
 one that changed more than her face is asked again.
 
 `extend` makes her calm picture larger, for one that cuts her at its sides or has too little of her below her chin:
@@ -30,7 +30,7 @@ import pathlib
 import sys
 import time
 
-from make_parts import CHARACTERS, align, request, upload
+from image_service import CHARACTERS, align, request, upload
 
 SEED = 20261215
 TRIES = 3

@@ -215,7 +215,7 @@ class Board:
 class Design:
     def __init__(self, name, layout):
         import animation
-        import bake_board                                # here: it reads the reference character's files
+        import bake_board
         dip = animation.load(name)["blink"]["dip"]
         self.dip_down, self.dip_in = dip["down"], dip["in"]
         self.folder = CHARACTERS / name / "layers"

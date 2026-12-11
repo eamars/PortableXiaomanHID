@@ -1,19 +1,14 @@
-"""Bake one character's face for the board: her picture and every part, at the panel's pixels, in LVGL's formats.
+"""Bake one character's face for the board: her layer set at the panel's pixels, for each layout, into one file written
+to the board's `face` partition (idf.py flash does it when the file is there; the remote control's /face upload does it
+over Wi-Fi). The board composes her layers (main/ui/core/face_layers.c).
 
 For each layout of the screen (in landscape the face alone, or the face beside the speech bubble; in portrait one layout,
-the face high enough for the bubble to fit below it) it writes the base picture the size of the screen (RGB565), and each part's states (RGB565 with an 8-bit alpha). A part is cut to the rectangle where
-it differs from the base picture, so a state that only moves the irises is small, and the eyes open and the mouth's
-smile, which are the base picture itself, are empty. Everything goes into one file, written to the board's `face`
-partition (idf.py flash does it when the file is there; the remote control's /face upload does it over Wi-Fi).
-
-The layouts are the mockup's (tools/face_mockup/index.html, LAYOUT): where the face's centre is on the baked canvas
-and how large it is drawn on the panel.
+the face high enough for the bubble to fit below it): where the face's centre is on the canvas and how large it is
+drawn on the panel (LAYOUTS).
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\bake_board.py [name] [--preview]
-Writes tools/face_bake/board/<name>.bin; --preview also writes a PNG of each layout with every part's rectangle.
-
-The file, little-endian: "XFAC", version 2, the number of images (u32); then per image a 32-byte name ("<layout>/<region>/<state>"), x, y, w, h (u16 each, on the panel), format (u32: 0 RGB565,
-1 RGB565 then the A8 plane) and where its pixels start and how many bytes they are (u32 each). Pixels start on 4 bytes.
+Writes tools/face_bake/board/<name>.bin; --preview also draws her calm face on each layout into board/<name>_<layout>.png,
+and her touch map beside it.
 """
 
 import json
@@ -26,15 +21,17 @@ from PIL import Image, ImageDraw, ImageFilter
 
 import animation
 import touch_map
-from bake import CHARACTERS, FEATHER, REFERENCE, SCALE, STATES, eyes, part_mask, picture
 
 HERE = pathlib.Path(__file__).parent
 OUT = HERE / "board"
+CHARACTERS = HERE / "characters"
+# Where Xiaoman's eyes are on the canvas the layouts are measured on (the middle between them) and how far apart: every
+# girl is placed with her eyes there, at that size, before fit() moves her to keep her picture's cut sides off the panel
+EYES_AT, EYES_APART = (428.25, 386.0625), 192.75766035361602
 LANDSCAPE, PORTRAIT = (456, 280), (280, 456)              # the panel as LVGL sees it after rotation
 LAYOUTS = {"face": {"panel": LANDSCAPE, "cx": 450, "cy": 446, "s": .94},     # the mockup's layouts
            "talk": {"panel": LANDSCAPE, "cx": 352, "cy": 452, "s": .62},
            "portrait": {"panel": PORTRAIT, "cx": 450, "cy": 525, "s": .58}}
-DIFF = 6            # a part's pixel counts as changed when it differs from the base by more than this (of 255)
 FORMAT_RGB565, FORMAT_RGB565A8 = 0, 1
 
 
@@ -42,91 +39,6 @@ def rgb565(rgb):
     a = rgb.astype(np.uint16)
     return ((a[..., 0] >> 3) << 11) | ((a[..., 1] >> 2) << 5) | (a[..., 2] >> 3)
 
-
-def place(img, k, t, mode, size):
-    """The master picture scaled by k and moved by t, on a panel-sized picture."""
-    scaled = img.resize((round(img.width * k), round(img.height * k)), Image.LANCZOS)
-    panel = Image.new(mode, size, 0)
-    panel.paste(scaled, (round(t[0]), round(t[1])))
-    return panel
-
-
-def bake(name, preview):
-    reference = json.loads((CHARACTERS / REFERENCE / "face.json").read_text(encoding="utf-8"))
-    folder = CHARACTERS / name
-    face = json.loads((folder / "face.json").read_text(encoding="utf-8"))
-    base = Image.open(folder / "base.png").convert("RGB")
-    ref_mid, ref_dist = eyes(reference)
-    mid, dist = eyes(face)
-    f = SCALE * ref_dist / dist                          # master pixels to canvas pixels (bake.py)
-    off = ref_mid * SCALE - mid * f
-
-    # Every state's whole picture, in master pixels, and its part's mask, as bake.py makes them
-    pictures = {}
-    for region, box in face["regions"].items():
-        x0, y0, x1, y1 = box
-        for state in STATES[region]:
-            whole = picture(folder, face, base, region, state)
-            if whole is None:
-                print(f"{name}: no edit for {region} '{state}'")
-                continue
-            mask = Image.new("L", base.size, 0)
-            mask.paste(part_mask(base, whole, region, box, FEATHER * dist / ref_dist), (x0, y0))
-            pictures[(region, state)] = (whole, mask)
-
-    OUT.mkdir(parents=True, exist_ok=True)
-    images = []                                          # (name, x, y, w, h, format, bytes)
-    for layout, L in LAYOUTS.items():
-        k = f * L["s"]                                   # panel = master * k + t
-        size = L["panel"]
-        t = (off - np.array([L["cx"], L["cy"]])) * L["s"] + np.array(size) / 2
-        panel_base = np.asarray(place(base, k, t, "RGB", size))
-        images.append((f"{layout}/base", 0, 0, size[0], size[1], FORMAT_RGB565,
-                       rgb565(panel_base).astype("<u2").tobytes()))
-        sheet = Image.fromarray(panel_base).convert("RGB") if preview else None
-
-        for (region, state), (whole, mask) in pictures.items():
-            rgb = np.asarray(place(whole, k, t, "RGB", size)).astype(np.int16)
-            alpha = np.asarray(place(mask, k, t, "L", size))
-            change = np.abs(rgb - panel_base.astype(np.int16)).max(axis=2) * (alpha / 255.0)
-            ys, xs = np.nonzero(change > DIFF)
-            if len(xs) == 0:
-                continue
-            # The changed rectangle, a pixel wider, on even pixels (the flush redraws even-aligned areas anyway)
-            x0, y0 = max(0, (xs.min() - 1) & ~1), max(0, (ys.min() - 1) & ~1)
-            x1, y1 = min(size[0], (xs.max() + 3) & ~1), min(size[1], (ys.max() + 3) & ~1)
-            part = rgb[y0:y1, x0:x1].astype(np.uint8)
-            a = alpha[y0:y1, x0:x1]
-            images.append((f"{layout}/{region}/{state}", x0, y0, x1 - x0, y1 - y0, FORMAT_RGB565A8,
-                           rgb565(part).astype("<u2").tobytes() + a.astype(np.uint8).tobytes()))
-            if sheet is not None:
-                ImageDraw.Draw(sheet).rectangle((x0, y0, x1 - 1, y1 - 1), outline=(255, 0, 0))
-        if sheet is not None:
-            sheet.save(OUT / f"{name}_{layout}.png")
-
-    head = struct.pack("<4sII", b"XFAC", 2, len(images))
-    entry = struct.Struct("<32sHHHHIII")
-    at = len(head) + entry.size * len(images)
-    entries, blobs = [], []
-    for img_name, x, y, w, h, fmt, data in images:
-        at = (at + 3) & ~3
-        entries.append(entry.pack(img_name.encode(), x, y, w, h, fmt, at, len(data)))
-        blobs.append((at, data))
-        at += len(data)
-    out = bytearray(at)
-    out[:len(head)] = head
-    out[len(head):len(head) + entry.size * len(images)] = b"".join(entries)
-    for at, data in blobs:
-        out[at:at + len(data)] = data
-    path = OUT / f"{name}.bin"
-    path.write_bytes(out)
-    for layout in LAYOUTS:
-        n = [i for i in images if i[0].startswith(layout + "/")]
-        print(f"{name} {layout}: {len(n)} images, {sum(len(i[6]) for i in n) / 1024:.0f} KB")
-    print(f"{name}: {len(out) / 1024 / 1024:.2f} MB in {path}")
-
-
-# ---- A character with a layer set (make_layers.py): her layers, which the board composes -------------------------
 
 FORMAT_TEXT, FORMAT_RUNS = 2, 3
 # The composer's order of what it draws (face_layers.c, items_of), back to front, by the start of a layer's name
@@ -263,7 +175,7 @@ def fit(spec, folder, f, off, layouts):
 
 
 def eye_frame(spec):
-    """Where her eyes are on her layer set, as eyes() gives it for a face.json: the middle between them, their distance."""
+    """Where her eyes are on her layer set: the middle between them, their distance."""
     L = spec["layers"]
     (a0, a1, aw, ah), (b0, b1, bw, bh) = L["eyelash_calm_L"], L["eyelash_calm_R"]
     left, right = np.array([a0 + aw / 2, a1 + ah / 2]), np.array([b0 + bw / 2, b1 + bh / 2])
@@ -274,11 +186,9 @@ def placements(name, spec):
     """Where her layer set goes on each layout's panel: panel px = layer px * k + t; how far a full turn moves a layer
     of depth 1 (turn, panel px); how far past the panel's edges a layer is kept (margin)."""
     folder = CHARACTERS / name / "layers"
-    reference = json.loads((CHARACTERS / REFERENCE / "face.json").read_text(encoding="utf-8"))
-    ref_mid, ref_dist = eyes(reference)
     mid, dist = eye_frame(spec)
-    f = SCALE * ref_dist / dist                          # layer-set pixels to canvas pixels
-    off = ref_mid * SCALE - mid * f
+    f = EYES_APART / dist                                # layer-set pixels to canvas pixels
+    off = np.array(EYES_AT) - mid * f
     own = {}                                             # her size and place per orientation
     for panel in {L["panel"] for L in LAYOUTS.values()}:
         group = [L for L in LAYOUTS.values() if L["panel"] == panel]
@@ -491,8 +401,7 @@ def bake_layers(name, preview):
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    who = args[0] if args else REFERENCE
-    if (CHARACTERS / who / "layers" / "layers.json").exists():
-        bake_layers(who, "--preview" in sys.argv)
-    else:
-        bake(who, "--preview" in sys.argv)
+    who = args[0] if args else "xiaoman"
+    if not (CHARACTERS / who / "layers" / "layers.json").exists():
+        sys.exit(f"{who} has no layer set: make one (make_seeds.py, make_layers.py)")
+    bake_layers(who, "--preview" in sys.argv)
