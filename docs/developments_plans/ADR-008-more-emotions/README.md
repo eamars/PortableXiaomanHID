@@ -53,7 +53,7 @@ Each girl can show more of what she feels: anger, contempt, sulking at you, and 
 ## What we do
 
 1. **The emotions** (one shared list, each girl's own pictures):
-   - **New seeds:** angry, contempt, sultry, flushed, kiss (the third prompt, then the relative edit; its eyes, mouth and blush all from its seed), tease. Each is judged at the board's size before it is taken. (prompts in `make_seeds.py`, what each gives the set in `make_layers.py`). The lip bite is left out unless a new prompt draws it.
+   - **New seeds:** angry, contempt, sultry, flushed, kiss (the third prompt at seed 20261416, then the relative edit of it at seed 20261716, the try the owner picked for all three; its eyes, mouth and blush all from its seed), tease. Each is judged at the board's size before it is taken. (prompts in `make_seeds.py`, what each gives the set in `make_layers.py`). The lip bite is left out unless a new prompt draws it.
    - **Composed from layers, no seed:** sulk (不理你), with her head turned away and her chin up. It is held until she changes it, not a moment.
    - **In her animation** (`animation.json`): each new expression's head pose (angry a little down, contempt and sulk chin up and aside); kiss and tease are moments that settle into a smile.
    - A blushing state reuses shy's skin where the comparison shows its blush is close enough, and has its own skin (flushed's tears) where not.
