@@ -190,13 +190,10 @@ def eye_frame(spec):
     return (left + right) / 2, np.linalg.norm(right - left)
 
 
-def bake_layers(name, preview):
-    """Pack version 3: per layout, each layer at the panel's scale (RGB565 then A8), with its depth for the turn (the
-    board composes her picture for the move between layouts too); where her eyes are and how far a full turn
-    moves a layer (`<layout>/meta`); and her expressions as states of the layers (`expressions`). A layer may reach past
-    the panel's edge by what a turn can move it, so x and y are signed."""
+def placements(name, spec):
+    """Where her layer set goes on each layout's panel: panel px = layer px * k + t; how far a full turn moves a layer
+    of depth 1 (turn, panel px); how far past the panel's edges a layer is kept (margin)."""
     folder = CHARACTERS / name / "layers"
-    spec = json.loads((folder / "layers.json").read_text(encoding="utf-8"))
     reference = json.loads((CHARACTERS / REFERENCE / "face.json").read_text(encoding="utf-8"))
     ref_mid, ref_dist = eyes(reference)
     mid, dist = eye_frame(spec)
@@ -206,6 +203,24 @@ def bake_layers(name, preview):
     for panel in {L["panel"] for L in LAYOUTS.values()}:
         group = [L for L in LAYOUTS.values() if L["panel"] == panel]
         own[panel] = fit(spec, folder, f, off, group)
+    out = {}
+    for layout, L in LAYOUTS.items():
+        f_, off_ = own[L["panel"]]
+        k = f_ * L["s"]
+        t = (off_ - np.array([L["cx"], L["cy"]])) * L["s"] + np.array(L["panel"]) / 2
+        turn = spec["turn_px"] * k
+        out[layout] = {"panel": L["panel"], "k": k, "t": t, "turn": turn, "margin": int(np.ceil(turn)) + 2}
+    return out
+
+
+def bake_layers(name, preview):
+    """Pack version 3: per layout, each layer at the panel's scale (RGB565 then A8), with its depth for the turn (the
+    board composes her picture for the move between layouts too); where her eyes are and how far a full turn
+    moves a layer (`<layout>/meta`); and her expressions as states of the layers (`expressions`). A layer may reach past
+    the panel's edge by what a turn can move it, so x and y are signed."""
+    folder = CHARACTERS / name / "layers"
+    spec = json.loads((folder / "layers.json").read_text(encoding="utf-8"))
+    place = placements(name, spec)
     depth_of = lambda key: spec["depth"].get(next((p for p in sorted(spec["depth"], key=len, reverse=True)
                                                    if key == p or key.startswith(p + "_")), ""), 0)
     order = {p: i for i, p in enumerate(spec["order"])}
@@ -214,11 +229,7 @@ def bake_layers(name, preview):
     images = []                                          # (name, x, y, w, h, format, depth, bytes)
     for layout, L in LAYOUTS.items():
         size = L["panel"]
-        f_, off_ = own[size]
-        k = f_ * L["s"]
-        t = (off_ - np.array([L["cx"], L["cy"]])) * L["s"] + np.array(size) / 2
-        turn = spec["turn_px"] * k
-        margin = int(np.ceil(turn)) + 2
+        k, t, turn, margin = (place[layout][q] for q in ("k", "t", "turn", "margin"))
         scaled = {}                                      # key: (x, y, RGBA) at the panel's scale, cut to the panel
         for key, (x, y, w, h) in spec["layers"].items():
             img = Image.open(folder / f"{key}.png").convert("RGBA")

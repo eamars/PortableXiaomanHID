@@ -1,6 +1,6 @@
 # ADR-007: Her face, from her pictures to the board, in stages
 
-**Status: Draft** (2026-12-11), for the owner to approve. Follows [ADR-006](../ADR-006-expression-transitions/README.md), whose last step this draft is, and takes up two ideas parked in ADR-001 (her pack filling the partition; a head turn composing at 13 to 15 frames a second).
+**Status: Open** (2026-12-11), approved by the owner. Proven on DeepSeek-chan first, end to end; the other girls follow once it works. Follows [ADR-006](../ADR-006-expression-transitions/README.md), whose last step drafted it, and takes up two ideas parked in ADR-001 (her pack filling the partition; a head turn composing at 13 to 15 frames a second).
 
 ## What we want
 
@@ -20,6 +20,7 @@ The design (stages 1 to 3) stays whole. Optimizing is a stage of its own, after 
 - The workflow: "Seed image with qwen image etc → dissection with see-through → build animation like live2d → optimize, simplify and combine assets → load to the embedded devices."
 - "Most importantly the optimization should not run in the design stage, so all assets, and assembled animation can be compared with the optimized ones, so you can make sure the optimization doesn't degrade the quality."
 - "This runs on the basis that only finite combination is pre-rendered, so the ESP32 won't need to support all combinations on the fly. State machines, agent abstraction commands should be compiled on the host, before loading to the device."
+- On approving it: "I want the workflow to be proven work first before working on other girls."
 
 ## What we know (2026-12-11)
 
@@ -85,15 +86,15 @@ The design (stages 1 to 3) stays whole. Optimizing is a stage of its own, after 
 - **Pre-rendering whole frames:** 255 KB each.
 - **Deriving the talk layout from the face layout on the board:** scaling every frame costs time, and trimming the stored pictures frees more flash than dropping a layout would.
 
-**The order of work:**
-1. The design's renderer, the copy of the board's composer, and the comparison, run on today's packs: the baseline.
+**The order of work,** on DeepSeek-chan alone until step 4:
+1. The design's renderer, the copy of the board's composer, and the comparison, run on her pack as it is today: the baseline.
 2. Her animation as data, compiled into the pack. The board reads it, and she looks and moves as now (recorded on the unit, before and after).
 3. Each optimization in turn, with its bytes, the board's compose time and the comparison.
-4. Both characters on the unit from the new packs.
+4. She runs on the unit from the pipeline's pack, and the owner judges her. Then Claude-chan goes through the same pipeline, unchanged.
 
 ## How the unit shows it works
 
-- Both characters run on the unit from packs the pipeline made. Each pack comes with a comparison report: every state and transition frame within the baseline.
+- DeepSeek-chan, then Claude-chan, run on the unit from packs the pipeline made. Each pack comes with a comparison report: every state and transition frame within the baseline.
 - Her flash use and her compose times (the log's `compose_mean_ms` and `compose_max_ms`, a whole frame, a head turn), before and after.
 - She looks and moves as before, recorded on the unit, design and pack side by side. The owner judges on the unit.
-- Closed when both characters run from the pipeline's packs and the owner has judged them.
+- Closed when both run from the pipeline's packs and the owner has judged them.

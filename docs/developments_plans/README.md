@@ -14,7 +14,7 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-004](ADR-004-her-body/README.md) | Her body and her moods: motion, knocks, sleep, and feelings that fade | Built | |
 | [ADR-005](ADR-005-body-events/README.md) | What happens to her body reaches her as it happens | Built | |
 | [ADR-006](ADR-006-expression-transitions/README.md) | Her face moves from one expression to the next | Built | |
-| [ADR-007](ADR-007-face-pipeline/README.md) | Her face, from her pictures to the board, in stages | Draft | All of it |
+| [ADR-007](ADR-007-face-pipeline/README.md) | Her face, from her pictures to the board, in stages | Open | All of it: DeepSeek-chan first, then Claude-chan |
 
 ## Parked
 
