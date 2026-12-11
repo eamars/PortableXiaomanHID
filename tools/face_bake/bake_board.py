@@ -143,8 +143,8 @@ def cut_edges(spec, folder):
 
 def fit(spec, folder, f, off, layouts):
     """Her own size and place for one orientation's layouts (they share it: the board moves between them by the layouts'
-    own numbers): her eyes where Xiaoman's are (f, off), made smaller if her head is wider than a layout's panel (then
-    her head centred), and larger and moved where a cut side of her picture would show. Where, made smaller, her eyes'
+    own numbers): her eyes where Xiaoman's are (f, off), made smaller if her head is wider than a layout's panel (her
+    eyes kept where they are: her head's widest things may be on one side only, as Claude-chan's flower), and larger and moved where a cut side of her picture would show. Where, made smaller, her eyes'
     place would leave a band above her head in the layout that shows the most of her, she is placed by her head
     instead: its top HEAD_ROOM below that layout's top (a closer layout crops it), and made larger, her head's sides
     cropped, until her picture reaches past the panel wherever it is cut. Returns f and off, for
@@ -175,9 +175,7 @@ def fit(spec, folder, f, off, layouts):
         if not (lo <= hi).all():
             g *= 1.01                                    # her picture too small to hide its cut sides: larger
             continue
-        off = eyes - mid * g
-        if g < f:
-            off[0] = widest["cx"] - (hx0 + hx1) / 2 * g  # her head in the middle of the panel
+        off = eyes - mid * g                             # her eyes where Xiaoman's are, also across when made smaller
         off = np.minimum(np.maximum(off, lo), hi)
         # Where the top of her head is in the layout that shows the most of her (panel y = (y * g + off - cy) * s + h / 2)
         head_top = (top * g + off[1] - most["cy"]) * most["s"] + most["panel"][1] / 2
