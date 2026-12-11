@@ -33,11 +33,13 @@ Each girl can show more of what she feels: anger, contempt, sulking at you, and 
 | sultry: half-lidded, parted smile, light blush | works | works | works |
 | flushed: deep blush, moist eyes, open breathless mouth | works (tears) | works | works (tears) |
 | lip bite | fails: a grimace | fails | fails |
-| kiss: eyes shut, puckered lips | works | works | works |
+| kiss, first prompt: eyes shut, puckered lips | strange | strange | strange |
+| kiss, second prompt: a small "3" pucker in her line art, eyes gently closed, light blush | works | works | works, small |
 | tease: a wink and her tongue out | works | works | works |
 
 - Every edit stayed on her face (2–4% of the picture for Xiaoman, 6–10% for the others, as their earlier seeds).
 - The lip bite fails on all three, so the prompt is at fault, not the girl.
+- The first kiss looked strange on all three (the owner): Qwen drew the lips as small glossy, shaded ones, a sticker on her line-drawn face, under the smiling arcs of her happy eyes, so she was smiling and pouting at once. Asked for a "3"-shaped pucker in the same line art as her other mouths, no gloss, eyes gently closed, it draws her own kind of mouth (`logs/emotion_probe/kiss_reprobe.png`). Shrunk to the board's size (her face about 126 px wide), it reads as a kiss on Xiaoman and Claude-chan; on DeepSeek-chan the pucker is a couple of pixels, and her blush is what makes it read as a kiss, not sleep (`logs/emotion_probe/kiss_board_scale.png`).
 
 **What it costs in her pack**, measured from each state in the current packs (all three layouts together):
 - A state with eyes, brows and a mouth of its own: 90–130 KB. Shut eyes or a mouth only: 10–50 KB. A skin of its own (a blush, like shy's): about 300 KB.
@@ -46,7 +48,7 @@ Each girl can show more of what she feels: anger, contempt, sulking at you, and 
 ## What we do
 
 1. **The emotions** (one shared list, each girl's own pictures):
-   - **New seeds:** angry, contempt, sultry, flushed, kiss, tease (prompts in `make_seeds.py`, what each gives the set in `make_layers.py`). The lip bite is left out unless a new prompt draws it.
+   - **New seeds:** angry, contempt, sultry, flushed, kiss (the second prompt; its eyes, mouth and blush all from its seed), tease (prompts in `make_seeds.py`, what each gives the set in `make_layers.py`). The lip bite is left out unless a new prompt draws it.
    - **Composed from layers, no seed:** sulk (不理你), with her head turned away and her chin up. It is held until she changes it, not a moment.
    - **In her animation** (`animation.json`): each new expression's head pose (angry a little down, contempt and sulk chin up and aside); kiss and tease are moments that settle into a smile.
    - A blushing state reuses shy's skin where the comparison shows its blush is close enough, and has its own skin (flushed's tears) where not.
