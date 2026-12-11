@@ -87,3 +87,7 @@ Xiaoman had only her sprite face. She now has a layer set, made by the same step
 | The pipeline | 2.67 MB | 0.42 / 0.84 / 0.86% | 1.19 / 1.62 / 1.59% | 0.59 / 1.19 / 0.97% | 11.1 / 29 ms |
 
 - On the unit (firmware 5cba1570e2ab14ef, her pack): 290 images and her animation read; all 12 expressions match `Board` to the pixel.
+
+## 2026-12-11: Closed
+
+The owner approved ADR-008 and moved on to it. All three girls run through the pipeline, each matching her pack on the unit to the pixel. One flaw of the pipeline's input, not of its steps, goes to ADR-008: Claude-chan's picture was drawn nearly full length, so her face there is 215 px wide (Xiaoman's 402, DeepSeek-chan's 622) and the landscape face layout shows it enlarged 1.4×.

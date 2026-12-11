@@ -1,6 +1,6 @@
 # ADR-007: Her face, from her pictures to the board, in stages
 
-**Status: Open** (2026-12-11), approved by the owner. Proven on DeepSeek-chan first, end to end; the other girls follow once it works. Follows [ADR-006](../ADR-006-expression-transitions/README.md), whose last step drafted it, and takes up two ideas parked in ADR-001 (her pack filling the partition; a head turn composing at 13 to 15 frames a second).
+**Status: Closed** (2026-12-11). The owner approved ADR-008 and started it; their judging of the three girls on the unit goes on there, with Claude-chan drawn again closer up (ADR-008). Was approved by the owner on 2026-12-11. Proven on DeepSeek-chan first, end to end; the other girls follow once it works. Follows [ADR-006](../ADR-006-expression-transitions/README.md), whose last step drafted it, and takes up two ideas parked in ADR-001 (her pack filling the partition; a head turn composing at 13 to 15 frames a second).
 
 ## What we want
 

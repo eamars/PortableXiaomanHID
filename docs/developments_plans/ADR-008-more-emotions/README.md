@@ -1,10 +1,10 @@
 # ADR-008: More emotions for every girl, and every event as something she feels
 
-**Status: Draft** (2026-12-11), for the owner to approve. Starts once ADR-007 is closed (one ADR open at a time). Builds on ADR-007's pipeline (new seeds and new lines of her animation) and on ADR-005's events (a touch reaches her as a knock does, and nothing reaches her face but through her).
+**Status: Open** (2026-12-11), approved by the owner. Builds on ADR-007's pipeline (new seeds and new lines of her animation) and on ADR-005's events (a touch reaches her as a knock does, and nothing reaches her face but through her).
 
 ## What we want
 
-Each girl can show more of what she feels: anger, contempt, sulking at you, and some flirtatious and erotic faces, not only the eleven she has (neutral, smile, happy, laugh, wink, shy, surprised, thinking, sad, pout, sleepy). The same emotions for Xiaoman, Claude-chan and DeepSeek-chan, each drawn in her own picture's style.
+Each girl can show more of what she feels: anger, disgust, sulking at you, and some flirtatious and erotic faces, not only the eleven she has (neutral, smile, happy, laugh, wink, shy, surprised, thinking, sad, pout, sleepy). The same emotions for Xiaoman, Claude-chan and DeepSeek-chan, each drawn in her own picture's style.
 
 What the board does by itself is what a body does without a thought (blinking, glancing about, her bangs swinging, the screen staying upright); whatever needs a thought is her agent's. What happens to her (a touch on her screen, a knock, a shake, being picked up, being lifted from her sleep) is something she answers as she chooses, never a reflex of the face. She is told in words what happened, for a touch where on her and how (a tap on her nose, a stroke down her hair), and her face shows what she makes of it.
 
@@ -16,6 +16,8 @@ The controls her agent has (her expression, where she looks, what she says) and 
 - "I want you to decouple the touch event. The touch event shall be considered as an input event to the agent, not to be responded at real time to the UI. And the touch shall be translated to AI readable text, not a coordinate or such, like a specific location being touched so the agent don't need to perform transform etc."
 - "I don't want any direct event to control the UI. Like the pickup event should still be input as a agent input."
 - "any reaction that is not controlled by people's mind (for example blink) belongs to the UI, and anything that requires human to 'think', goes to the agent. And the agent will have the interface to control the UI just like what we are using today. And I want the external agent control interface just like today to expose those controls in case the agent is not running, or the same service is repurposed as the HID for the dedicated agent, like you."
+- On 嫌弃 (disgust): the first contempt face was not striking enough ("嫌弃脸不够带感"); learn from the look of the girls in 嫌な顔されながらおパンツ見せてもらいたい. Its reference picture is for us to look at only, not fed to Qwen; only her face is taken, the series' framing is not.
+- On Claude-chan: her picture was drawn nearly full length, Xiaoman's and DeepSeek-chan's head and shoulders; the board shows almost only her upper body, so redraw hers for finer detail.
 - From ADR-007: the pipeline is proven first and the girls follow it unchanged; states and commands are compiled on the computer, not worked out on the board.
 
 ## What we know (2026-12-11)
@@ -39,6 +41,8 @@ The controls her agent has (her expression, where she looks, what she says) and 
 | contempt (鄙视): half-lidded, one brow up, a smirk | works, subtle | works | works |
 | sultry: half-lidded, parted smile, light blush | works | works | works |
 | flushed: deep blush, moist eyes, open breathless mouth | works (tears) | works | works (tears) |
+| disgust (嫌弃), from the owner's reference in words: eyes narrowed in a squint looking down at you, a red blush across cheeks and nose, clenched teeth, mouth corners down | works, but brows as angry's | works, but brows as angry's | works, but brows as angry's |
+| disgust edited: "eyebrows much less slanted, only slightly knitted; blush a little lighter" | works | works | works |
 | lip bite | fails: a grimace | fails | fails |
 | kiss, first prompt: eyes shut, puckered lips | strange | strange | strange |
 | kiss, second prompt: a small "3" pucker in her line art, eyes gently closed, light blush | too small | too small | too small |
@@ -68,16 +72,19 @@ The controls her agent has (her expression, where she looks, what she says) and 
 
 **Where on her a touch is, in words** (`logs/touch_map_probe.png`): from her design layers, each spot of the screen is the part drawn on top there at rest, and her face skin is divided by its features (forehead above her brows; her cheeks beside her nose, down to her mouth; her chin below it). Probed in portrait on all three, the screen reads as forehead, her left or right eye and eyebrow, cheeks, nose, lips, chin, ears, bangs, hair, headdress, neck, chest, shoulders, and beside her. Her left is the viewer's right. Two faults to fix in the build: the edges of her nose and lips have gaps that read as "beside her", and the chest and shoulders are split by a straight line, not her clothes.
 
+**Claude-chan's picture** (its LoRA job, `logs/see_through/claude/lora/job0.json`): drawn on a tall canvas (960 × 1472) with "standing straight, arms at sides", her LoRA drew her nearly full length though asked for her upper body. Her face is 215 px wide in her seed against Xiaoman's 402 and DeepSeek-chan's 622, and the landscape face layout shows it 306 px wide: enlarged 1.4×, where the others are shrunk. With her face small in the picture, Qwen's edits of her also changed more of it (12–18%, against 3–10% for the others).
+
 **What it costs in her pack**, measured from each state in the current packs (all three layouts together):
 - A state with eyes, brows and a mouth of its own: 90–130 KB. Shut eyes or a mouth only: 10–50 KB. A skin of its own (a blush, like shy's): about 300 KB.
 - Claude-chan's pack, the largest, is 3.36 MB in a 5.11 MB partition: about 1.75 MB free. The six new seeds above would take about 1.1 MB at most; less where a blush can reuse shy's skin. Composing costs the same: a frame draws the same number of layers whatever the state.
 
 ## What we do
 
+0. **Claude-chan drawn closer:** her LoRA route again, on a square canvas, head and shoulders; a few candidates for the owner to pick from; Qwen straightens the one picked into her calm picture, as before. Every seed of hers, the old states and the new, is made again from it.
 1. **The emotions** (one shared list, each girl's own pictures):
-   - **New seeds:** angry, contempt, sultry, flushed, kiss (the third prompt at seed 20261416, then the relative edit of it at seed 20261716, the try the owner picked for all three; its eyes, mouth and blush all from its seed), tease. Each is judged at the board's size before it is taken. (prompts in `make_seeds.py`, what each gives the set in `make_layers.py`). The lip bite is left out unless a new prompt draws it.
+   - **New seeds:** angry, disgust (the reference in words at seed 20261816, then the softer edit of it at seed 20261916, the try the owner picked for all three), sultry, flushed, kiss (the third prompt at seed 20261416, then the relative edit of it at seed 20261716, the try the owner picked for all three; its eyes, mouth and blush all from its seed), tease. Each is judged at the board's size before it is taken. (prompts in `make_seeds.py`, what each gives the set in `make_layers.py`). The lip bite is left out unless a new prompt draws it.
    - **Composed from layers, no seed:** sulk (不理你), with her head turned away and her chin up. It is held until she changes it, not a moment.
-   - **In her animation** (`animation.json`): each new expression's head pose (angry a little down, contempt and sulk chin up and aside); kiss and tease are moments that settle into a smile.
+   - **In her animation** (`animation.json`): each new expression's head pose (angry a little down; disgust chin up, so she looks down at you; sulk chin up and aside); kiss and tease are moments that settle into a smile.
    - A blushing state reuses shy's skin where the comparison shows its blush is close enough, and has its own skin (flushed's tears) where not.
 2. **Her list of faces from her pack.** The face tool's list and a line on when to show each come from her compiled animation, not from the harness's code. On the unit, the harness reads them from her pack at start (the tool's bytes stay fixed for one pack, so its cache holds); on the computer, from the compiled animation. The character files stop naming faces. Her "agitated" mood rests on angry, not pout.
 3. **Touch as something she feels:**
