@@ -235,10 +235,15 @@ def bake_layers(name, preview):
         for key, (x, y, w, h) in spec["layers"].items():
             img = Image.open(folder / f"{key}.png").convert("RGBA")
             x0, y0 = x * k + t[0], y * k + t[1]
-            # Scaled on its own pixel grid: its place rounded to whole panel pixels first, so layers keep lining up
+            # Resampled onto the panel's own pixel grid at its exact place and size: the whole panel pixels it covers,
+            # each from the part of the layer under it (the layer padded so the edges sample nothing)
             px, py = int(np.floor(x0)), int(np.floor(y0))
             sw, sh = int(np.ceil(x0 + w * k)) - px, int(np.ceil(y0 + h * k)) - py
-            a = np.asarray(img.resize((sw, sh), Image.LANCZOS))
+            pad = int(np.ceil(1 / k)) + 2
+            padded = Image.new("RGBA", (w + 2 * pad, h + 2 * pad), (0, 0, 0, 0))
+            padded.paste(img, (pad, pad))
+            box = ((px - x0) / k + pad, (py - y0) / k + pad, (px + sw - x0) / k + pad, (py + sh - y0) / k + pad)
+            a = np.asarray(padded.resize((sw, sh), Image.LANCZOS, box=box))
             cx0, cy0 = max(px, -margin), max(py, -margin)
             cx1, cy1 = min(px + sw, size[0] + margin), min(py + sh, size[1] + margin)
             if cx1 > cx0 and cy1 > cy0:

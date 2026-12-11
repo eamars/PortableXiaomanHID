@@ -38,3 +38,14 @@
 - Her pack differs from step 1's only by the `animation` text.
 - **On the unit** (firmware ab6d32d4c4242fdd, her new pack): it logs her animation read from the pack (blinks of 3 and 5 lids, 4 looks, 6 talking mouths, 5 moments). All 12 expressions match `Board` to the pixel, and one grab that caught a blink matched `Board`'s half-shut lids with the dip, also to the pixel. Recorded before and after with the same script (`logs/anim_step2.gif`): her look, her talking (17 and 19 mouth changes in 2.5 s, chosen at random both times), the wink settling into a smile, thinking.
 - `check_board.py` grabbed the screen a second time 200 ms later to tell a settled face from a blink; a wink turns into a smile by then, so every try failed and the last one caught a blink. It now grabs again 80 ms later: longer than a blink holds any lids, sooner than the wink's 700 ms.
+
+## 2026-12-11: step 3, the optimizations, one at a time
+
+Each is measured three ways: the pack's size, `compare.py` against the baseline (share of pixels clearly different, mean of the frames), and composing on the unit under one fixed workload (`tools/face_bake/bench_board.py`: 40 s of her looks and expressions in real time, from the board's own composing log; `logs/bench_board.jsonl`). The baseline on the unit: 9.2–9.4 ms a frame on average, 33 ms the longest, two runs.
+
+| | Pack | Portrait rest / look / change | Face rest / look / change | Talk rest / look / change | Compose mean / max |
+|---|---|---|---|---|---|
+| Baseline (step 2) | 2.64 MB | 6.5 / 9.5 / 5.9% | 5.4 / 7.7 / 5.6% | 4.5 / 6.1 / 4.1% | 9.3 / 33 ms |
+| Exact placement | 2.63 MB | 3.7 / 7.9 / 2.8% | 2.5 / 4.8 / 2.5% | 2.3 / 4.7 / 2.0% | 9.3 / 31 ms |
+
+- **Exact placement.** The bake put each layer at a whole pixel and stretched it to the next. It now resamples each layer onto the panel's pixel grid at its exact place and size (the layer padded, so its edges sample nothing). The share of her pixels that differ from her design halves; nothing else changes.
