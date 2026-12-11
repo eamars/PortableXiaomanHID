@@ -1,14 +1,17 @@
-# ADR-008: More emotions, for every girl
+# ADR-008: More emotions for every girl, and touch as something she feels
 
-**Status: Draft** (2026-12-11), for the owner to approve. Starts once ADR-007 is closed (one ADR open at a time). Builds on ADR-007's pipeline: no new engine, new seeds and new lines of her animation.
+**Status: Draft** (2026-12-11), for the owner to approve. Starts once ADR-007 is closed (one ADR open at a time). Builds on ADR-007's pipeline (new seeds and new lines of her animation) and on ADR-005's events (a touch reaches her as a knock does).
 
 ## What we want
 
 Each girl can show more of what she feels: anger, contempt, sulking at you, and some flirtatious and erotic faces, not only the eleven she has (neutral, smile, happy, laugh, wink, shy, surprised, thinking, sad, pout, sleepy). The same emotions for Xiaoman, Claude-chan and DeepSeek-chan, each drawn in her own picture's style.
 
+A touch on her screen is something that happens to her, which she answers as she chooses, not a reflex of the face: she is told, in words, where on her she was touched and how (a tap on her nose, a stroke down her hair), and her face shows what she makes of it.
+
 ## The owner's direction (2026-12-11)
 
 - "consider if you need to add more emotions and how. For example, 鄙视，生气，不理你 etc. Some erotic emotions are also welcome. Not only Xiaoman, but all girls."
+- "I want you to decouple the touch event. The touch event shall be considered as an input event to the agent, not to be responded at real time to the UI. And the touch shall be translated to AI readable text, not a coordinate or such, like a specific location being touched so the agent don't need to perform transform etc."
 - From ADR-007: the pipeline is proven first and the girls follow it unchanged; states and commands are compiled on the computer, not worked out on the board.
 
 ## What we know (2026-12-11)
@@ -46,6 +49,14 @@ Each girl can show more of what she feels: anger, contempt, sulking at you, and 
 - The third kiss's lips stood out too much and looked aggressive (the owner). Asked from her seed for a small, faint pucker, Qwen drew it too small again: it jumps between extremes and does not follow a size given as a share of her face. Asked instead to change the large kiss relatively ("a third smaller, much paler, matte"), it lands between them (`logs/emotion_probe/kiss_try5.png`).
 - The lesson for every new face: at the board's size her face is about 126 px wide, so a feature must be judged there, not on the seed. A text-to-image reference shows what the expression should look like; her own seed and a description of it keep her style; a feature that comes out too strong is toned down by a second, relative edit of that seed, not by a new description.
 
+**Touch today** (`face_view.c`, `her.c`):
+- The face answers a touch by itself, at once: a finger down, she looks toward it; a tap, she is happy (laughing one time in three); three quick taps are a pat, and she is shy. Her agent decides none of it.
+- Her agent hears of touches only as counts, added to her next turn when someone sends her a message: "Since your last message, someone touched your screen: 2 taps and 1 pat; the last one just now." A touch never starts her turn by itself, and nothing says where it was.
+- Her body's events already take the path a touch needs (ADR-005): an event marks her inbox, she waits 3 s for what follows, and the turn starts with one line in words ("[device] Something happened to the device you live on: at 01:31 you were picked up off the table").
+- A knock, a shake, being picked up still make her face react by itself at once (`body.c`: surprised, dizzy). A touch does not wake her (her sleep follows how the unit is held).
+
+**Where on her a touch is, in words** (`logs/touch_map_probe.png`): from her design layers, each spot of the screen is the part drawn on top there at rest, and her face skin is divided by its features (forehead above her brows; her cheeks beside her nose, down to her mouth; her chin below it). Probed in portrait on all three, the screen reads as forehead, her left or right eye and eyebrow, cheeks, nose, lips, chin, ears, bangs, hair, headdress, neck, chest, shoulders, and beside her. Her left is the viewer's right. Two faults to fix in the build: the edges of her nose and lips have gaps that read as "beside her", and the chest and shoulders are split by a straight line, not her clothes.
+
 **What it costs in her pack**, measured from each state in the current packs (all three layouts together):
 - A state with eyes, brows and a mouth of its own: 90–130 KB. Shut eyes or a mouth only: 10–50 KB. A skin of its own (a blush, like shy's): about 300 KB.
 - Claude-chan's pack, the largest, is 3.36 MB in a 5.11 MB partition: about 1.75 MB free. The six new seeds above would take about 1.1 MB at most; less where a blush can reuse shy's skin. Composing costs the same: a frame draws the same number of layers whatever the state.
@@ -58,11 +69,20 @@ Each girl can show more of what she feels: anger, contempt, sulking at you, and 
    - **In her animation** (`animation.json`): each new expression's head pose (angry a little down, contempt and sulk chin up and aside); kiss and tease are moments that settle into a smile.
    - A blushing state reuses shy's skin where the comparison shows its blush is close enough, and has its own skin (flushed's tears) where not.
 2. **Her list of faces from her pack.** The face tool's list and a line on when to show each come from her compiled animation, not from the harness's code. On the unit, the harness reads them from her pack at start (the tool's bytes stay fixed for one pack, so its cache holds); on the computer, from the compiled animation. The character files stop naming faces. Her "agitated" mood rests on angry, not pout.
-3. **Each girl through the pipeline:** her seeds, the split, the bake, `compare.py` against her design, `check_board.py` on the unit, her recording.
+3. **Touch as something she feels:**
+   - **Her touch map, compiled on the computer** (`bake_board.py`, from her design layers, as the probe): for each layout, the part of her at each spot of the screen, at half the panel's resolution, and the part's name in words ("your left cheek", "your hair"). Into her pack, so the board needs no knowledge of her parts; about 15 KB a girl.
+   - **The board turns a touch into words** (`face_view.c`): a tap; taps again in a moment on the same part ("tapped your head three times"); a stroke, a finger moving across her, from where to where ("stroked your hair, from the top of your head down to your left shoulder"); a hold, and how long. Her head's small turn is left out: the map is her face at rest.
+   - **It reaches her as an event** (`her.c`, ADR-005's path): one line in her turn, "[device] Someone touched you: at 14:02 you were stroked …; at 14:02 your nose was tapped twice." Touches gather until 3 s after the last one. The counts in her next message's note go.
+   - **The face no longer answers a touch by itself:** no look toward the finger, no happy, laugh or shy. Her face shows "thinking" while her turn runs, as for any message, then what she chooses, or nothing (stay silent).
+4. **Each girl through the pipeline:** her seeds, the split, the bake, `compare.py` against her design, `check_board.py` on the unit, her recording.
 
-**Not in this ADR:** a feeling kind for desire, so her mood could rest on a sultry face. That changes how she behaves, not only what her face can show; it comes back if the owner wants it once she has the faces.
+**Not in this ADR:**
+- A knock, a shake, being picked up keep their reflex on her face (surprised, dizzy) as well as reaching her as events: a start at a knock is faster than thought. It comes back if the owner wants those decoupled too.
+- A feeling kind for desire, so her mood could rest on a sultry face. That changes how she behaves, not only what her face can show; it comes back if the owner wants it once she has the faces.
 
 ## How the unit shows it works
+
+- A touch on her nose, a stroke down her hair, three taps on her head each reach her as a line saying where and how (her chat log shows it), and her face changes only when she answers. The time from the finger to her face is measured on the unit (her turn on the local engine; not measured before).
 
 - Each girl's new faces, on the unit, match her pack as the board's copy draws them, pixel for pixel (`check_board.py`); `compare.py` keeps her within about 1% of her design.
 - Asked in chat to be angry, sulk, or flirt, she shows the face, and the owner judges how each looks on each girl.
@@ -70,4 +90,5 @@ Each girl can show more of what she feels: anger, contempt, sulking at you, and 
 ## Decisions for the owner
 
 - **Which emotions.** Recommended: the six seeds that worked and the sulk. Cost of more: another 90–300 KB a face per girl, and a probe first.
+- **Touch has no reflex left** (step 3). Recommended, as the owner directs. Its cost: her face answers a touch only after her turn starts (3 s of gathering, then the engine's time to her face), where today it answers at once; while the computer's engine is off, a touch shows nothing.
 - **Her list of faces from her pack** (step 2). Recommended: one list, made once, cannot drift from what her pack holds. Cost of keeping it in the harness's code: every new face is a firmware change and two character files, and a list that names a face her pack lacks fails only when she uses it.
