@@ -47,7 +47,7 @@ static const band_t BANDS[] = {
     {"excited", "You are very excited right now; it is natural that it shows.", "smile", 25, 1e9, 55, false},
     {"happy", "You are in a happy mood.", "smile", 25, 1e9, -1, false},
     {"fine", "", "neutral", 8, 1e9, -1, true},
-    {"agitated", "You feel agitated right now; your words may come out sharp.", "pout", -1e9, -25, 55, false},
+    {"agitated", "You feel agitated right now; your words may come out sharp.", "angry", -1e9, -25, 55, false},
     {"low", "You are feeling low; you don't have to act as if nothing is wrong.", "sad", -1e9, -25, -1, false},
     {"a bit down", "You feel a bit down; you don't have to force cheer.", "sad", -1e9, -8, -1, false},
     {"calm", "", "neutral", -1e9, 1e9, -1, true},

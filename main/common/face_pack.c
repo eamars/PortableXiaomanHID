@@ -15,7 +15,7 @@
 #define FACE_PACK_MAGIC "XFAC"
 #define FACE_PACK_VERSION 3
 #define FACE_PACK_NAME_LEN 32
-#define FACE_PACK_MAX_IMAGES 512
+#define FACE_PACK_MAX_IMAGES 1024
 
 // FORMAT_RUNS: each row's runs of stored pixels (tools/face_bake/bake_board.py, encode_runs), after a table of where each
 // row's runs start (h + 1 offsets from the image's start)

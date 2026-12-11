@@ -5,19 +5,27 @@
   "neutral": {"eyeL": "calm", "eyeR": "calm", "brows": "calm", "mouth": "calm", "face": "calm", "glances": true, "when": "at rest, calm"},
   "happy": {"eyeL": "happy", "eyeR": "happy", "brows": "happy", "mouth": "happy", "face": "calm", "turn": [0, -0.3], "when": "pleased, a happy smile with your eyes closed"},
   "laugh": {"eyeL": "laugh", "eyeR": "laugh", "brows": "laugh", "mouth": "laugh", "face": "calm", "turn": [0, -0.3], "when": "something is funny"},
-  "wink": {"eyeL": "calm", "eyeR": "happy", "brows": "calm", "mouth": "happy", "face": "calm", "when": "playful, teasing"},
+  "wink": {"eyeL": "calm", "eyeR": "happy", "brows": "calm", "mouth": "happy", "face": "calm", "when": "playful, a cheeky wink"},
   "shy": {"eyeL": "shy", "eyeR": "shy", "brows": "shy", "mouth": "shy", "face": "shy", "turn": [-0.4, 0.7], "when": "embarrassed or flattered, blushing"},
   "surprised": {"eyeL": "surprised", "eyeR": "surprised", "brows": "surprised", "mouth": "surprised", "face": "calm", "turn": [0, -0.5], "when": "startled or amazed"},
   "thinking": {"eyeL": "thinking", "eyeR": "thinking", "brows": "thinking", "mouth": "thinking", "face": "calm", "turn": [0.6, -0.7], "when": "working something out"},
   "sad": {"eyeL": "sad", "eyeR": "sad", "brows": "sad", "mouth": "sad", "face": "calm", "turn": [0, 0.8], "when": "hurt or let down"},
-  "pout": {"eyeL": "pout", "eyeR": "pout", "brows": "pout", "mouth": "pout", "face": "calm", "turn": [0.4, 0], "when": "sulky, a little cross"},
+  "pout": {"eyeL": "pout", "eyeR": "pout", "brows": "pout", "mouth": "pout", "face": "calm", "turn": [0.4, 0], "when": "a little cross, pouting"},
   "sleepy": {"eyeL": "sleepy", "eyeR": "sleepy", "brows": "calm", "mouth": "calm", "face": "calm", "turn": [0, 0.5], "when": "tired, drowsy"},
   "dizzy": {"eyeL": "dizzy", "eyeR": "dizzy", "brows": "dizzy", "mouth": "dizzy", "face": "calm", "when": "dizzy, spun or shaken about"},
-  "smile": {"eyeL": "smile", "eyeR": "smile", "brows": "smile", "mouth": "smile", "face": "calm", "when": "content, friendly"}
+  "smile": {"eyeL": "smile", "eyeR": "smile", "brows": "smile", "mouth": "smile", "face": "calm", "when": "content, friendly"},
+  "angry": {"eyeL": "angry", "eyeR": "angry", "brows": "angry", "mouth": "angry", "face": "calm", "turn": [0, 0.3], "when": "angry, really cross"},
+  "disgust": {"eyeL": "disgust", "eyeR": "disgust", "brows": "disgust", "mouth": "disgust", "face": "disgust", "turn": [0, -0.6], "when": "disgusted, looking down on something gross"},
+  "sulk": {"eyeL": "closed", "eyeR": "closed", "brows": "pout", "mouth": "pout", "face": "calm", "turn": [0.9, -0.5], "when": "sulking, ignoring someone on purpose"},
+  "sultry": {"eyeL": "sultry", "eyeR": "sultry", "brows": "sultry", "mouth": "sultry", "face": "sultry", "when": "flirting, seductive"},
+  "flushed": {"eyeL": "flushed", "eyeR": "flushed", "brows": "flushed", "mouth": "flushed", "face": "flushed", "turn": [0, 0.3], "when": "flustered and breathless, overwhelmed"},
+  "kiss": {"eyeL": "kiss", "eyeR": "kiss", "brows": "kiss", "mouth": "kiss", "face": "kiss", "turn": [0, -0.3], "when": "offering a kiss"},
+  "tease": {"eyeL": "calm", "eyeR": "happy", "brows": "calm", "mouth": "tease", "face": "calm", "when": "teasing, sticking your tongue out"}
  },
  "moments": {
   "about": "Faces nobody holds for long: shown for ms, then settled into another (null: back to the one before).",
-  "happy": ["smile", 2500], "laugh": ["smile", 2000], "wink": ["smile", 700], "surprised": [null, 1500], "dizzy": [null, 2500]
+  "happy": ["smile", 2500], "laugh": ["smile", 2000], "wink": ["smile", 700], "surprised": [null, 1500], "dizzy": [null, 2500],
+  "kiss": ["smile", 1800], "tease": ["smile", 1500]
  },
  "blink": {
   "about": "Her lids, each held so long; a double blink one time in double_in; a blink every so often (from, to).",

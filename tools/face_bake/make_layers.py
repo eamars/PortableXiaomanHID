@@ -66,6 +66,12 @@ TAKES = {
     "thinking": {"eyes": "open", "mouth": True},
     "dizzy": {"eyes": "shut", "mouth": True},
     "smile": {"eyes": "open", "mouth": True},
+    "angry": {"eyes": "open", "mouth": True},
+    "sultry": {"eyes": "open", "mouth": True, "face": True},
+    "flushed": {"eyes": "open", "mouth": True, "face": True},
+    "disgust": {"eyes": "open", "mouth": True, "face": True},
+    "kiss": {"eyes": "shut", "mouth": True, "face": True},
+    "tease": {"mouth": True},                    # her eyes are wink's
 }
 # A small turn of her head, drawn by moving each layer by its depth: what is nearer the viewer moves further, the back
 # of her head moves the other way (as Live2D draws a small head angle). The share of a full turn each part moves; a

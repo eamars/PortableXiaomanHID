@@ -57,7 +57,36 @@ STATES = {
     "smile": "Give her a gentle, warm smile she could keep for a while: her eyes open and soft, the lower lids lifted a little, eyebrows relaxed, a closed-mouth smile.",
     "dizzy": "Make her dizzy and dazed, as if she had just been shaken hard: her eyes squeezed shut in a wince, eyebrows tilted up in the middle, a small wavy open mouth.",
     "shy": "Make her shy: a deep blush across her cheeks, eyebrows raised slightly in the middle, a small embarrassed smile, eyes open looking slightly to the side.",
+    # ADR-008's emotions, as probed on every girl
+    "angry": "Make her angry: eyebrows sharply lowered and drawn together in a V, eyes narrowed in a fierce glare at the "
+             "viewer, mouth in a tight frown showing clenched teeth.",
+    "sultry": "Give her a sultry, seductive look: upper eyelids lowered halfway, gazing at the viewer, a soft knowing "
+              "smile with lips slightly parted, a light blush on her cheeks.",
+    "flushed": "Make her flustered and breathless: a deep blush across her cheeks, eyes moist and half-lidded, eyebrows "
+               "tilted up in the middle, her mouth slightly open as if panting.",
+    "tease": "Make her tease playfully: her right eye winking shut, the tip of her tongue sticking out, a mischievous smile.",
+    # the owner's reference for 嫌弃 in words (the picture itself is not given to Qwen); toned down by THEN
+    "disgust": "Make her look down at the viewer with disgust and embarrassment, as at something gross: her eyes "
+               "narrowed, the upper eyelids heavy and lowered, the lower eyelids pushed up in a squint, small pupils "
+               "looking down at the viewer; her eyebrows drawn together and pressed down in the middle; a strong red "
+               "blush across her cheeks and the bridge of her nose; a dark shadow cast over the upper half of her face, "
+               "down to her cheeks; her teeth clenched in a small grimace, the corners of her mouth pulled down.",
+    # the classic anime kiss face in words: drawn too large and vivid here, made smaller and paler by THEN
+    "kiss": "Make her pucker her lips for a kiss, the classic anime kiss face: her lips pushed forward into a large, "
+            "rounded pucker filled with soft pink, taller than it is wide, about as big as her mouth is when she is "
+            "surprised, clearly visible. Her eyes gently closed and relaxed, a light blush on her cheeks.",
 }
+# A state Qwen draws too strongly, edited again relatively (it does not follow a size or strength given outright): the
+# second edit's prompt, and how far its seed is from the first's
+THEN = {
+    "disgust": ("Make her eyebrows much less slanted, not angry: only slightly knitted together and raised a little in "
+                "the middle, as in disgust, not rage. Make her blush a little lighter. Keep her narrowed, squinting eyes "
+                "looking down at the viewer, her clenched teeth and the rest of her face exactly as they are.", 100),
+    "kiss": ("Make her puckered lips about a third smaller and their colour much paler, a soft pink close to her skin "
+             "tone, matte, not glossy, drawn as gently as the rest of her face. Keep the kiss pucker's shape, her closed "
+             "eyes and her blush as they are.", 300),
+}
+FIRST_SEED = {"disgust": 20261816, "kiss": 20261416}   # the probes' seeds the owner picked for these
 EXTEND_PROMPT = ("Extend this picture into the plain empty margins on the left, right and bottom: continue whatever of "
                  "her reaches the edges (her hair, ears, shoulders, sleeves and outfit), her upper body continuing down, "
                  "on the same plain light background. Do not change anything already in the picture: keep her face, "
@@ -216,9 +245,16 @@ def main():
     used = spec.setdefault("seeds", {})      # the seed each state's picture was made with
     for state in wanted or [s for s in STATES if not (folder / f"{s}.png").exists()]:
         # Made again, a state starts after the seed it had: the same seed would draw the same picture
-        start = used[state] + 1 if state in used else SEED + TRIES if (folder / f"{state}.png").exists() else SEED
+        first = FIRST_SEED.get(state, SEED)
+        start = used[state] + 1 if state in used else first + TRIES if (folder / f"{state}.png").exists() else first
         for seed in range(start, start + TRIES):
-            img, dx, dy, changed = align(calm, edit(source, STATES[state], seed))
+            img = edit(source, STATES[state], seed)
+            if state in THEN:
+                img.save(folder / "_first.png")
+                then = upload(folder / "_first.png")
+                (folder / "_first.png").unlink()
+                img = edit(then, THEN[state][0], seed + THEN[state][1])
+            img, dx, dy, changed = align(calm, img)
             print(f"{state}: seed {seed}, moved {dx},{dy} px, changed {changed:.1%}")
             if changed <= MAX_CHANGED:
                 img.save(folder / f"{state}.png")

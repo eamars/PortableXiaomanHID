@@ -4,20 +4,32 @@
 #include "hx.h"
 #include <string.h>
 
-// Her faces when the device gives none (the computer without a face pack): the faces every pack has had
+// Her faces when the device gives none (the computer without a face pack): what animation.py NAME --faces prints
 static const char DEFAULT_FACES[] =
     "face\tneutral\tat rest, calm\n"
-    "face\tsmile\tcontent, friendly\n"
     "face\thappy\tpleased, a happy smile with your eyes closed (a moment, then smile)\n"
     "face\tlaugh\tsomething is funny (a moment, then smile)\n"
-    "face\twink\tplayful, teasing (a moment, then smile)\n"
+    "face\twink\tplayful, a cheeky wink (a moment, then smile)\n"
     "face\tshy\tembarrassed or flattered, blushing\n"
     "face\tsurprised\tstartled or amazed (a moment, then the face you had)\n"
     "face\tthinking\tworking something out\n"
     "face\tsad\thurt or let down\n"
-    "face\tpout\tsulky, a little cross\n"
+    "face\tpout\ta little cross, pouting\n"
     "face\tsleepy\ttired, drowsy\n"
-    "look\tcentre\nlook\tleft\nlook\tright\nlook\tup\nlook\tdown\n";
+    "face\tdizzy\tdizzy, spun or shaken about (a moment, then the face you had)\n"
+    "face\tsmile\tcontent, friendly\n"
+    "face\tangry\tangry, really cross\n"
+    "face\tdisgust\tdisgusted, looking down on something gross\n"
+    "face\tsulk\tsulking, ignoring someone on purpose\n"
+    "face\tsultry\tflirting, seductive\n"
+    "face\tflushed\tflustered and breathless, overwhelmed\n"
+    "face\tkiss\toffering a kiss (a moment, then smile)\n"
+    "face\ttease\tteasing, sticking your tongue out (a moment, then smile)\n"
+    "look\tcentre\n"
+    "look\tleft\n"
+    "look\tright\n"
+    "look\tup\n"
+    "look\tdown\n";
 
 static const char OTHER_TOOLS_JSON[] =
     "{\"name\":\"device\",\"description\":\"The device you live on. op time: the local date and time. "
