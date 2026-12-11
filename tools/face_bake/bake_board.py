@@ -42,7 +42,7 @@ def rgb565(rgb):
 
 FORMAT_TEXT, FORMAT_RUNS = 2, 3
 # The composer's order of what it draws (face_layers.c, items_of), back to front, by the start of a layer's name
-DRAW_ORDER = ("back", "body", "face", ("face_", "nose", "nose_"), "eyewhite_", "iris_", "eyelash_", "brow_", "mouth_",
+DRAW_ORDER = ("back", "body", "face", "nose", "face_", "eyewhite_", "iris_", "eyelash_", "brow_", "mouth_",
               "front_hair", "headwear")
 ALWAYS = ("body", "face", "headwear")    # drawn in every state, unmoved but by her head's turn: what may hide others
 KEEP_WHOLE = ("eyewhite_", "iris_", "front_hair")  # stored whole: an eye white clips its iris, which glides; her bangs
@@ -286,7 +286,8 @@ def bake_layers(name, preview):
         back_at = (x0, y0)
         scaled["back"] = (x0, y0, np.asarray(canvas))
 
-        # A face state other than calm (a blush) only where it differs from her calm face, drawn over it
+        # A face state other than calm (a blush, its nose drawn in) only where it differs from her calm face and nose,
+        # drawn over them
         for key in [k_ for k_ in scaled if k_.startswith("face_")]:
             def on_panel(entry):
                 c = np.zeros((size[1] + 2 * margin, size[0] + 2 * margin, 4), np.uint8)
@@ -296,6 +297,8 @@ def bake_layers(name, preview):
             # Each seed's skin comes out of see-through a few levels off the calm one everywhere, so the state is
             # kept only where it differs clearly (the blush), fading out where it differs a little
             fa, ca = on_panel(scaled[key]), on_panel(scaled["face"])
+            if "nose" in scaled:
+                ca = np.asarray(Image.alpha_composite(Image.fromarray(ca), Image.fromarray(on_panel(scaled["nose"]))))
             d = np.abs(fa[..., :3].astype(int) - ca[..., :3].astype(int)).max(axis=2)
             m = np.clip((d - 8) / 16, 0, 1)
             m = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2))) / 255

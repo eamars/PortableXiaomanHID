@@ -27,7 +27,6 @@ REPO = HERE.parents[1]
 F = np.float32
 TICK_MS = 10
 EMOTION_MS = 20000
-SHUT_RESTS = ("happy", "closed", "laugh", "dizzy")   # eyes she does not blink: shut already
 
 
 def lroundf(v):
@@ -64,6 +63,7 @@ class Sim:
         self.brow_off = [[F(0), F(0)], [F(0), F(0)]]
         self.passing, self.pass_until = [False, False], 0
         self.blush, self.blush_face = F(0), None
+        self.under, self.under_face = F(0), None
         self.blink_seq, self.blink_step, self.blink_steps, self.blink_until = [], 0, 0, 0
         self.spring_ms = 0
         self.next_blink = self.now + self.rand_between(*self.every)
@@ -155,12 +155,17 @@ class Sim:
         if (self.passing[0] or self.passing[1]) and now - self.pass_until >= 0:
             self.passing = [False, False]
         blushing = self.shown is not None and self.shown["face"] != "calm"
-        if blushing:
-            self.blush_face = self.shown["face"]
+        if blushing and self.blush_face != self.shown["face"]:
+            if self.blush_face is not None and self.blush > 0 and self.blush >= self.under:
+                self.under_face, self.under = self.blush_face, self.blush
+            self.blush_face, self.blush = self.shown["face"], F(0)
         to = F(1) if blushing else F(0)
-        if self.blush != to and dt > 0:
+        if dt > 0 and (self.blush != to or self.under > 0):
             step = F(dt / self.blush_s)
             self.blush = to if abs(F(to - self.blush)) <= step else F(self.blush + (step if to > self.blush else -step))
+            self.under = F(0) if self.under <= step else F(self.under - step)
+            if self.under == 0:
+                self.under_face = None
         for offs in (self.iris_off, self.brow_off):
             for i in range(2):
                 for j in range(2):
@@ -190,7 +195,7 @@ class Sim:
             self.layers_rest()
         if now - self.next_blink >= 0:
             self.next_blink = now + self.rand_between(*self.every)
-            if self.shown["eyeL"] not in SHUT_RESTS:
+            if self.iris(self.shown["eyeL"], 0) or self.iris(self.shown["eyeR"], 1):     # not when both are shut
                 self.blink()
         self.layers_tick()
 
@@ -212,9 +217,10 @@ class Sim:
         """layers_show's state, as render.Board takes it."""
         e = self.shown
         lid = self.blink_seq[self.blink_step][0] if self.blink_step < self.blink_steps else None
-        eye = lambda i, own: lid or (self.pass_lid if self.passing[i] else own)
+        eye = lambda i, own: lid if lid and self.iris(own, i) else self.pass_lid if self.passing[i] else own
         return {"eyeL": eye(0, e["eyeL"]), "eyeR": eye(1, e["eyeR"]), "brows": e["brows"], "mouth": e["mouth"],
                 "face": self.blush_face or "calm", "face_opa": lroundf(self.blush * F(255)) / 255,
+                "under": self.under_face, "under_opa": lroundf(self.under * F(255)) / 255,
                 "gaze": [self.look[0], self.look[1]], "turn": [self.look[2], self.look[3]],
                 "iris": [list(self.iris_off[0]), list(self.iris_off[1])],
                 "brow": [list(self.brow_off[0]), list(self.brow_off[1])], "dip": 1 if lid else 0}

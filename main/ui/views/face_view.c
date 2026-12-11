@@ -183,6 +183,8 @@ static struct {
     uint32_t pass_until;
     float blush;                    // layers: how much of blush_face's skin shows over her calm skin, 0 to 1
     const char *blush_face;
+    float under;                    // how much of under_face's skin shows: the blush before blush_face's, fading out
+    const char *under_face;
     float hair, hair_v;             // layers: her bangs' swing, px and px/s
     int16_t sway_px;                // as last drawn, rounded
     uint32_t spring_ms;
@@ -376,10 +378,20 @@ static void layers_show(bool all) {
     }
     const expression_t *e = fv.shown;
     const char *lid = fv.blink_step < fv.blink_steps ? fv.blink_seq[fv.blink_step].lid : NULL;
+    const char *eye[2] = {e->eyeL, e->eyeR};
+    for (int i = 0; i < 2; i++) {
+        float x, y;
+        if (lid != NULL && face_layers_iris(eye[i], i, &x, &y)) {
+            eye[i] = lid;                   // a blink shuts an open eye; one shut already (a wink) stays as it is
+        } else if (fv.pass[i]) {
+            eye[i] = anim.pass_lid;
+        }
+    }
     const face_layers_state_t st = {
-        .eyeL = lid ? lid : fv.pass[0] ? anim.pass_lid : e->eyeL, .eyeR = lid ? lid : fv.pass[1] ? anim.pass_lid : e->eyeR,
+        .eyeL = eye[0], .eyeR = eye[1],
         .brows = e->brows, .mouth = fv.mouth_now ? fv.mouth_now : e->mouth,
         .face = fv.blush_face ? fv.blush_face : "calm", .face_opa = (uint8_t) lroundf(fv.blush * 255.f),
+        .under = fv.under_face, .under_opa = (uint8_t) lroundf(fv.under * 255.f),
         .brow_dx = {fv.brow_off[0][0], fv.brow_off[1][0]}, .brow_dy = {fv.brow_off[0][1], fv.brow_off[1][1]},
         .gaze_x = fv.look[0], .gaze_y = fv.look[1], .turn_x = fv.look[2], .turn_y = fv.look[3],
         .sway_x = fv.sway_px,
@@ -457,15 +469,26 @@ static void layers_tick(uint32_t now) {
         fv.pass[0] = fv.pass[1] = false;
         changed = true;
     }
-    // Her blush comes and goes; while it goes, its skin is still the one fading
+    // Her blush comes and goes; while it goes, its skin is still the one fading. One blush changing to another fades
+    // in as the one before fades out (each skin is only what differs from her calm one)
     const bool blushing = fv.shown != NULL && strcmp(fv.shown->face, "calm") != 0;
-    if (blushing) {
+    if (blushing && (fv.blush_face == NULL || strcmp(fv.blush_face, fv.shown->face) != 0)) {
+        if (fv.blush_face != NULL && fv.blush > 0 && fv.blush >= fv.under) {
+            fv.under_face = fv.blush_face;      // what shows most fades out
+            fv.under = fv.blush;
+        }
         fv.blush_face = fv.shown->face;
+        fv.blush = 0;
+        changed = true;
     }
     const float blush_to = blushing ? 1.f : 0.f;
-    if (fv.blush != blush_to && dt > 0) {
+    if (dt > 0 && (fv.blush != blush_to || fv.under > 0)) {
         const float step = dt / anim.blush_s;
         fv.blush = fabsf(blush_to - fv.blush) <= step ? blush_to : fv.blush + (blush_to > fv.blush ? step : -step);
+        fv.under = fv.under <= step ? 0 : fv.under - step;
+        if (fv.under == 0) {
+            fv.under_face = NULL;
+        }
         changed = true;
     }
     float *offsets[] = {fv.iris_off[0], fv.iris_off[1], fv.brow_off[0], fv.brow_off[1]};
@@ -998,12 +1021,11 @@ static void tick_cb(lv_timer_t *t) {
         apply_rest();
     }
 
-    // Blinking, unless her eyes are closed already
+    // Blinking, unless her eyes are shut already (an eye is open where her pack has its iris)
     if ((int32_t) (now - fv.next_blink) >= 0) {
         fv.next_blink = now + rand_between(anim.blink_every[0], anim.blink_every[1]);
-        const char *rest = fv.shown->eyeL;
-        if (!fv.moving && strcmp(rest, "happy") != 0 && strcmp(rest, "closed") != 0 && strcmp(rest, "laugh") != 0 &&
-            strcmp(rest, "dizzy") != 0) {
+        float x, y;
+        if (!fv.moving && (face_layers_iris(fv.shown->eyeL, 0, &x, &y) || face_layers_iris(fv.shown->eyeR, 1, &x, &y))) {
             blink();
         }
     }
@@ -1299,6 +1321,8 @@ void face_view_fix(uint32_t seed) {
         fv.pass[0] = fv.pass[1] = false;
         fv.blush = 0;
         fv.blush_face = NULL;
+        fv.under = 0;
+        fv.under_face = NULL;
         fv.blink_steps = 0;
         fv.hair = fv.hair_v = 0;
         fv.sway_px = 0;

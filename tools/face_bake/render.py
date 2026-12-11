@@ -30,7 +30,7 @@ def frame(e, **kw):
     """A frame of one expression (a dict of seeds), at rest unless kw says otherwise."""
     f = {"eyeL": e["eyeL"], "eyeR": e["eyeR"], "brows": e["brows"], "mouth": e["mouth"], "face": e["face"],
          "face_opa": 1.0 if e["face"] != "calm" else 0.0, "gaze": [0, 0], "turn": list(e.get("turn", [0, 0])),
-         "iris": [[0, 0], [0, 0]], "brow": [[0, 0], [0, 0]], "dip": 0}
+         "iris": [[0, 0], [0, 0]], "brow": [[0, 0], [0, 0]], "dip": 0, "under": None, "under_opa": 0.0}
     f.update(kw)
     return f
 
@@ -141,16 +141,11 @@ class Board:
         add(self.layer("back"))
         add(self.layer("body"))
         add(self.layer("face"))
-        opa = lround(f["face_opa"] * 255)
-        if f["face"] == "calm" or opa == 0:
-            add(self.layer("nose"))
-        else:
-            add(self.layer(f"face_{f['face']}"), opa)
-            nose = self.layer(f"nose_{f['face']}")
-            if nose is None or opa < 255:
-                add(self.layer("nose"))
-            if nose is not None:
-                add(nose, opa)
+        add(self.layer("nose"))
+        for skin, o in ((f.get("under"), f.get("under_opa", 0)), (f["face"], f["face_opa"])):
+            opa = lround(o * 255)
+            if skin is not None and skin != "calm" and opa > 0:
+                add(self.layer(f"face_{skin}"), opa)
         for i, side in enumerate(SIDES):
             seed = f["eye" + side]
             white = self.layer(f"eyewhite_{seed}_{side}")
@@ -276,17 +271,15 @@ class Design:
             canvas.alpha_composite(img, (ix, iy))
             return ix, iy
 
+        skins = [(k, o) for k, o in ((f.get("under"), f.get("under_opa", 0)), (f["face"], f["face_opa"]))
+                 if k is not None and k != "calm" and o > 0]
         for part in self.spec["order"]:
             if part == "face":
                 put("face")
-                if f["face"] != "calm" and f["face_opa"] > 0:
-                    put(f"face_{f['face']}", opa=f["face_opa"])
             elif part == "nose":
-                own = f"nose_{f['face']}" if f["face"] != "calm" and f["face_opa"] > 0 else None
-                if own is None or own not in L or f["face_opa"] < 1:
-                    put("nose")
-                if own is not None and own in L:
-                    put(own, opa=f["face_opa"])
+                put("nose")
+                for skin, opa in skins:             # her blush, its nose drawn in, over her calm skin and nose
+                    put(f"face_{skin}", opa=opa)
             elif part == "eyewhite":
                 self.whites = [put(f"eyewhite_{f['eye' + s]}_{s}") for s in SIDES]
             elif part == "iris":

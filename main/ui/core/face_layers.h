@@ -21,6 +21,8 @@ typedef struct {
     float dip_down, dip_in;         // her irises turned down and toward her nose (a blink): shares of the eye white's width
     float brow_dx[2], brow_dy[2];   // px each brow (left, right) is moved by: its glide to a new seed's place
     uint8_t face_opa;               // how much of `face`'s skin shows over her calm skin, 0 to 255: her blush fading
+    const char *under;              // a skin under `face`'s (NULL: none): the blush before it, fading out
+    uint8_t under_opa;              // how much of `under`'s skin shows over her calm skin, 0 to 255
 } face_layers_state_t;
 
 // Start composing a layout ("face", "talk", "portrait") into `frame` (RGB565, w × h). False if the pack has none

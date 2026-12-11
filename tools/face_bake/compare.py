@@ -5,7 +5,8 @@ pixel by pixel.
 The frames: each expression at rest with her own eyes, a blink's lids, or one eye half-shut, with her own mouth or a
 talking one, her blush whole or half faded; her looks; and for every pair of expressions, the frame of the change
 (each iris and brow still at the old one's place, an eye that opens or shuts half-shut, her head and blush where they
-were) and the frame half way (glides, head and blush half way).
+were; one blush to another, the old one whole and the new one not yet) and the frame half way (glides, head and blush
+half way).
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\compare.py <name> [--pack PATH] [--out NAME]
 Writes logs/compare_<out or name>.json (every frame's numbers) and logs/compare_<out or name>.png (the frames that
@@ -71,14 +72,20 @@ def frames(board):
                     brow[i] = list(o - n)
             blush_a = 1.0 if ea["face"] != "calm" else 0.0
             face = eb["face"] if eb["face"] != "calm" else ea["face"]
+            if "calm" not in (ea["face"], eb["face"]) and ea["face"] != eb["face"]:
+                # one blush to another: the new one fades in as the old one fades out
+                cut, mid = dict(under=ea["face"], under_opa=1.0, face_opa=0.0), dict(under=ea["face"], under_opa=0.5,
+                                                                                     face_opa=0.5)
+            else:
+                cut = dict(face_opa=blush_a)
+                mid = dict(face_opa=(blush_a + (1.0 if eb["face"] != "calm" else 0.0)) / 2)
             out.append(("change", f"{a} > {b}, the cut",
                         frame(eb, eyeL=eyes[0], eyeR=eyes[1], iris=iris, brow=brow, turn=list(ea["turn"]),
-                              face=face, face_opa=blush_a)))
+                              face=face, **cut)))
             half = lambda v: [[x / 2 for x in p] for p in v]
             out.append(("change", f"{a} > {b}, half way",
                         frame(eb, iris=half(iris), brow=half(brow), face=face,
-                              turn=[(p + q) / 2 for p, q in zip(ea["turn"], eb["turn"])],
-                              face_opa=(blush_a + (1.0 if eb["face"] != "calm" else 0.0)) / 2)))
+                              turn=[(p + q) / 2 for p, q in zip(ea["turn"], eb["turn"])], **mid)))
     return out
 
 

@@ -132,22 +132,20 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
     add(items, &n, layer("back"), s);
     add(items, &n, layer("body"), s);       // still, over what turns behind her face (a pack may have none)
     add(items, &n, layer("face"), s);
-    // Another skin (her blush) over the calm one, with its own nose (a blush runs over it), shown by face_opa
-    const bool calm = strcmp(s->face, "calm") == 0 || s->face_opa == 0;
-    if (calm) {
-        add(items, &n, layer("nose"), s);
-    } else {
-        snprintf(key, sizeof(key), "face_%s", s->face);
-        add(items, &n, layer(key), s);
-        items[n - 1].opa = s->face_opa;
-        snprintf(key, sizeof(key), "nose_%s", s->face);
-        const face_image_t *nose = layer(key);
-        if (nose == NULL || s->face_opa < 255) {
-            add(items, &n, layer("nose"), s);
+    add(items, &n, layer("nose"), s);
+    // Other skins (her blush, its own nose drawn in) over her calm skin and nose, each shown by its opacity: the one
+    // fading out (under) below the one fading in (face)
+    const char *skin[2] = {s->under, s->face};
+    const uint8_t opa[2] = {s->under_opa, s->face_opa};
+    for (int i = 0; i < 2; i++) {
+        if (skin[i] == NULL || strcmp(skin[i], "calm") == 0 || opa[i] == 0) {
+            continue;
         }
-        if (nose != NULL) {
-            add(items, &n, nose, s);
-            items[n - 1].opa = s->face_opa;
+        snprintf(key, sizeof(key), "face_%s", skin[i]);
+        const int before = n;
+        add(items, &n, layer(key), s);
+        if (n > before) {
+            items[n - 1].opa = opa[i];
         }
     }
 

@@ -1,0 +1,12 @@
+[
+ [0.5, "express", "angry"],
+ [2.5, "express", "disgust"],
+ [4.5, "express", "sulk"],
+ [6.5, "express", "sultry"],
+ [8.0, "look", "left", 900],
+ [9.5, "express", "flushed"],
+ [11.5, "express", "kiss"],
+ [14.0, "express", "tease"],
+ [16.5, "express", "neutral"],
+ [18.5, "end"]
+]

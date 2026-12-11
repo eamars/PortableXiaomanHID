@@ -53,8 +53,8 @@ BODY = ["back hair", "neck", "topwear", "neckwear", "objects", "face", "ears", "
 # What each seed gives the set: its eyes ("eyes": open or shut), brows, mouth, and face skin (a blush).
 TAKES = {
     "calm": {"eyes": "open", "mouth": True, "face": True, "body": True},
-    "happy": {"eyes": "shut", "mouth": True},
-    "laugh": {"eyes": "shut", "mouth": True},
+    "happy": {"eyes": "shut", "mouth": True, "lids": "smile"},
+    "laugh": {"eyes": "shut", "mouth": True, "lids": "smile"},
     "surprised": {"eyes": "open", "mouth": True},
     "sad": {"eyes": "open", "mouth": True},
     "closed": {"eyes": "shut"},
@@ -64,15 +64,17 @@ TAKES = {
     "talk": {"mouth": True},
     "shy": {"eyes": "open", "mouth": True, "face": True},
     "thinking": {"eyes": "open", "mouth": True},
-    "dizzy": {"eyes": "shut", "mouth": True},
+    "dizzy": {"eyes": "shut", "mouth": True, "lids": "sign"},
     "smile": {"eyes": "open", "mouth": True},
     "angry": {"eyes": "open", "mouth": True},
-    "sultry": {"eyes": "open", "mouth": True, "face": True},
+    "sultry": {"eyes": "open", "mouth": True, "face": True, "lids": "smile"},
     "flushed": {"eyes": "open", "mouth": True, "face": True},
     "disgust": {"eyes": "open", "mouth": True, "face": True},
-    "kiss": {"eyes": "shut", "mouth": True, "face": True},
+    "kiss": {"eyes": "shut", "mouth": True, "face": True, "lids": "smile"},
     "tease": {"mouth": True},                    # her eyes are wink's
 }
+# "lids": eyes whose lower lid is not calm's, left where Qwen drew them (anchor_eyes): "smile", her cheeks push the
+# lower lid up (an eye smile, shut or heavy-lidded); "sign", her eyes are a drawn sign, not lids
 # A small turn of her head, drawn by moving each layer by its depth: what is nearer the viewer moves further, the back
 # of her head moves the other way (as Live2D draws a small head angle). The share of a full turn each part moves; a
 # full turn is TURN_SHARE of her face's width, so every character turns alike whatever her layers' resolution; a
@@ -286,6 +288,21 @@ def cut(src, layer, grow=4, soft=2):
     return out
 
 
+def tone(layer, skin):
+    """A layer cut with its seed's skin round it, in the tone of the skin it is drawn on: Qwen's edit shifts a seed's
+    skin a little, which shows as a box round the part. Its colours are moved by how far its skin-coloured pixels are
+    from `skin` at the same place (the median, so the part's own lines do not count)."""
+    a = layer[..., 3] > 128
+    d = skin[..., :3].astype(np.int16) - layer[..., :3].astype(np.int16)
+    on_skin = a & (skin[..., 3] > 128) & (np.abs(d).max(axis=2) < 40)
+    if on_skin.sum() < 50:
+        return layer
+    shift = np.median(d[on_skin], axis=0)
+    out = layer.copy()
+    out[..., :3] = np.clip(layer[..., :3].astype(np.int16) + shift.round().astype(np.int16), 0, 255).astype(np.uint8)
+    return out
+
+
 def nose(src, face, nose_layer):
     """Her nose from her seed picture: its line and highlights, where the picture differs from the face skin layer,
     inside an oval round see-through's nose layer. see-through's nose layer redraws the highlights as outlined shapes,
@@ -430,11 +447,12 @@ def build(name, out=None):
             continue
         if take.get("face") and state != "calm":
             # A face state is her skin with its nose: a blush runs over the nose, so the calm nose on it is a pale patch.
+            # her skin with its own nose drawn in, one layer: it fades in over her calm skin and nose as one
             skin = under_hair(load(d / "face.png"), load(calm / "front hair.png"))
-            keep(f"face_{state}", skin)
             n = nose(np.asarray(Image.open(d / "src_img.png").convert("RGBA")), skin, calm_nose)
             if n is not None:
-                keep(f"nose_{state}", n)
+                skin = np.asarray(Image.alpha_composite(Image.fromarray(skin), Image.fromarray(n)))
+            keep(f"face_{state}", skin)
         if take.get("eyes"):
             for part in (OPEN if take["eyes"] == "open" else SHUT):
                 a = load(d / f"{part}.png")
@@ -453,7 +471,9 @@ def build(name, out=None):
                     else:
                         keep(f"{part}_{state}_{side}" if part != "eyebrow" else f"brow_{state}_{side}", h)
         if take.get("mouth"):
-            keep(f"mouth_{state}", cut(np.asarray(Image.open(d / "src_img.png").convert("RGBA")), load(d / "mouth.png")))
+            m = cut(np.asarray(Image.open(d / "src_img.png").convert("RGBA")), load(d / "mouth.png"))
+            # drawn on calm's skin unless the state has its own (whose mouth is already on it)
+            keep(f"mouth_{state}", m if take.get("face") else tone(m, face))
 
     for (state, side), own in irises.items():
         whole = irises.get((IRIS, side))
@@ -572,8 +592,8 @@ def anchor_eyes(folder, layers):
     that its lower lid sits on calm's, and the brow on that side by as much: what moved there was her head. Open eyes
     are measured by the eye white's lower edge; shut ones (closed: the upper lid come down onto the lower) by the lashes'
     lower edge, against calm's lower lid (its eye white's lower edge, or its lower lashes where they are drawn below
-    it); both over the middle LID_SPAN of the eye. Eyes that smile shut (happy, laugh) push the lower lid up, and dizzy
-    eyes are a drawn sign, not lids: those are left as drawn. Returns {(state, side): px moved down}."""
+    it); both over the middle LID_SPAN of the eye. A state whose TAKES name its "lids" (an eye smile, a drawn sign) is
+    left as drawn. Returns {(state, side): px moved down}."""
     imgs = {}
 
     def get(key):
@@ -593,7 +613,7 @@ def anchor_eyes(folder, layers):
     moves = {}
     for state, take in TAKES.items():
         eyes = take.get("eyes")
-        if state == "calm" or not eyes or state in ("happy", "laugh", "dizzy"):
+        if state == "calm" or not eyes or take.get("lids"):
             continue
         part = "eyewhite" if eyes == "open" else "eyelash"
         for side in "LR":

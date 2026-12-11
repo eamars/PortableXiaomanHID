@@ -70,7 +70,7 @@ def check(anim, layers):
     return missing
 
 
-STATE_LAYERS = ("eyewhite_", "iris_", "eyelash_", "brow_", "mouth_", "face_", "nose_")
+STATE_LAYERS = ("eyewhite_", "iris_", "eyelash_", "brow_", "mouth_", "face_")
 
 
 def drawn(anim):
@@ -81,7 +81,7 @@ def drawn(anim):
     out = {f"{p}_{s}_{side}" for s in eyes for p in ("eyewhite", "iris", "eyelash") for side in "LR"}
     out |= {f"brow_{e['brows']}_{side}" for e in ex for side in "LR"}
     out |= {f"mouth_{m}" for m in {e["mouth"] for e in ex} | {m for m in anim["talk"]["mouths"] if m}}
-    out |= {f"{p}_{e['face']}" for e in ex for p in ("face", "nose")}
+    out |= {f"face_{e['face']}" for e in ex}
     return out
 
 
