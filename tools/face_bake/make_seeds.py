@@ -2,7 +2,8 @@
 
 Her calm picture (characters/<name>/seeds/calm.png) is the start: Qwen redraws a picture of her upright, calm and on
 white, a few times, into logs/seeds/<name>/ with a sheet of them, and `calm N` takes the one you pick (its seed's crop,
-her head and shoulders, is the top square of the picture unless seeds.json says otherwise). `calm --from PICTURE ...`
+her head and shoulders, is the top square of the picture unless seeds.json says otherwise), and drops what was made
+from the calm picture before it (her seeds, her wide picture). `calm --from PICTURE ...`
 starts from pictures drawn by her LoRA route: each is cut to her head and shoulders, square, and doubled by the anime
 upscaler first, so her face fills the seed (a LoRA picture of her whole upper body leaves her face too small for the
 board's largest layout). With no pictures, `calm` starts from her base picture (make_base.py): a character with no LoRA
@@ -118,12 +119,33 @@ def widen(folder):
     (folder / "seeds.json").write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
 
 
+CLOSE_SIDE = 0.85      # her head and shoulders cut by pixels: a square this share of the picture's shorter side
+CLOSE_ABOVE = 0.05     # and this share of it left above her head
+
+
 def close_up(path, tmp):
-    """The picture cut to her head and shoulders, square, and doubled by the anime upscaler: its name on the service."""
+    """The picture cut to her head and shoulders, square, and doubled by the anime upscaler: its name on the service.
+    The service's face finder cuts around her face; where it finds none (DeepSeek-chan), the square is cut by pixels:
+    from just above her head, around the middle of her head."""
+    import urllib.error
+    import numpy as np
+    from PIL import Image
     import make_base
-    cut = make_base.job("/project/images/transform", {"image": upload(path), "resize": {"width": 576},
-                                                      "crop": {"around": "face", "framing": "head-and-shoulders",
-                                                               "aspect": "1:1"}})
+    image = upload(path)
+    try:
+        cut = make_base.job("/project/images/transform", {"image": image, "resize": {"width": 576},
+                                                          "crop": {"around": "face", "framing": "head-and-shoulders",
+                                                                   "aspect": "1:1"}})
+    except urllib.error.HTTPError:
+        a = np.asarray(Image.open(path).convert("L")) < 200                # her, on the white background
+        rows = np.nonzero(a.sum(1) > 2)[0]
+        side = int(min(a.shape) * CLOSE_SIDE)
+        head = a[rows[0]:rows[0] + side // 4]
+        cols = np.nonzero(head.any(0))[0]
+        x = int(np.clip((cols[0] + cols[-1]) / 2 - side / 2, 0, a.shape[1] - side))
+        y = int(np.clip(rows[0] - side * CLOSE_ABOVE, 0, a.shape[0] - side))
+        cut = make_base.job("/project/images/transform", {"image": image, "resize": {"width": 576},
+                                                          "crop": {"x": x, "y": y, "width": side, "height": side}})
     up = make_base.job("/project/images/upscale", {"image": cut["name"], "scale": 2, "look": "anime"})
     return make_base.upload_from(up["outputs"][0]["url"], tmp)
 
@@ -135,14 +157,15 @@ def calm_candidates(name, take=None, pictures=()):
     import make_base
     folder, out = CHARACTERS / name / "seeds", CHARACTERS.parents[2] / "logs" / "seeds" / name
     if take is not None:
+        # Her seeds, her wide picture and their crop were made from the calm picture she had: they go with it
         folder.mkdir(parents=True, exist_ok=True)
+        gone = [p.name for p in folder.glob("*.png") if p.name != "calm.png"]
+        for p in folder.glob("*.png"):
+            p.unlink()
         shutil.copy(out / f"calm_{take}.png", folder / "calm.png")
-        spec_path = folder / "seeds.json"
-        spec = json.loads(spec_path.read_text(encoding="utf-8")) if spec_path.exists() else {}
         w = Image.open(folder / "calm.png").width
-        spec.setdefault("crop", [0, 0, w, w])
-        spec_path.write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
-        print(f"{name}: calm {take} taken")
+        (folder / "seeds.json").write_text(json.dumps({"crop": [0, 0, w, w]}, indent=1) + "\n", encoding="utf-8")
+        print(f"{name}: calm {take} taken" + (f"; made from the one before, gone: {', '.join(sorted(gone))}" if gone else ""))
         return
     out.mkdir(parents=True, exist_ok=True)
     prompt = CALM.format(keep=make_base.CHARACTERS[name]["keep"])
