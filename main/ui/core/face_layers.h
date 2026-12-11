@@ -19,6 +19,8 @@ typedef struct {
     int16_t sway_x;                 // px her bangs swing across: nothing at their roots, all of it from her eyes down
     float iris_dx[2], iris_dy[2];   // px each iris (left, right) is moved by besides her gaze: its glide to a new seed's
     float dip;                      // 0 to 1: her eyes turned down and toward her nose, as eyes do in a blink
+    float brow_dx[2], brow_dy[2];   // px each brow (left, right) is moved by: its glide to a new seed's place
+    uint8_t face_opa;               // how much of `face`'s skin shows over her calm skin, 0 to 255: her blush fading
 } face_layers_state_t;
 
 // Start composing a layout ("face", "talk", "portrait") into `frame` (RGB565, w × h). False if the pack has none
@@ -30,6 +32,9 @@ void face_layers_show(const face_layers_state_t *state, bool all, lv_area_t *dir
 
 // Where her eyes are on the screen, in the layout open
 void face_layers_eyes(int32_t *x, int32_t *y);
+
+// Where the middle of a layer ("brow_sad_L") is on the screen, in the layout open. False when the pack has none
+bool face_layers_centre(const char *key, float *x, float *y);
 
 // Where a seed's iris of one eye (side 0 left, 1 right) is on the screen, in the layout open: its middle across and its
 // bottom (each seed's iris is made whole from its bottom up). False when that seed has no iris

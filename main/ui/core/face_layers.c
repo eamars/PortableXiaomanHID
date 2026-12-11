@@ -24,6 +24,7 @@ typedef struct {
     const face_image_t *img;
     int16_t dx, dy;
     int16_t bend;
+    uint8_t opa;                    // how much of it shows, 0 to 255
     const face_image_t *clip;
     int16_t clip_dx, clip_dy;
 } item_t;
@@ -86,6 +87,17 @@ void face_layers_eyes(int32_t *x, int32_t *y) {
 }
 
 
+bool face_layers_centre(const char *key, float *x, float *y) {
+    const face_image_t *img = layer(key);
+    if (img == NULL) {
+        return false;
+    }
+    *x = img->x + img->dsc.header.w / 2.f;
+    *y = img->y + img->dsc.header.h / 2.f;
+    return true;
+}
+
+
 bool face_layers_iris(const char *seed, int side, float *x, float *y) {
     char key[32];
     snprintf(key, sizeof(key), "iris_%s_%s", seed, side == 0 ? "L" : "R");
@@ -106,7 +118,7 @@ static void add_bent(item_t *items, int *n, const face_image_t *img, const face_
     }
     const float d = img->depth / 1000.f * fl.turn;
     items[(*n)++] = (item_t) {.img = img, .dx = (int16_t) lroundf(s->turn_x * d),
-                              .dy = (int16_t) lroundf(s->turn_y * d * TURN_Y_SHARE), .bend = bend};
+                              .dy = (int16_t) lroundf(s->turn_y * d * TURN_Y_SHARE), .bend = bend, .opa = 255};
 }
 
 
@@ -121,14 +133,24 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
     int n = 0;
     add(items, &n, layer("back"), s);
     add(items, &n, layer("face"), s);
-    const bool calm = strcmp(s->face, "calm") == 0;
-    if (!calm) {
+    // Another skin (her blush) over the calm one, with its own nose (a blush runs over it), shown by face_opa
+    const bool calm = strcmp(s->face, "calm") == 0 || s->face_opa == 0;
+    if (calm) {
+        add(items, &n, layer("nose"), s);
+    } else {
         snprintf(key, sizeof(key), "face_%s", s->face);
         add(items, &n, layer(key), s);
+        items[n - 1].opa = s->face_opa;
         snprintf(key, sizeof(key), "nose_%s", s->face);
+        const face_image_t *nose = layer(key);
+        if (nose == NULL || s->face_opa < 255) {
+            add(items, &n, layer("nose"), s);
+        }
+        if (nose != NULL) {
+            add(items, &n, nose, s);
+            items[n - 1].opa = s->face_opa;
+        }
     }
-    const face_image_t *nose = calm ? NULL : layer(key);
-    add(items, &n, nose != NULL ? nose : layer("nose"), s);
 
     const char *eye[2] = {s->eyeL, s->eyeR};
     const char *side[2] = {"L", "R"};
@@ -157,7 +179,12 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
     }
     for (int i = 0; i < 2; i++) {
         snprintf(key, sizeof(key), "brow_%s_%s", s->brows, side[i]);
+        const int before = n;
         add(items, &n, layer(key), s);
+        if (n > before) {
+            items[n - 1].dx += (int16_t) lroundf(s->brow_dx[i]);
+            items[n - 1].dy += (int16_t) lroundf(s->brow_dy[i]);
+        }
     }
     snprintf(key, sizeof(key), "mouth_%s", s->mouth);
     add(items, &n, layer(key), s);
@@ -201,7 +228,8 @@ static void grow(lv_area_t *to, const lv_area_t *a) {
 
 
 static bool same(const item_t *a, const item_t *b) {
-    return a->img == b->img && a->dx == b->dx && a->dy == b->dy && a->bend == b->bend && a->clip_dx == b->clip_dx &&
+    return a->img == b->img && a->dx == b->dx && a->dy == b->dy && a->bend == b->bend && a->opa == b->opa &&
+           a->clip_dx == b->clip_dx &&
            a->clip_dy == b->clip_dy;
 }
 
@@ -237,8 +265,15 @@ static void compose(const item_t *items, int n, const lv_area_t *r) {
                 continue;
             }
             const uint16_t *rgb = (const uint16_t *) img->dsc.data + iy * w - ox;
+            const uint32_t opa = it->opa;
             if (img->dsc.header.cf == LV_COLOR_FORMAT_RGB565) {
-                memcpy(&line[sx1], rgb + sx1, (size_t) (sx2 - sx1 + 1) * 2);
+                if (opa == 255) {
+                    memcpy(&line[sx1], rgb + sx1, (size_t) (sx2 - sx1 + 1) * 2);
+                } else {
+                    for (int32_t x = sx1; x <= sx2; x++) {
+                        line[x] = blend(rgb[x], line[x], opa);
+                    }
+                }
                 continue;
             }
             const uint8_t *alpha = img->dsc.data + (size_t) w * h * 2 + iy * w - ox;
@@ -260,7 +295,7 @@ static void compose(const item_t *items, int n, const lv_area_t *r) {
                 // Moved by a part of a pixel: each pixel between the picture's pixel at it and the one before
                 for (int32_t x = sx1; x <= sx2; x++) {
                     const uint32_t a0 = x - ox < w ? alpha[x] : 0, a1 = x - ox > 0 ? alpha[x - 1] : 0;
-                    const uint32_t a = (a0 * (256 - frac) + a1 * frac) >> 8;
+                    const uint32_t a = ((a0 * (256 - frac) + a1 * frac) >> 8) * opa / 255;
                     if (a == 0) {
                         continue;
                     }
@@ -272,7 +307,7 @@ static void compose(const item_t *items, int n, const lv_area_t *r) {
                 continue;
             }
             for (int32_t x = sx1; x <= sx2; x++) {
-                uint32_t a = alpha[x];
+                uint32_t a = opa == 255 ? alpha[x] : alpha[x] * opa / 255;
                 if (clip != NULL) {
                     a = (x < cx1 || x > cx2) ? 0 : a * clip[x] / 255;
                 }

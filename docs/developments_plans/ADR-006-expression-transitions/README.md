@@ -15,6 +15,7 @@ When her expression changes, her face moves into the new one, as a face does, in
 - "I'm open to the motion of the entire face, with eyes anchors to the fix coordinate on the face. The ADR-001 rule stays no entire turning of the face, but I think the minor turning, tilting, looking up and down should be ok, and that will make her look natural."
 - "When she closes the eyes, the lower eye lid shouldn't move, and her iris should move down a bit? Just like how human works."
 - "We are doing the detailed polishing now so we can build the full pipeline in the future."
+- On the pipeline, after this ADR: "Given multiple assets may overlap with each other, I want you to run the analysis of layers, and design the pipeline to simplify, combine or do other optimization to keep the assets rendered efficiently on the device." The workflow: seed pictures (Qwen) → dissection (see-through) → animation built as Live2D does → optimize, simplify and combine the assets → load them onto the device. "Most importantly the optimization should not run in the design stage, so all assets, and assembled animation can be compared with the optimized ones, so you can make sure the optimization doesn't degrade the quality." "Only finite combination is pre-rendered, so the ESP32 won't need to support all combinations on the fly. State machines, agent abstraction commands should be compiled on the host, before loading to the device."
 
 ## What we know (2026-12-11)
 
@@ -63,12 +64,16 @@ Only faces of layers (Claude-chan, DeepSeek-chan); the sprite face (Xiaoman's, p
 2. **Her blink, as a real one.** Her upper lid comes down to her lower lid, which stays (her drawings already do this, once step 1 has placed them). Her irises dip down and toward her nose by 1 to 2 px while her lids are half-shut, and come back as they open, by the iris offset the irises' glide already uses.
 3. **Only what moves glides.** When her expression changes:
    - each iris glides from where the old one was (built);
-   - each brow glides from where the old one was, and starts a frame before her eyes;
-   - her mouth glides from where the old one was, a frame after her eyes;
-   - between open and shut eyes, her lids pass through the half-shut ones for one step (about 50 ms), as in a blink;
-   - her blush fades in and out over about 300 ms;
+   - each brow glides from where the old one was (by its middle): her brows move up to 25 px between expressions (Claude-chan's surprised), the largest jump left;
+   - between open and shut eyes, that eye passes through the half-shut lids for one step (50 ms), as in a blink; a wink too;
+   - her blush fades in and out over 300 ms;
+   - her mouth cuts: its drawings are cut differently around her lips (an open jaw, her cheeks in a smile), so the middle or top of its box moves 8 to 21 px where her lips do not, and gliding it would slide her whole mouth;
    - an eye as a whole never moves: there is nothing to glide.
+
+   Her brows leading her eyes by a frame was dropped: gliding, her brows already move over 200 ms while her eyes cut, so her face does not change all at once, and one frame of lead would not show.
 4. **Her head moves with her expressions,** a little: looking up while she thinks, down when she is sad, back when she is surprised, and a small tilt, by the turn and nod the board already has. The tilt needs the whole head rotated as one; what that costs on the board is measured first, and the tilt is left out if it does not fit the frame's time.
+
+5. **The pipeline after this ADR: analysed here, drafted as its own ADR.** Once steps 1 to 4 are on the unit, the layer sets are analysed: how much of each layer is hidden under others in every state she can reach, how much is the same from one state to another, which layers always show and move together, what each costs to compose. From that, a new ADR drafts the pipeline in stages, each with its own output: her seeds, her layers (the design), her animation (expressions, transitions, blink, gaze, the state machine and the commands the agent gives, compiled on the computer), then the optimized pack for the board. The optimizing stage is a separate step that never changes the design: every state and every transition frame is drawn from the design and from the optimized pack (by a copy of the board's composer, checked against the unit's screen), and compared. What she can show is finite: pieces merged where they always show and move together, a table of which pieces each state uses; what moves continuously (her gaze, her head's turn, her hair, the glides) stays a few layers the board moves.
 
 Each step is shown to the owner on the unit (recorded) before the next is built.
 

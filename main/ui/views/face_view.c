@@ -118,6 +118,8 @@ static const look_t LOOKS[] = {
     {"left", -.2f, 0, -1, 0}, {"right", .2f, 0, 1, 0}, {"up", 0, -.15f, 0, -1}, {"down", 0, .12f, 0, 1},
 };
 #define LOOK_EASE .12f              // of the way left, each tick: her eyes and head settle in about 200 ms
+#define PASS_MS 50                  // an eye opening or shutting with her expression shows half-shut this long
+#define BLUSH_S .3f                 // her blush comes and goes over this long
 #define LAYERS_STATS_MS 10000
 
 static uint16_t *layers_frame;      // the frame her layers are composed into, kept across turns of the screen
@@ -165,6 +167,11 @@ static struct {
     const char *mouth_now;          // layers: her mouth while she talks, else NULL
     float look[4], look_to[4];      // layers: gaze x, y and turn x, y, now and where they are going
     float iris_off[2][2];           // layers: px each iris (left, right) is still off its own place, across and down
+    float brow_off[2][2];           // layers: the same for each brow
+    bool pass[2];                   // layers: an eye opening or shutting, shown half-shut until pass_until
+    uint32_t pass_until;
+    float blush;                    // layers: how much of blush_face's skin shows over her calm skin, 0 to 1
+    const char *blush_face;
     float hair, hair_v;             // layers: her bangs' swing, px and px/s
     int16_t sway_px;                // as last drawn, rounded
     uint32_t spring_ms;
@@ -262,8 +269,10 @@ static void layers_show(bool all) {
     const expression_t *e = fv.shown;
     const char *lid = fv.blink_step < fv.blink_steps ? BLINK_LIDS[fv.blink_step] : NULL;
     const face_layers_state_t st = {
-        .eyeL = lid ? lid : e->eyeL, .eyeR = lid ? lid : e->eyeR, .brows = e->brows,
-        .mouth = fv.mouth_now ? fv.mouth_now : e->mouth, .face = e->face,
+        .eyeL = lid ? lid : fv.pass[0] ? "sleepy" : e->eyeL, .eyeR = lid ? lid : fv.pass[1] ? "sleepy" : e->eyeR,
+        .brows = e->brows, .mouth = fv.mouth_now ? fv.mouth_now : e->mouth,
+        .face = fv.blush_face ? fv.blush_face : "calm", .face_opa = (uint8_t) lroundf(fv.blush * 255.f),
+        .brow_dx = {fv.brow_off[0][0], fv.brow_off[1][0]}, .brow_dy = {fv.brow_off[0][1], fv.brow_off[1][1]},
         .gaze_x = fv.look[0], .gaze_y = fv.look[1], .turn_x = fv.look[2], .turn_y = fv.look[3],
         .sway_x = fv.sway_px,
         .iris_dx = {fv.iris_off[0][0], fv.iris_off[1][0]}, .iris_dy = {fv.iris_off[0][1], fv.iris_off[1][1]},
@@ -336,9 +345,25 @@ static void layers_tick(uint32_t now) {
             changed = true;
         }
     }
-    for (int i = 0; i < 2; i++) {
+    if ((fv.pass[0] || fv.pass[1]) && (int32_t) (now - fv.pass_until) >= 0) {
+        fv.pass[0] = fv.pass[1] = false;
+        changed = true;
+    }
+    // Her blush comes and goes; while it goes, its skin is still the one fading
+    const bool blushing = fv.shown != NULL && strcmp(fv.shown->face, "calm") != 0;
+    if (blushing) {
+        fv.blush_face = fv.shown->face;
+    }
+    const float blush_to = blushing ? 1.f : 0.f;
+    if (fv.blush != blush_to && dt > 0) {
+        const float step = dt / BLUSH_S;
+        fv.blush = fabsf(blush_to - fv.blush) <= step ? blush_to : fv.blush + (blush_to > fv.blush ? step : -step);
+        changed = true;
+    }
+    float *offsets[] = {fv.iris_off[0], fv.iris_off[1], fv.brow_off[0], fv.brow_off[1]};
+    for (int i = 0; i < 4; i++) {
         for (int j = 0; j < 2; j++) {
-            float *o = &fv.iris_off[i][j];
+            float *o = &offsets[i][j];
             if (*o != 0) {
                 *o = fabsf(*o) < .3f ? 0 : *o * (1.f - LOOK_EASE);
                 changed = true;
@@ -451,20 +476,37 @@ static void apply_rest(void) {
 }
 
 
-// A face of layers: when an eye changes seed, its new iris starts where the old one was on the screen and glides to its
-// own place, as her gaze does; her lids, brows and mouth change at once. An eye closed has no iris: nothing to glide
-static void glide_irises(const expression_t *from, const expression_t *to) {
+// A face of layers, when her expression changes: what moves on a face moves, what changes shape cuts. Each new iris
+// and brow starts where the old one was on the screen and glides to its own place, as her gaze does. An eye that opens
+// or shuts passes through her half-shut lids, as in a blink. Her eyes as wholes, her lids' shapes and her mouth cut
+static void move_parts(const expression_t *from, const expression_t *to) {
     const char *old[2] = {from->eyeL, from->eyeR}, *now[2] = {to->eyeL, to->eyeR};
+    const char *side[2] = {"L", "R"};
     for (int i = 0; i < 2; i++) {
         float ox, oy, nx, ny;
+        char a[32], b[32];
+        if (strcmp(from->brows, to->brows) != 0) {
+            snprintf(a, sizeof(a), "brow_%s_%s", from->brows, side[i]);
+            snprintf(b, sizeof(b), "brow_%s_%s", to->brows, side[i]);
+            if (face_layers_centre(a, &ox, &oy) && face_layers_centre(b, &nx, &ny)) {
+                fv.brow_off[i][0] += ox - nx;
+                fv.brow_off[i][1] += oy - ny;
+            }
+        }
         if (strcmp(old[i], now[i]) == 0) {
             continue;
         }
-        if (face_layers_iris(old[i], i, &ox, &oy) && face_layers_iris(now[i], i, &nx, &ny)) {
+        const bool was_open = face_layers_iris(old[i], i, &ox, &oy), open = face_layers_iris(now[i], i, &nx, &ny);
+        if (was_open && open) {
             fv.iris_off[i][0] += ox - nx;
             fv.iris_off[i][1] += oy - ny;
         } else {
             fv.iris_off[i][0] = fv.iris_off[i][1] = 0;
+        }
+        float hx, hy;
+        if (was_open != open && face_layers_iris("sleepy", i, &hx, &hy)) {
+            fv.pass[i] = true;
+            fv.pass_until = lv_tick_get() + PASS_MS;
         }
     }
 }
@@ -472,7 +514,7 @@ static void glide_irises(const expression_t *from, const expression_t *to) {
 
 static void show_expression(const expression_t *e) {
     if (fv.layered && fv.shown != NULL) {
-        glide_irises(fv.shown, e);
+        move_parts(fv.shown, e);
     }
     fv.shown = e;
     if (fv.layered) {
