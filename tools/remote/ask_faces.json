@@ -1,0 +1,22 @@
+[
+ [0.5, "chat", "Please show me your happy face. Just the face, no words needed."],
+ [3.0, "chat", "Please show me your laugh face. Just the face, no words needed."],
+ [5.5, "chat", "Please show me your wink face. Just the face, no words needed."],
+ [8.0, "chat", "Please show me your shy face. Just the face, no words needed."],
+ [10.5, "chat", "Please show me your surprised face. Just the face, no words needed."],
+ [13.0, "chat", "Please show me your thinking face. Just the face, no words needed."],
+ [15.5, "chat", "Please show me your sad face. Just the face, no words needed."],
+ [18.0, "chat", "Please show me your pout face. Just the face, no words needed."],
+ [20.5, "chat", "Please show me your sleepy face. Just the face, no words needed."],
+ [23.0, "chat", "Please show me your dizzy face. Just the face, no words needed."],
+ [25.5, "chat", "Please show me your smile face. Just the face, no words needed."],
+ [28.0, "chat", "Please show me your angry face. Just the face, no words needed."],
+ [30.5, "chat", "Please show me your disgust face. Just the face, no words needed."],
+ [33.0, "chat", "Please show me your sulk face. Just the face, no words needed."],
+ [35.5, "chat", "Please show me your sultry face. Just the face, no words needed."],
+ [38.0, "chat", "Please show me your flushed face. Just the face, no words needed."],
+ [40.5, "chat", "Please show me your kiss face. Just the face, no words needed."],
+ [43.0, "chat", "Please show me your tease face. Just the face, no words needed."],
+ [45.5, "chat", "Please show me your neutral face. Just the face, no words needed."],
+ [48.0, "end"]
+]

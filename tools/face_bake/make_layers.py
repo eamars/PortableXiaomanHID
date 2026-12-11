@@ -78,9 +78,11 @@ TAKES = {
 # A small turn of her head, drawn by moving each layer by its depth: what is nearer the viewer moves further, the back
 # of her head moves the other way (as Live2D draws a small head angle). The share of a full turn each part moves; a
 # full turn is TURN_SHARE of her face's width, so every character turns alike whatever her layers' resolution; a
-# state's "turn" is [across, up-down], each from -1 to 1. Larger turns are the turret's.
+# state's "turn" is [across, up-down], each from -1 to 1. Larger turns are the turret's. What she wears on her head
+# (a headband, a flower, ears on a band) sits on her hair and is drawn over it, so it moves as her front hair does:
+# moving less, it would stay behind on the screen while her hair slides under it.
 TURN_SHARE = 0.046
-DEPTH = {"back_hair": -0.35, "ears": -0.25, "earwear": -0.25, "headwear": 0.1, "face": 0.3, "front_hair": 0.55,
+DEPTH = {"back_hair": -0.35, "ears": -0.25, "earwear": -0.25, "headwear": 0.55, "face": 0.3, "front_hair": 0.55,
          "eyewhite": 0.8, "iris": 0.8, "eyelash": 0.8, "brow": 0.75, "mouth": 0.75, "nose": 1.0}
 IRIS = "surprised"   # whose irises are whole (wide eyes), to move under every other seed's lids
 SKIN_MARGIN, SKIN_GAP = 2, 12   # how much nearer her skin's colour than her eye white's a pixel must be to be skin
@@ -269,6 +271,26 @@ def seen_white(white, src, face, iris, lash):
     return out
 
 
+def under_lid(white, lash):
+    """The eye white below her upper lid. Where an eye is narrowed (sleepy, sad), see-through's eye white, or calm's
+    borrowed for it, can reach above the lid her seed draws, and her iris, clipped by the white, then shows over the
+    skin above the lid. In each column the upper lid is the thickest run of her lashes above the white's middle (the
+    lashes hold her lid's crease too, a thin line above it): the white is cut above its middle (the lashes cover the
+    rest)."""
+    out = white.copy()
+    lid = lash[..., 3] > 128
+    for x in np.nonzero(white[..., 3].any(0))[0]:
+        rows = np.nonzero(white[:, x, 3])[0]
+        middle = (rows[0] + rows[-1]) // 2
+        col = np.nonzero(lid[:middle + 1, x])[0]
+        if not len(col):
+            continue
+        runs = np.split(col, np.nonzero(np.diff(col) > 1)[0] + 1)
+        run = max(runs, key=len)
+        out[:(run[0] + run[-1]) // 2, x, 3] = 0
+    return out
+
+
 def halves(a, cx):
     """A layer of both eyes (or brows) as the left one and the right one, as seen, split at the face's middle."""
     left, right = a.copy(), a.copy()
@@ -425,6 +447,7 @@ def build(name, out=None):
         Image.fromarray(a[y0:y1, x0:x1]).save(out / f"{key}.png")
         layers[key] = [int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
 
+    parts = {}
     for part in BODY:
         # Her body is the same in every seed, but see-through draws some parts on one split and not another (her flower
         # and bow): each part from the calm seed if it has it, else from the seed where it shows most.
@@ -435,7 +458,16 @@ def build(name, out=None):
             chosen = found[0] if shows(load(calm / f"{part}.png")) else max(found, key=lambda a: int((a[..., 3] > 128).sum()))
             if part == "face":
                 chosen = under_hair(chosen, load(calm / "front hair.png"))
-            keep(part.replace(" ", "_"), chosen)
+            parts[part] = chosen
+    if "headwear" in parts:
+        # Her clothes never lie under what she wears on her head: see-through can draw a headband into her topwear too,
+        # and her body does not turn, so that copy would show beside the band as her head turns
+        worn = box_mean((parts["headwear"][..., 3] > 20).astype(np.float32), 3) > 0
+        for part in BODY_PARTS & parts.keys():
+            parts[part] = parts[part].copy()
+            parts[part][worn, 3] = 0
+    for part, chosen in parts.items():
+        keep(part.replace(" ", "_"), chosen)
     calm_nose = load(calm / "nose.png")
     n = nose(np.asarray(Image.open(calm / "src_img.png").convert("RGBA")), face, calm_nose)
     if n is not None:
@@ -451,7 +483,10 @@ def build(name, out=None):
             skin = under_hair(load(d / "face.png"), load(calm / "front hair.png"))
             n = nose(np.asarray(Image.open(d / "src_img.png").convert("RGBA")), skin, calm_nose)
             if n is not None:
-                skin = np.asarray(Image.alpha_composite(Image.fromarray(skin), Image.fromarray(n)))
+                skin = np.asarray(Image.alpha_composite(Image.fromarray(skin), Image.fromarray(n))).copy()
+            # An expression colours her skin and does not reshape it: her face's outline is calm's. Where Qwen moved
+            # her hair, see-through's skin reaches past it, and would show as a strip of skin through her hair
+            skin[..., 3] = np.minimum(skin[..., 3], face[..., 3])
             keep(f"face_{state}", skin)
         if take.get("eyes"):
             for part in (OPEN if take["eyes"] == "open" else SHUT):
@@ -465,6 +500,7 @@ def build(name, out=None):
                 if part == "eyewhite":
                     a = seen_white(a, np.asarray(Image.open(d / "src_img.png").convert("RGBA")), load(d / "face.png"),
                                    load(d / "irides.png"), load(d / "eyelash.png"))
+                    a = under_lid(a, load(d / "eyelash.png"))
                 for side, h in halves(a, cx).items():
                     if part == "irides":
                         irises[(state, side)] = h

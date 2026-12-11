@@ -27,7 +27,7 @@
   "back_hair": -0.35,
   "ears": -0.25,
   "earwear": -0.25,
-  "headwear": 0.1,
+  "headwear": 0.55,
   "face": 0.3,
   "front_hair": 0.55,
   "eyewhite": 0.8,
@@ -226,15 +226,15 @@
   ],
   "eyewhite_sad_L": [
    458,
-   554,
+   558,
    109,
-   50
+   46
   ],
   "eyewhite_sad_R": [
    703,
-   517,
+   522,
    116,
-   49
+   44
   ],
   "eyelash_sad_L": [
    430,
@@ -292,15 +292,15 @@
   ],
   "eyewhite_sleepy_L": [
    458,
-   553,
+   566,
    109,
-   50
+   37
   ],
   "eyewhite_sleepy_R": [
    703,
-   518,
+   526,
    116,
-   49
+   41
   ],
   "eyelash_sleepy_L": [
    437,
@@ -328,15 +328,15 @@
   ],
   "eyewhite_pout_L": [
    458,
-   555,
+   559,
    109,
-   48
+   44
   ],
   "eyewhite_pout_R": [
    703,
-   517,
+   518,
    116,
-   49
+   48
   ],
   "eyelash_pout_L": [
    431,
@@ -383,14 +383,14 @@
   "face_shy": [
    409,
    275,
-   442,
+   441,
    559
   ],
   "eyewhite_shy_L": [
    460,
-   553,
+   554,
    117,
-   50
+   49
   ],
   "eyewhite_shy_R": [
    703,
@@ -544,9 +544,9 @@
   ],
   "eyewhite_angry_L": [
    457,
-   556,
+   558,
    122,
-   45
+   43
   ],
   "eyewhite_angry_R": [
    700,
@@ -585,22 +585,22 @@
    49
   ],
   "face_sultry": [
-   384,
-   234,
-   471,
-   600
+   403,
+   275,
+   447,
+   559
   ],
   "eyewhite_sultry_L": [
    458,
-   553,
+   561,
    109,
-   50
+   42
   ],
   "eyewhite_sultry_R": [
    703,
-   518,
+   519,
    116,
-   49
+   48
   ],
   "eyelash_sultry_L": [
    422,
@@ -634,15 +634,15 @@
   ],
   "face_flushed": [
    407,
-   247,
-   444,
-   588
+   275,
+   443,
+   560
   ],
   "eyewhite_flushed_L": [
    456,
-   556,
+   558,
    116,
-   48
+   46
   ],
   "eyewhite_flushed_R": [
    702,
@@ -681,16 +681,16 @@
    85
   ],
   "face_disgust": [
-   377,
-   219,
-   491,
-   621
+   403,
+   275,
+   447,
+   560
   ],
   "eyewhite_disgust_L": [
    456,
-   573,
+   574,
    117,
-   30
+   29
   ],
   "eyewhite_disgust_R": [
    693,

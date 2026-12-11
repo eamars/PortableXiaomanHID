@@ -123,7 +123,8 @@ def record(unit, script_path, out, fps, seed=0):
     """Record her as the board draws her: stop her clock, then for each frame do the script's events that are due, move
     the clock on one frame and take the screen. The script is a JSON list of [seconds, command, args...], with the
     commands express, look (dir, ms), say (text), tap (x, y: into her events; her face does not change by itself),
-    rotate (deg), nudge (x: px/s pushed into her bangs), and end. With a seed she starts from rest and her random choices
+    rotate (deg), nudge (x: px/s pushed into her bangs), chat (text: a message for her agent, waited for until she is
+    done; her clock stays stopped meanwhile, so the frames show what she chose, not how long she thought), and end. With a seed she starts from rest and her random choices
     (blinks, glances) are a fixed sequence, as tools/face_bake/animate.py draws them. Returns the frames"""
     from PIL import Image
     script = sorted(json.loads(pathlib.Path(script_path).read_text(encoding="utf-8")), key=lambda e: e[0])
@@ -136,6 +137,7 @@ def record(unit, script_path, out, fps, seed=0):
         "tap": lambda x, y: unit.post(f"/touch?x={x}&y={y}"),
         "rotate": lambda deg: unit.post(f"/rotate?deg={deg}"),
         "nudge": lambda x: unit.post(f"/nudge?x={x}"),
+        "chat": lambda text: chat(unit, text),
         "end": lambda: None,
     }
     frames, at, t0 = [], 0, time.time()

@@ -1,0 +1,22 @@
+[
+ [0.5, "express", "happy"],
+ [3.0, "express", "laugh"],
+ [5.5, "express", "wink"],
+ [8.0, "express", "shy"],
+ [10.5, "express", "surprised"],
+ [13.0, "express", "thinking"],
+ [15.5, "express", "sad"],
+ [18.0, "express", "pout"],
+ [20.5, "express", "sleepy"],
+ [23.0, "express", "dizzy"],
+ [25.5, "express", "smile"],
+ [28.0, "express", "angry"],
+ [30.5, "express", "disgust"],
+ [33.0, "express", "sulk"],
+ [35.5, "express", "sultry"],
+ [38.0, "express", "flushed"],
+ [40.5, "express", "kiss"],
+ [43.0, "express", "tease"],
+ [45.5, "express", "neutral"],
+ [48.0, "end"]
+]
