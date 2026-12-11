@@ -40,3 +40,9 @@
 - The first recording showed DeepSeek-chan's face hardly moving (0 to 1 px): a full turn was 16 layer px for every character, and her layers are drawn at more than twice Claude-chan's resolution, so on screen her turn was 2.9% of her face's width against Claude-chan's 4.7%, and her glances had moved her head as little. A full turn is now 4.6% of her face's width (`TURN_SHARE`): Claude-chan's stays 16 px; DeepSeek-chan's is 25 (her pack 2.64 MB, her fit unchanged).
 - On the unit (firmware 47224d8fded61b90), recorded before and after with the same script: her nose moves 2 to 3 px with the pose and her face's outline about 1 px, up and right while she thinks, down when sad, down and left when shy. Composing: 6 to 9 ms a frame on average, the longest 29 ms.
 - The tilt is left out, on ADR-001's measurement of bending her picture on this board (README, step 4); drawn tilts belong to step 5.
+
+## 2026-12-11: step 5, the pipeline after this ADR
+
+- `tools/face_bake/analyse_pack.py` reads a character's pack as the board loads it and measures, per layout: where its bytes go, the layers no reachable state draws, the pixels always hidden under the layers over them (with a margin for a full turn), how much of each state's parts repeats her calm ones, and the pixels a whole frame visits. Both packs analysed (`logs/pack_<name>.json`): a third of every layer's box is empty, about an eighth of what is drawn is never seen, states share 3 to 5% of their pixels, the landscape face layout is 45% of each pack, a whole frame visits 1.7 to 3.3 times the panel's pixels.
+- From it, [ADR-007](../ADR-007-face-pipeline/README.md), the pipeline in stages, is drafted for the owner.
+- ADR-006 is Built: steps 1 to 4 were each seen by the owner on the unit.

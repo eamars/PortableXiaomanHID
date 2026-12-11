@@ -1,6 +1,6 @@
 # ADR-006: Her face moves from one expression to the next
 
-**Status: Open** (2026-12-11). The irises' glide is built and on the unit. The plan below was rewritten after the owner pointed out that her eyes must stay where they are on her face, and is for the owner to approve before any more is built. Follows [ADR-001](../ADR-001-xiaoman-face/README.md), her face as layers.
+**Status: Built** (2026-12-11). Steps 1 to 4 are on the unit, each seen by the owner; step 5 is [ADR-007](../ADR-007-face-pipeline/README.md), drafted for the owner. Follows [ADR-001](../ADR-001-xiaoman-face/README.md), her face as layers.
 
 ## What we want
 
