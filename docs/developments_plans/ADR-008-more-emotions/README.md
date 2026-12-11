@@ -1,17 +1,18 @@
-# ADR-008: More emotions for every girl, and touch as something she feels
+# ADR-008: More emotions for every girl, and every event as something she feels
 
-**Status: Draft** (2026-12-11), for the owner to approve. Starts once ADR-007 is closed (one ADR open at a time). Builds on ADR-007's pipeline (new seeds and new lines of her animation) and on ADR-005's events (a touch reaches her as a knock does).
+**Status: Draft** (2026-12-11), for the owner to approve. Starts once ADR-007 is closed (one ADR open at a time). Builds on ADR-007's pipeline (new seeds and new lines of her animation) and on ADR-005's events (a touch reaches her as a knock does, and nothing reaches her face but through her).
 
 ## What we want
 
 Each girl can show more of what she feels: anger, contempt, sulking at you, and some flirtatious and erotic faces, not only the eleven she has (neutral, smile, happy, laugh, wink, shy, surprised, thinking, sad, pout, sleepy). The same emotions for Xiaoman, Claude-chan and DeepSeek-chan, each drawn in her own picture's style.
 
-A touch on her screen is something that happens to her, which she answers as she chooses, not a reflex of the face: she is told, in words, where on her she was touched and how (a tap on her nose, a stroke down her hair), and her face shows what she makes of it.
+What happens to her (a touch on her screen, a knock, a shake, being picked up, being lifted from her sleep) is something she answers as she chooses, never a reflex of the face. She is told in words what happened, for a touch where on her and how (a tap on her nose, a stroke down her hair), and her face shows what she makes of it.
 
 ## The owner's direction (2026-12-11)
 
 - "consider if you need to add more emotions and how. For example, 鄙视，生气，不理你 etc. Some erotic emotions are also welcome. Not only Xiaoman, but all girls."
 - "I want you to decouple the touch event. The touch event shall be considered as an input event to the agent, not to be responded at real time to the UI. And the touch shall be translated to AI readable text, not a coordinate or such, like a specific location being touched so the agent don't need to perform transform etc."
+- "I don't want any direct event to control the UI. Like the pickup event should still be input as a agent input."
 - From ADR-007: the pipeline is proven first and the girls follow it unchanged; states and commands are compiled on the computer, not worked out on the board.
 
 ## What we know (2026-12-11)
@@ -53,7 +54,12 @@ A touch on her screen is something that happens to her, which she answers as she
 - The face answers a touch by itself, at once: a finger down, she looks toward it; a tap, she is happy (laughing one time in three); three quick taps are a pat, and she is shy. Her agent decides none of it.
 - Her agent hears of touches only as counts, added to her next turn when someone sends her a message: "Since your last message, someone touched your screen: 2 taps and 1 pat; the last one just now." A touch never starts her turn by itself, and nothing says where it was.
 - Her body's events already take the path a touch needs (ADR-005): an event marks her inbox, she waits 3 s for what follows, and the turn starts with one line in words ("[device] Something happened to the device you live on: at 01:31 you were picked up off the table").
-- A knock, a shake, being picked up still make her face react by itself at once (`body.c`: surprised, dizzy). A touch does not wake her (her sleep follows how the unit is held).
+- **Every other event that reaches the screen without her** (`body.c`, the only caller of the face besides her and the remote tools):
+  - a knock: surprised; a shake: dizzy; picked up: surprised, then happy (`face_view_react`), each as well as reaching her as an event;
+  - laid face down and still: the screen goes dark; lifted: it lights, with a scripted sleepy face and a blink (`face_view_sleep`), as well as the event;
+  - the unit turned: the screen turns to stay upright (`face_view_rotate`);
+  - the unit moving: her bangs swing as a spring (`face_view_motion`).
+  A touch does not wake her: her sleep follows how the unit is held.
 
 **Where on her a touch is, in words** (`logs/touch_map_probe.png`): from her design layers, each spot of the screen is the part drawn on top there at rest, and her face skin is divided by its features (forehead above her brows; her cheeks beside her nose, down to her mouth; her chin below it). Probed in portrait on all three, the screen reads as forehead, her left or right eye and eyebrow, cheeks, nose, lips, chin, ears, bangs, hair, headdress, neck, chest, shoulders, and beside her. Her left is the viewer's right. Two faults to fix in the build: the edges of her nose and lips have gaps that read as "beside her", and the chest and shoulders are split by a straight line, not her clothes.
 
@@ -74,15 +80,18 @@ A touch on her screen is something that happens to her, which she answers as she
    - **The board turns a touch into words** (`face_view.c`): a tap; taps again in a moment on the same part ("tapped your head three times"); a stroke, a finger moving across her, from where to where ("stroked your hair, from the top of your head down to your left shoulder"); a hold, and how long. Her head's small turn is left out: the map is her face at rest.
    - **It reaches her as an event** (`her.c`, ADR-005's path): one line in her turn, "[device] Someone touched you: at 14:02 you were stroked …; at 14:02 your nose was tapped twice." Touches gather until 3 s after the last one. The counts in her next message's note go.
    - **The face no longer answers a touch by itself:** no look toward the finger, no happy, laugh or shy. Her face shows "thinking" while her turn runs, as for any message, then what she chooses, or nothing (stay silent).
-4. **Each girl through the pipeline:** her seeds, the split, the bake, `compare.py` against her design, `check_board.py` on the unit, her recording.
+4. **No event drives her face** (`body.c`, `face_view.c`): a knock, a shake, being picked up reach her only as events, with no face of their own; on waking, the screen lights with the face she had, and her waking expression is hers (the event already tells her she woke). What her face shows is only what she chooses, her mood, and her own life (blinks, glances). Three things stay on the board, none of them a reaction in her place:
+   - the screen turning to stay upright: it keeps her picture the right way up, and waiting for her turn would leave her upside down for seconds;
+   - her bangs swinging with the motion: physics, as her blinking is;
+   - the screen dark while she lies face down: it darkens a screen nobody can see, and saves its power.
+5. **Each girl through the pipeline:** her seeds, the split, the bake, `compare.py` against her design, `check_board.py` on the unit, her recording.
 
 **Not in this ADR:**
-- A knock, a shake, being picked up keep their reflex on her face (surprised, dizzy) as well as reaching her as events: a start at a knock is faster than thought. It comes back if the owner wants those decoupled too.
 - A feeling kind for desire, so her mood could rest on a sultry face. That changes how she behaves, not only what her face can show; it comes back if the owner wants it once she has the faces.
 
 ## How the unit shows it works
 
-- A touch on her nose, a stroke down her hair, three taps on her head each reach her as a line saying where and how (her chat log shows it), and her face changes only when she answers. The time from the finger to her face is measured on the unit (her turn on the local engine; not measured before).
+- A touch on her nose, a stroke down her hair, three taps on her head each reach her as a line saying where and how (her chat log shows it), and her face changes only when she answers. A knock, a shake, a pickup, a wake likewise: recorded on the unit, her face does not change before her turn. The time from the finger to her face is measured on the unit (her turn on the local engine; not measured before).
 
 - Each girl's new faces, on the unit, match her pack as the board's copy draws them, pixel for pixel (`check_board.py`); `compare.py` keeps her within about 1% of her design.
 - Asked in chat to be angry, sulk, or flirt, she shows the face, and the owner judges how each looks on each girl.
@@ -90,5 +99,6 @@ A touch on her screen is something that happens to her, which she answers as she
 ## Decisions for the owner
 
 - **Which emotions.** Recommended: the six seeds that worked and the sulk. Cost of more: another 90–300 KB a face per girl, and a probe first.
-- **Touch has no reflex left** (step 3). Recommended, as the owner directs. Its cost: her face answers a touch only after her turn starts (3 s of gathering, then the engine's time to her face), where today it answers at once; while the computer's engine is off, a touch shows nothing.
+- **No event drives her face** (steps 3 and 4), as the owner directs. Its cost: her face answers a touch, a knock or a pickup only after her turn starts (3 s of gathering, then the engine's time to her face), where today it answers at once; while the computer's engine is off, she shows nothing of them.
+- **What stays on the board** (step 4): the screen turning upright, her bangs' swing, the screen dark face down. Recommended, for the reasons there. The cost of giving them to her too: a turn's delay before her picture is the right way up, bangs that hang still while she is carried, and a tool for her to put the screen out.
 - **Her list of faces from her pack** (step 2). Recommended: one list, made once, cannot drift from what her pack holds. Cost of keeping it in the harness's code: every new face is a firmware change and two character files, and a list that names a face her pack lacks fails only when she uses it.
