@@ -19,6 +19,8 @@ The controls her agent has (her expression, where she looks, what she says) and 
 - On 嫌弃 (disgust): the first contempt face was not striking enough ("嫌弃脸不够带感"); learn from the look of the girls in 嫌な顔されながらおパンツ見せてもらいたい. Its reference picture is for us to look at only, not fed to Qwen; only her face is taken, the series' framing is not.
 - On Claude-chan: her picture was drawn nearly full length, Xiaoman's and DeepSeek-chan's head and shoulders; the board shows almost only her upper body, so redraw hers for finer detail.
 - From ADR-007: the pipeline is proven first and the girls follow it unchanged; states and commands are compiled on the computer, not worked out on the board.
+- On what see-through is sent: "for seeded image and anything that is fed through the see-through it should be the full head, and upper torso that should not be clipped BEFORE sending to the board. The board can clip of course if the image is larger."
+- "Remove the old eye and mouth pipeline and other stale assets before the finish of ADR-008."
 
 ## What we know (2026-12-11)
 
@@ -102,6 +104,7 @@ The controls her agent has (her expression, where she looks, what she says) and 
    - **What happens to her, in words:** every event (a touch where on her and how, a knock, a shake, a pickup, falling asleep, waking) goes into one feed, in the words her agent gets. Her own agent reads it; `GET /events?from=N` gives it to anyone else, as `/log` does its lines (the next position in a header; `wait=SECONDS` to hold the request until there is one). `/touches` (coordinates) goes; `/touch` and `/event` stay, to test the path, and now produce events like real ones.
    - **Her own agent can be switched off** (`POST /her?on=0`, kept across restarts): events then go only to the feed, and nothing on the unit answers them, for an agent on a computer to drive her. `xh.py` gets `events` and `her on|off`.
 6. **Each girl through the pipeline:** her seeds, the split, the bake, `compare.py` against her design, `check_board.py` on the unit, her recording.
+7. **The old eye and mouth pipeline goes**, now that every girl has a layer set: on the computer `make_parts.py`'s per-state edits, `bake.py`, `check_parts.py`, the sprite bake in `bake_board.py` and the mockup that draws its parts (`tools/face_mockup/`), with each girl's edits, `face.json` and the base pictures no calm picture comes from; on the board the sprite face (`face_part.c`) and its branches in `face_view.c`. What the layered pipeline still takes from them stays, moved where it belongs: the image service's calls, and where Xiaoman's eyes set every girl's place on the screen (two numbers). AGENTS.md follows. The ADR does not close with any of it left.
 
 **Not in this ADR:**
 - A feeling kind for desire, so her mood could rest on a sultry face. That changes how she behaves, not only what her face can show; it comes back if the owner wants it once she has the faces.
