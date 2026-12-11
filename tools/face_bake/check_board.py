@@ -1,6 +1,7 @@
 """Whether render.Board draws what the unit draws: her clock stopped, each expression shown and settled, the unit's
 screen grabbed and compared with Board's frame of the same state, pixel for pixel. The unit must run this
-character's pack, in portrait, level (her bangs hang straight), with nobody touching her.
+character's pack, in portrait (POST /rotate?deg=0 if it lies otherwise), with nobody touching her; her bangs are held
+straight while the clock is stopped with a seed.
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\check_board.py <name> [expression ...]
 Writes logs/check_board_<name>.png: the unit, Board, and their difference, per expression.
@@ -44,7 +45,7 @@ def main():
     exprs = pack_expressions(board.pack)
     unit = xh.Unit("xiaoman.local")
     rows = []
-    unit.post("/clock?run=0")
+    unit.post("/clock?run=0&seed=1")      # stopped, from rest, her bangs straight however the unit lies
     try:
         for e in wanted or list(exprs):
             shot = grab(unit, e)

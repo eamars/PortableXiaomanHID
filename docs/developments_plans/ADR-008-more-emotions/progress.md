@@ -45,3 +45,19 @@
 - **The board** holds up to 32 expressions and 1024 images in a pack; her "agitated" mood rests on angry; wink and pout's lines were reworded so no two faces say the same.
 - **On the unit:** Claude-chan's pack lists 19 faces; asked to pretend to be angry, she chose angry, and it showed.
 - **Seen, not fixed:** the larger mouth layers (Claude-chan's happy and tease, Xiaoman's tease) carry skin a few levels darker or greyer than her face around the mouth, which can show as a patch; for the owner to judge on the unit.
+
+## 2026-12-12 (night): every face's life cycle, checked on the computer, then on the unit
+
+- **The computer's copy is exact.** `animate.py` draws her animation with the board's clock; `--unit` records the same script on the unit with its clock seeded (`/clock?run=0&seed=N`, which also holds her bangs straight): every frame identical, pixel for pixel (Claude-chan 12 s and 18.5 s, DeepSeek-chan 18.5 s). So her motion is checked on the computer first.
+- **Eye smiles keep their drawing.** ADR-006 fixed her eyes on her face by their lower lid, except an eye smile (her cheeks push the lower lid up). The exception was a list of names (happy, laugh, dizzy), so the new kiss (shut in an eye-smile arc) and sultry (a raised lower lid) were pulled down onto calm's lower lid, up to 32 px. Each state now names its lids in `make_layers.TAKES`: `smile` (happy, laugh, kiss, sultry) or `sign` (dizzy), left as drawn.
+- **Xiaoman's disgust:** see-through found no eye white in the first seed (a squint in shadow and blush), and calm's eye white cut to it showed outside her lids. Three new seeds; the first draws cleanly. Its blush ran over her nose tip as a round pink spot; a second Qwen edit took it out (her teeth and blush kept).
+- **What the computer found, and fixed, in her life cycle:**
+  - She blinked over her own shut eyes in kiss, and a blink swapped both eyes for lids in a wink or tease, so the winking eye flickered. Now she blinks only when an eye is open (her pack has its iris), and a blink shuts only open eyes.
+  - One blush to another (flushed to kiss, shy to disgust) swapped her whole skin in one frame. Now the new skin fades in as the old one fades out (`under` in the composer).
+  - During a blush fading in or out her calm nose and the blush's own nose showed together, a pink outlined double nose. A blush skin now carries its own nose, compared in the bake against her calm face and nose, so it fades as one layer.
+  - Mouths cut with a seed's skin round them showed a pale box where Qwen had shifted the skin's tone (Claude-chan's happy, wink, tease; Xiaoman's tease). A mouth drawn on calm's skin is moved to its tone.
+- **`lifecycle.py`** follows all 342 changes between her 19 expressions through the board's clock (a blink falling due during each): every layer named is in her pack, no blink over a shut eye, each moment settles where her animation says, her blush ends as her face's own. 0 faults for each girl, portrait and landscape; with the old blink rule it finds 1126.
+- **Packs:** Xiaoman 4.34 MB, Claude-chan 3.75 MB, DeepSeek-chan 2.67 MB; compare.py 0.5–1.7% of pixels clearly different from her design.
+- **On the unit** (firmware 4fca027b): Claude-chan and DeepSeek-chan, the emotions script (`animate_emotions.json`) recorded and compared: every frame identical; `check_board.py`, all 19 expressions, portrait: identical. `check_board.py` now seeds the clock, so her bangs hang straight however the unit lies.
+- Xiaoman on the unit: the emotions script, every frame identical; `check_board.py`, all 19 identical. The unit is left with Claude-chan's pack, her agent on, turning with gravity; asked for a blown kiss she chose kiss, which settled into a smile as she talked.
+- **For the owner to judge on the unit:** the seven new faces on each girl, and how each change looks at full speed. Xiaoman's surprised right eye is still flagged as moved (an old seed).
