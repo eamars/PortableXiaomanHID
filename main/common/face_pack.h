@@ -12,6 +12,7 @@ typedef struct {
     lv_image_dsc_t dsc;             // for a text entry: its bytes in data and data_size
     int16_t x, y;                   // may be off the panel (version 3: a layer reaches past it by what a turn moves)
     int16_t depth;                  // version 3: how far a head turn moves the layer, in thousandths of a full turn
+    bool runs;                      // version 3: stored as runs of each row, not as whole rows (face_layers.c reads it)
 } face_image_t;
 
 // Map the partition and check it. Fails (and every lookup returns NULL) when no face has been written

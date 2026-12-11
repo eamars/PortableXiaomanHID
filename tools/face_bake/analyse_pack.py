@@ -19,6 +19,8 @@ import sys
 import numpy as np
 from PIL import Image
 
+from render import decode_runs
+
 HERE = pathlib.Path(__file__).parent
 REPO = HERE.parents[1]
 PANELS = {"face": (456, 280), "talk": (456, 280), "portrait": (280, 456)}
@@ -40,8 +42,11 @@ def read_pack(path):
         if fmt == 2:
             out[name] = {"text": blob.decode()}
             continue
-        rgb = np.frombuffer(blob[:w * h * 2], "<u2").reshape(h, w)
-        a = np.frombuffer(blob[w * h * 2:], np.uint8).reshape(h, w) if fmt == 1 else np.full((h, w), 255, np.uint8)
+        if fmt == 3:
+            rgb, a = decode_runs(blob, w, h)
+        else:
+            rgb = np.frombuffer(blob[:w * h * 2], "<u2").reshape(h, w)
+            a = np.frombuffer(blob[w * h * 2:], np.uint8).reshape(h, w) if fmt == 1 else np.full((h, w), 255, np.uint8)
         out[name] = {"x": x, "y": y, "w": w, "h": h, "fmt": fmt, "depth": depth / 1000, "bytes": size, "rgb": rgb, "a": a}
     return out
 

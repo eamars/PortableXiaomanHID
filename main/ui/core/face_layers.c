@@ -243,6 +243,41 @@ static inline uint16_t blend(uint16_t fg, uint16_t bg, uint32_t a) {
 }
 
 
+// One row of a layer stored as runs (face_pack.h), its left edge at ox, onto line[sx1..sx2]: a solid run copied, a soft
+// one blended by its alpha. The bake stores no layer that bends or is clipped (or clips) as runs
+static void compose_runs(const item_t *it, int32_t iy, int32_t ox, int32_t sx1, int32_t sx2) {
+    const uint8_t *data = it->img->dsc.data;
+    const uint32_t *rows = (const uint32_t *) data;
+    const uint8_t *p = data + rows[iy], *end = data + rows[iy + 1];
+    const uint32_t opa = it->opa;
+    while (p < end) {
+        const uint16_t *head = (const uint16_t *) p;
+        const int32_t at = ox + head[0], n = head[1] & 0x7FFF;
+        const bool soft = (head[1] & 0x8000) != 0;
+        const uint16_t *rgb = head + 2 - at;                    // rgb[x]: the pixel at x on the panel
+        const uint8_t *alpha = soft ? (const uint8_t *) (head + 2 + n) - at : NULL;
+        p = (const uint8_t *) (head + 2 + n) + (soft ? (n + 1) & ~1 : 0);
+        if (at > sx2) {
+            break;
+        }
+        const int32_t a1 = LV_MAX(sx1, at), a2 = LV_MIN(sx2, at + n - 1);
+        if (a2 < a1) {
+            continue;
+        }
+        if (!soft && opa == 255) {
+            memcpy(&line[a1], rgb + a1, (size_t) (a2 - a1 + 1) * 2);
+            continue;
+        }
+        for (int32_t x = a1; x <= a2; x++) {
+            const uint32_t a = (soft ? alpha[x] : 255u) * opa / 255;
+            if (a != 0) {
+                line[x] = a >= 250 ? rgb[x] : blend(rgb[x], line[x], a);
+            }
+        }
+    }
+}
+
+
 static void compose(const item_t *items, int n, const lv_area_t *r) {
     const int32_t x1 = r->x1, x2 = r->x2;
     for (int32_t y = r->y1; y <= r->y2; y++) {
@@ -261,6 +296,10 @@ static void compose(const item_t *items, int n, const lv_area_t *r) {
             }
             const int32_t sx1 = LV_MAX(x1, ox), sx2 = LV_MIN(x2, ox + w - 1 + (frac ? 1 : 0));
             if (sx2 < sx1) {
+                continue;
+            }
+            if (img->runs) {
+                compose_runs(it, iy, ox, sx1, sx2);
                 continue;
             }
             const uint16_t *rgb = (const uint16_t *) img->dsc.data + iy * w - ox;

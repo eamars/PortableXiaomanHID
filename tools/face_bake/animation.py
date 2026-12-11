@@ -69,6 +69,28 @@ def check(anim, layers):
     return missing
 
 
+STATE_LAYERS = ("eyewhite_", "iris_", "eyelash_", "brow_", "mouth_", "face_", "nose_")
+
+
+def drawn(anim):
+    """The layers of her states (STATE_LAYERS) that some state of her animation draws."""
+    ex = anim["expressions"].values()
+    eyes = {e[s] for e in ex for s in ("eyeL", "eyeR")}
+    eyes |= {lid for lid, _ in anim["blink"]["once"] + anim["blink"]["twice"]} | {anim["change"]["pass"][0]}
+    out = {f"{p}_{s}_{side}" for s in eyes for p in ("eyewhite", "iris", "eyelash") for side in "LR"}
+    out |= {f"brow_{e['brows']}_{side}" for e in ex for side in "LR"}
+    out |= {f"mouth_{m}" for m in {e["mouth"] for e in ex} | {m for m in anim["talk"]["mouths"] if m}}
+    out |= {f"{p}_{e['face']}" for e in ex for p in ("face", "nose")}
+    return out
+
+
+def turn_reach(anim):
+    """How far her head turns, across and up-down, at most: her expressions' and looks' turns, and the glides between
+    them (which stay between)."""
+    turns = [e.get("turn", [0, 0]) for e in anim["expressions"].values()] + [l["turn"] for l in anim["looks"].values()]
+    return max(abs(t[0]) for t in turns), max(abs(t[1]) for t in turns)
+
+
 def compile_pack(anim):
     """The pack's texts: {"expressions": ..., "animation": ...}, a line each, words split by spaces."""
     ex = []

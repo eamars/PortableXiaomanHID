@@ -65,10 +65,32 @@ def read_pack(path):
         if fmt == 2:
             out[name] = {"text": blob.decode()}
             continue
-        rgb = np.frombuffer(blob[:w * h * 2], "<u2").reshape(h, w)
-        a = np.frombuffer(blob[w * h * 2:], np.uint8).reshape(h, w) if fmt == 1 else None
+        if fmt == 3:
+            rgb, a = decode_runs(blob, w, h)
+        else:
+            rgb = np.frombuffer(blob[:w * h * 2], "<u2").reshape(h, w)
+            a = np.frombuffer(blob[w * h * 2:], np.uint8).reshape(h, w) if fmt == 1 else None
         out[name] = {"x": x, "y": y, "w": w, "h": h, "fmt": fmt, "depth": depth, "bytes": size, "rgb": rgb, "a": a}
     return out
+
+
+def decode_runs(blob, w, h):
+    """A layer stored as runs (bake_board.encode_runs) as whole rows: its RGB565 and alpha, 0 where nothing is stored."""
+    rgb, a = np.zeros((h, w), np.uint16), np.zeros((h, w), np.uint8)
+    rows = np.frombuffer(blob[:4 * (h + 1)], "<u4")
+    for y in range(h):
+        at = int(rows[y])
+        while at < rows[y + 1]:
+            x, n = struct.unpack_from("<HH", blob, at)
+            soft, n = n >> 15, n & 0x7FFF
+            rgb[y, x:x + n] = np.frombuffer(blob, "<u2", n, at + 4)
+            at += 4 + 2 * n
+            if soft:
+                a[y, x:x + n] = np.frombuffer(blob, np.uint8, n, at)
+                at += (n + 1) & ~1
+            else:
+                a[y, x:x + n] = 255
+    return rgb, a
 
 
 def pack_animation(pack):

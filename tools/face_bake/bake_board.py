@@ -127,7 +127,84 @@ def bake(name, preview):
 
 # ---- A character with a layer set (make_layers.py): her layers, which the board composes -------------------------
 
-FORMAT_TEXT = 2
+FORMAT_TEXT, FORMAT_RUNS = 2, 3
+# The composer's order of what it draws (face_layers.c, items_of), back to front, by the start of a layer's name
+DRAW_ORDER = ("back", "body", "face", ("face_", "nose", "nose_"), "eyewhite_", "iris_", "eyelash_", "brow_", "mouth_",
+              "front_hair", "headwear")
+ALWAYS = ("body", "face", "headwear")    # drawn in every state, unmoved but by her head's turn: what may hide others
+KEEP_WHOLE = ("eyewhite_", "iris_", "front_hair")  # stored whole: an eye white clips its iris, which glides; her bangs
+                                                   # bend
+OPAQUE, TURN_Y_SHARE = 250, 0.6          # face_layers.c: a pixel this opaque is copied, hiding what is under it
+
+
+def draw_place(key):
+    for i, p in enumerate(DRAW_ORDER):
+        for q in (p if isinstance(p, tuple) else (p,)):
+            if key == q or (q.endswith("_") and key.startswith(q)):
+                return i
+    raise ValueError(key)
+
+
+def lround(v):
+    return np.floor(np.abs(v) + 0.5) * np.sign(v)
+
+
+def reach(d_a, d_b, t):
+    """How far apart two layers moved by a turn (d_a, d_b: px for a full turn) can be, the turn reaching t: whole
+    pixels, as the board rounds each, and one more for any difference in rounding."""
+    u = np.linspace(-t, t, 4001)
+    return int(np.abs(lround(u * d_a) - lround(u * d_b)).max()) + 1
+
+
+def eroded(mask, rx, ry):
+    """Where mask holds over the whole box (2rx+1 by 2ry+1) around each pixel; outside it, nowhere."""
+    m = np.pad(mask, ((ry + 1, ry), (rx + 1, rx))).astype(np.int32)
+    c = m.cumsum(0).cumsum(1)
+    h, w = mask.shape
+    box = (c[2 * ry + 1:2 * ry + 1 + h, 2 * rx + 1:2 * rx + 1 + w] - c[:h, 2 * rx + 1:2 * rx + 1 + w]
+           - c[2 * ry + 1:2 * ry + 1 + h, :w] + c[:h, :w])
+    return box == (2 * rx + 1) * (2 * ry + 1)
+
+
+def encode_runs(rgb, alpha):
+    """A layer as runs of each row, the empty pixels not stored: a table of where each row's runs start (h + 1 32-bit
+    offsets), then each run as its x and length (16 bits each, the length's top bit set if it is soft), its RGB565,
+    and for a soft one its alpha, padded to an even length. Solid runs (alpha 255) are copied whole by the board; a
+    solid stretch shorter than SOLID_MIN between soft pixels, or a gap of one empty pixel, is kept in the soft run."""
+    SOLID_MIN = 8
+    h, w = alpha.shape
+    rows, body = [], bytearray()
+    for y in range(h):
+        rows.append(len(body))
+        a = alpha[y]
+        kind = np.where(a == 0, 0, np.where(a == 255, 2, 1))    # 0 empty, 1 soft, 2 solid
+        edges = np.concatenate(([0], np.flatnonzero(np.diff(kind)) + 1, [w]))
+        runs = [[int(kind[e0]), int(e0), int(e1)] for e0, e1 in zip(edges[:-1], edges[1:])]   # [kind, start, end]
+        # A one-pixel gap between stored pixels, and a short solid stretch next to a soft one, become soft
+        for i, r in enumerate(runs):
+            inside = 0 < i < len(runs) - 1
+            if r[0] == 0 and inside and r[2] - r[1] == 1:
+                r[0] = 1
+            elif r[0] == 2 and r[2] - r[1] < SOLID_MIN and any(
+                    0 <= j < len(runs) and runs[j][0] == 1 for j in (i - 1, i + 1)):
+                r[0] = 1
+        merged = []
+        for r in runs:
+            if merged and merged[-1][0] == r[0] and merged[-1][2] == r[1]:
+                merged[-1][2] = r[2]
+            else:
+                merged.append(list(r))
+        for kind_, x0, x1 in merged:
+            if kind_ == 0:
+                continue
+            n = x1 - x0
+            body += struct.pack("<HH", x0, n | (0x8000 if kind_ == 1 else 0))
+            body += rgb[y, x0:x1].astype("<u2").tobytes()
+            if kind_ == 1:
+                body += a[x0:x1].tobytes() + (b"\0" if n & 1 else b"")
+    rows.append(len(body))
+    table = 4 * (h + 1)
+    return np.array(rows, "<u4").__add__(table).astype("<u4").tobytes() + bytes(body)
 BACK = {"back_hair", "ears", "earwear"}       # behind her face, turning with her head
 BODY = {"rest", "neck", "topwear", "neckwear", "objects"}   # behind her face, still
 HEAD = ("ears", "earwear", "headwear")       # what makes her head's width: kept on the panel where it can be
@@ -223,6 +300,15 @@ def bake_layers(name, preview):
     folder = CHARACTERS / name / "layers"
     spec = json.loads((folder / "layers.json").read_text(encoding="utf-8"))
     place = placements(name, spec)
+    anim = animation.load(name)
+    missing = animation.check(anim, spec["layers"])
+    if missing:
+        raise SystemExit("Her layer set lacks what her animation uses:\n  " + "\n  ".join(missing))
+    drawn = animation.drawn(anim)
+    reach_x, reach_y = animation.turn_reach(anim)
+    dead = sorted(k_ for k_ in spec["layers"] if k_.startswith(animation.STATE_LAYERS) and k_ not in drawn)
+    if dead:
+        print(f"{name}: no state draws {', '.join(dead)}: left out")
     depth_of = lambda key: spec["depth"].get(next((p for p in sorted(spec["depth"], key=len, reverse=True)
                                                    if key == p or key.startswith(p + "_")), ""), 0)
     order = {p: i for i, p in enumerate(spec["order"])}
@@ -234,6 +320,8 @@ def bake_layers(name, preview):
         k, t, turn, margin = (place[layout][q] for q in ("k", "t", "turn", "margin"))
         scaled = {}                                      # key: (x, y, RGBA) at the panel's scale, cut to the panel
         for key, (x, y, w, h) in spec["layers"].items():
+            if key in dead:
+                continue
             img = Image.open(folder / f"{key}.png").convert("RGBA")
             x0, y0 = x * k + t[0], y * k + t[1]
             # Resampled onto the panel's own pixel grid at its exact place and size: the whole panel pixels it covers,
@@ -268,8 +356,8 @@ def bake_layers(name, preview):
             still.alpha_composite(Image.fromarray(a), (bx - x0, by - y0))
         if body:
             scaled["body"] = (x0, y0, np.asarray(still))
-        images.append((f"{layout}/back", x0, y0, x1 - x0, y1 - y0, FORMAT_RGB565, int(spec["depth"]["back_hair"] * 1000),
-                       rgb565(np.asarray(canvas)[..., :3]).astype("<u2").tobytes()))
+        back_at = (x0, y0)
+        scaled["back"] = (x0, y0, np.asarray(canvas))
 
         # A face state other than calm (a blush) only where it differs from her calm face, drawn over it
         for key in [k_ for k_ in scaled if k_.startswith("face_")]:
@@ -289,10 +377,43 @@ def bake_layers(name, preview):
             ys, xs = np.nonzero(fa[..., 3] > 2)
             scaled[key] = (xs.min() - margin, ys.min() - margin, fa[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
 
+        # What is never seen: a layer's pixels under a solid part of a layer drawn over it in every state, wherever her
+        # head's turn moves the two apart (that part shrunk by how far). Her irises, eye whites and brows glide and
+        # her bangs bend, so they are neither cut nor hide others
+        depth = {k_: int(round((spec["depth"]["back_hair"] if k_ == "back" else depth_of(k_)) * 1000)) / 1000
+                 for k_ in scaled}
+        turn_px = float(f"{turn:.2f}")                   # as the meta says it
+        W, H = size[0] + 2 * margin, size[1] + 2 * margin
+        def on_canvas(k_):
+            m = np.zeros((H, W), bool)
+            ex, ey, ea = scaled[k_]
+            m[ey + margin:ey + margin + ea.shape[0], ex + margin:ex + margin + ea.shape[1]] = ea[..., 3] >= OPAQUE
+            return m
+        solid = {k_: on_canvas(k_) for k_ in ALWAYS if k_ in scaled}
+        cut_px = 0
+        for key in list(scaled):
+            if key.startswith(("eyewhite_", "iris_", "brow_", "front_hair")):
+                continue
+            hidden = np.zeros((H, W), bool)
+            for f_, m in solid.items():
+                if f_ != key and draw_place(f_) > draw_place(key):
+                    rx = reach(depth[key] * turn_px, depth[f_] * turn_px, reach_x)
+                    ry = reach(depth[key] * turn_px * TURN_Y_SHARE, depth[f_] * turn_px * TURN_Y_SHARE, reach_y)
+                    hidden |= eroded(m, rx, ry)
+            ex, ey, ea = scaled[key]
+            gone = hidden[ey + margin:ey + margin + ea.shape[0], ex + margin:ex + margin + ea.shape[1]] & (ea[..., 3] > 2)
+            if gone.any():
+                ea = ea.copy()
+                ea[gone, 3] = 0
+                scaled[key] = (ex, ey, ea)
+                cut_px += int(gone.sum())
+        print(f"  {layout}: {cut_px} pixels never seen, left out")
+
         sheet = None
         if preview:                                      # her calm face on the panel, as the board draws it
             sheet = Image.new("RGBA", size, (0, 0, 0, 255))
-            sheet.alpha_composite(canvas, (max(x0, 0), max(y0, 0)), (max(-x0, 0), max(-y0, 0)))
+            sheet.alpha_composite(canvas, (max(back_at[0], 0), max(back_at[1], 0)),
+                                  (max(-back_at[0], 0), max(-back_at[1], 0)))
         for key, (cx0, cy0, a) in sorted(scaled.items(), key=lambda kv: order.get(kv[0].split("_")[0], 99)):
             ys, xs = np.nonzero(a[..., 3] > 2)
             if not len(xs):
@@ -301,10 +422,14 @@ def bake_layers(name, preview):
             cx0, cy0 = cx0 + xs.min(), cy0 + ys.min()
             alpha = a[..., 3].copy()
             alpha[alpha <= 2] = 0
-            images.append((f"{layout}/{key}", int(cx0), int(cy0), a.shape[1], a.shape[0], FORMAT_RGB565A8,
-                           int(round(depth_of(key) * 1000)),
-                           rgb565(a[..., :3]).astype("<u2").tobytes() + alpha.tobytes()))
-            if sheet is not None and (key in order or key == "body" or key.endswith(("_calm", "_calm_L", "_calm_R"))):
+            colour = rgb565(a[..., :3]).astype("<u2")
+            if key.startswith(KEEP_WHOLE):
+                fmt, data = FORMAT_RGB565A8, colour.tobytes() + alpha.tobytes()
+            else:
+                fmt, data = FORMAT_RUNS, encode_runs(colour, alpha)
+            images.append((f"{layout}/{key}", int(cx0), int(cy0), a.shape[1], a.shape[0], fmt,
+                           int(round(depth[key] * 1000)), data))
+            if sheet is not None and key != "back" and (key in order or key == "body" or key.endswith(("_calm", "_calm_L", "_calm_R"))):
                 if key.startswith("iris_"):              # an iris shows only on its eye white
                     white = scaled.get(key.replace("iris_", "eyewhite_"))
                     if white is None:
@@ -329,10 +454,6 @@ def bake_layers(name, preview):
         if sheet is not None:
             sheet.convert("RGB").save(OUT / f"{name}_{layout}.png")
     # Her animation, compiled (ADR-007): her expressions, and how she blinks, looks, talks and changes
-    anim = animation.load(name)
-    missing = animation.check(anim, spec["layers"])
-    if missing:
-        raise SystemExit("Her layer set lacks what her animation uses:\n  " + "\n  ".join(missing))
     for key, text in animation.compile_pack(anim).items():
         images.append((key, 0, 0, 0, 0, FORMAT_TEXT, 0, text.encode()))
 

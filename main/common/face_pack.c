@@ -17,7 +17,9 @@
 #define FACE_PACK_NAME_LEN 32
 #define FACE_PACK_MAX_IMAGES 512
 
-enum { FORMAT_RGB565 = 0, FORMAT_RGB565A8 = 1, FORMAT_TEXT = 2 };
+// FORMAT_RUNS: each row's runs of stored pixels (tools/face_bake/bake_board.py, encode_runs), after a table of where each
+// row's runs start (h + 1 offsets from the image's start)
+enum { FORMAT_RGB565 = 0, FORMAT_RGB565A8 = 1, FORMAT_TEXT = 2, FORMAT_RUNS = 3 };
 
 typedef struct __attribute__((packed)) {
     char magic[4];
@@ -103,7 +105,11 @@ esp_err_t face_pack_init(void) {
         }
         const uint32_t px = (uint32_t) e.w * e.h;
         const uint32_t need = e.format == FORMAT_RGB565A8 ? px * 3 : e.format == FORMAT_RGB565 ? px * 2 : e.size;
-        if (e.offset + e.size > part->size || e.size != need || e.format > FORMAT_TEXT) {
+        const uint32_t *rows = (const uint32_t *) ((const uint8_t *) map + e.offset);
+        const bool runs_ok = e.format != FORMAT_RUNS ||
+                             (e.offset % 4 == 0 && e.size >= 4u * (e.h + 1u) && e.offset + e.size <= part->size &&
+                              rows[0] == 4u * (e.h + 1u) && rows[e.h] == e.size);
+        if (e.offset + e.size > part->size || e.size != need || e.format > FORMAT_RUNS || !runs_ok) {
             ESP_LOGE(TAG, "Image %" PRIu32 " (%.*s) is damaged", i, FACE_PACK_NAME_LEN, e.name);
             continue;
         }
@@ -113,6 +119,7 @@ esp_err_t face_pack_init(void) {
         img->image.x = e.x;
         img->image.y = e.y;
         img->image.depth = e.depth;
+        img->image.runs = e.format == FORMAT_RUNS;
         img->image.dsc = (lv_image_dsc_t) {
             .header = {
                 .magic = LV_IMAGE_HEADER_MAGIC,
