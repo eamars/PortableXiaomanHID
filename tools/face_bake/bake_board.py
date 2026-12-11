@@ -121,6 +121,8 @@ def encode_runs(rgb, alpha):
 BACK = {"back_hair", "ears", "earwear"}       # behind her face, turning with her head
 BODY = {"rest", "neck", "topwear", "neckwear", "objects"}   # behind her face, still
 HEAD = ("ears", "earwear", "headwear")       # what makes her head's width: kept on the panel where it can be
+CROWN = ("headwear", "front_hair", "back_hair")  # what makes the top of her head
+HEAD_ROOM = 10      # panel px above her head when she is placed by it
 
 
 def cut_edges(spec, folder):
@@ -142,21 +144,23 @@ def cut_edges(spec, folder):
 def fit(spec, folder, f, off, layouts):
     """Her own size and place for one orientation's layouts (they share it: the board moves between them by the layouts'
     own numbers): her eyes where Xiaoman's are (f, off), made smaller if her head is wider than a layout's panel (then
-    her head centred), and larger and moved where a cut side of her picture would show. Returns f and off, for
+    her head centred), and larger and moved where a cut side of her picture would show. Where, made smaller, her eyes'
+    place would leave a band above her head in the layout that shows the most of her, she is placed by her head
+    instead: its top HEAD_ROOM below that layout's top (a closer layout crops it), and made larger, her head's sides
+    cropped, until her picture reaches past the panel wherever it is cut. Returns f and off, for
     canvas = layer * f + off."""
     L = spec["layers"]
     (px0, py0, px1, py1), cut = cut_edges(spec, folder)
     head = [q for q in HEAD if q in L]
     hx0 = min(L[q][0] for q in head) if head else px0
     hx1 = max(L[q][0] + L[q][2] for q in head) if head else px1
+    top = min(L[q][1] for q in CROWN if q in L)
     mid = eye_frame(spec)[0]
     eyes = mid * f + off                                 # where her eyes are on the canvas
     widest = max(layouts, key=lambda l: l["s"] / l["panel"][0])
     g = min(f, widest["panel"][0] / (widest["s"] * (hx1 - hx0)))
-    for _ in range(100):
-        off = eyes - mid * g
-        if g < f:
-            off[0] = widest["cx"] - (hx0 + hx1) / 2 * g  # her head in the middle of the panel
+    most = min(layouts, key=lambda l: l["s"])            # the layout that shows the most of her
+    for _ in range(200):
         # Each cut side off the panel by what a turn moves her picture: an interval of off per axis
         lo, hi = np.array([-np.inf, -np.inf]), np.array([np.inf, np.inf])
         for l in layouts:
@@ -168,9 +172,22 @@ def fit(spec, folder, f, off, layouts):
                     hi[axis] = min(hi[axis], (-b - size[axis] / 2) / s + c[axis] - p0 * g)
                 if side1 in cut:
                     lo[axis] = max(lo[axis], (size[axis] + b - size[axis] / 2) / s + c[axis] - p1 * g)
-        if (lo <= hi).all():
-            return g, np.minimum(np.maximum(off, lo), hi)
-        g *= 1.01                                        # her picture too small to hide its cut sides: larger
+        if not (lo <= hi).all():
+            g *= 1.01                                    # her picture too small to hide its cut sides: larger
+            continue
+        off = eyes - mid * g
+        if g < f:
+            off[0] = widest["cx"] - (hx0 + hx1) / 2 * g  # her head in the middle of the panel
+        off = np.minimum(np.maximum(off, lo), hi)
+        # Where the top of her head is in the layout that shows the most of her (panel y = (y * g + off - cy) * s + h / 2)
+        head_top = (top * g + off[1] - most["cy"]) * most["s"] + most["panel"][1] / 2
+        if g >= f or head_top <= HEAD_ROOM:
+            return g, off
+        # A band above her head: placed by her head instead, made larger until her picture reaches past the panel
+        off[1] = (HEAD_ROOM - most["panel"][1] / 2) / most["s"] + most["cy"] - top * g
+        if lo[1] <= off[1] <= hi[1]:
+            return g, off
+        g = min(g * 1.01, f)
     raise ValueError("no size hides the cut sides of her picture")
 
 
