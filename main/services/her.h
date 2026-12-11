@@ -23,4 +23,10 @@ size_t her_chat_read(size_t from, char *buf, size_t size, size_t *next);
 // Whether she is working on a message
 bool her_busy(void);
 
+// Her agent answers what happens to her and the chat (true, the default), or not: another agent drives the unit over
+// the network, reading her events and setting her face (ADR-008). Kept across restarts. Turned on, she is told only of
+// what happens from then on
+void her_set_on(bool on);
+bool her_on(void);
+
 #endif  // HER_H

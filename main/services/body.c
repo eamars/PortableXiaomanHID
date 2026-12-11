@@ -12,6 +12,7 @@
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "events.h"
 #include "face_view.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -42,21 +43,12 @@ static const char *TAG = "Body";
 #define ACTIVITY_US 1000000         // the activity classifier: a report a second
 #define ACTIVITY_STATES ((1 << PAC_IN_VEHICLE) | (1 << PAC_ON_BICYCLE) | (1 << PAC_ON_FOOT) | (1 << PAC_STILL) | \
                          (1 << PAC_WALKING) | (1 << PAC_RUNNING))
-#define EVENTS_KEPT 12
 #define NVS_NAMESPACE "body"
 #define NVS_AUTO "auto_rotate"
 
 static bno085_i2c_ctx_t imu;
-static portMUX_TYPE events_lock = portMUX_INITIALIZER_UNLOCKED;   // the events: written here, taken by her task
 static bool auto_rotate = true;
 
-// What happened to her, for her next event turn (ADR-005)
-static struct {
-    time_t at;
-    char what[72];
-} events[EVENTS_KEPT];
-static unsigned event_count;
-static void (*on_event)(void);
 
 typedef enum { POSE_UNKNOWN, POSE_UPRIGHT, POSE_FLAT, POSE_FACE_DOWN } pose_t;
 typedef enum { ACT_NONE, ACT_ON_FOOT, ACT_WALKING, ACT_RUNNING, ACT_VEHICLE, ACT_BICYCLE } activity_t;
@@ -80,60 +72,14 @@ static int64_t now_ms(void) {
 }
 
 
-// Something happened to her: kept for her next event turn, and her service is told
+// Something happened to her: into her events, in words ("you were ..."), for her agent and any other (ADR-008)
 static void event(const char *fmt, ...) {
-    char what[72];
+    char what[96];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(what, sizeof what, fmt, ap);
     va_end(ap);
-    taskENTER_CRITICAL(&events_lock);
-    if (event_count == EVENTS_KEPT) {
-        memmove(&events[0], &events[1], sizeof events[0] * (EVENTS_KEPT - 1));
-        event_count--;
-    }
-    events[event_count].at = time(NULL);
-    memcpy(events[event_count].what, what, sizeof what);
-    event_count++;
-    taskEXIT_CRITICAL(&events_lock);
-    ESP_LOGI(TAG, "{\"event\":\"%s\"}", what);
-    if (on_event != NULL) {
-        on_event();
-    }
-}
-
-
-void body_test_event(const char *what) {
-    event("%s", what);
-}
-
-
-void body_on_event(void (*fn)(void)) {
-    on_event = fn;
-}
-
-
-bool body_take_events(char *out, size_t size) {
-    typeof(events) taken;
-    taskENTER_CRITICAL(&events_lock);
-    const unsigned n = event_count;
-    memcpy(taken, events, sizeof events[0] * n);
-    event_count = 0;
-    taskEXIT_CRITICAL(&events_lock);
-    if (n == 0) {
-        return false;
-    }
-    size_t at = (size_t) snprintf(out, size, "[device] Something happened to the device you live on:");
-    for (unsigned i = 0; i < n && at < size; i++) {
-        struct tm t;
-        localtime_r(&taken[i].at, &t);
-        at += (size_t) snprintf(out + at, size - at, "%s at %02d:%02d you were %s", i ? ";" : "", t.tm_hour, t.tm_min,
-                                taken[i].what);
-    }
-    if (at < size) {
-        snprintf(out + at, size - at, ".");
-    }
-    return true;
+    events_add("you were %s", what);
 }
 
 
@@ -367,23 +313,14 @@ static void body_task(void *arg) {
         if (tapped && face_view_touch_ago_ms() > TOUCH_NOT_KNOCK_MS) {
             b.all_knocks += double_tap ? 2 : 1;
             event(double_tap ? "knocked on twice" : "knocked on");
-            if (!b.asleep) {
-                face_view_react("surprised", 1200, NULL);
-            }
         }
         if (shaken) {
             b.all_shakes++;
             event("shaken");
-            if (!b.asleep) {
-                face_view_react("dizzy", 2500, NULL);
-            }
         }
         if (picked_up) {
             b.all_pickups++;
             event("picked up off the table");
-            if (!b.asleep) {
-                face_view_react("surprised", 1000, "happy");
-            }
         }
 
         // Her bangs follow the motion across the screen

@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include "esp_vfs_fat.h"
+#include "events.h"
 #include "esp_netif_types.h"
 #include "face_view.h"
 #include "body.h"
@@ -20,6 +21,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hx.h"
+#include "nvs.h"
 #include "wifi.h"
 
 #define TAG "Her"
@@ -31,19 +33,23 @@
 #define TASK_STACK (32 * 1024)
 #define LOOK_HOLD_MS 4000
 #define MOOD_EVERY_S 60
+#define NVS_NAMESPACE "her"
+#define NVS_ON "on"
 
 static agent_t ag;
 static bool ready;            // her harness is open
 static volatile bool busy;
 static QueueHandle_t inbox;
+static volatile bool on = true;   // her agent answers (false: another agent drives the unit; ADR-008)
+static uint32_t events_from;      // the first of her events she has not been told of
 
-// Something happened to her body (ADR-005): a mark in her inbox, one at a time; events that come within a few seconds
-// of it go in the same turn
+// Something happened to her (ADR-005, ADR-008): a mark in her inbox, one at a time; events that come within a few
+// seconds of it go in the same turn
 #define EVENT_GATHER_MS 3000
 static char event_mark;
 static volatile bool event_queued;
 
-static void body_event(void) {
+static void event_arrived(void) {
     if (inbox == NULL || event_queued) {
         return;
     }
@@ -111,6 +117,30 @@ size_t her_chat_read(size_t from, char *buf, size_t size, size_t *next) {
 
 bool her_busy(void) {
     return busy;
+}
+
+
+void her_set_on(bool answer) {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_ON, answer);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    if (answer && !on) {
+        uint32_t now;
+        char none[1];
+        events_read(UINT32_MAX, none, sizeof none, &now);
+        events_from = now;            // what happened while she was off was another agent's to answer
+    }
+    on = answer;
+    ESP_LOGI(TAG, "Her agent is %s", on ? "on" : "off");
+    chat_line("[harness] Her agent is %s", on ? "on" : "off: another agent drives the unit");
+}
+
+
+bool her_on(void) {
+    return on;
 }
 
 // ------------------------------------------------------------ what the harness shows
@@ -278,33 +308,6 @@ static void open_her(void) {
     show_mood();
 }
 
-// The touches on her screen since her last message, in words, for her next [device] note
-static void touch_news(void) {
-    unsigned taps, pats;
-    uint32_t ago_ms;
-    face_view_take_touch_counts(&taps, &pats, &ago_ms);
-    ag.news[0] = '\0';
-    if (taps == 0 && pats == 0) {
-        return;
-    }
-    char what[96];
-    if (taps && pats) {
-        snprintf(what, sizeof what, "%u tap%s and %u pat%s", taps, taps > 1 ? "s" : "", pats, pats > 1 ? "s" : "");
-    } else {
-        snprintf(what, sizeof what, taps ? "%u tap%s" : "%u pat%s", taps ? taps : pats, (taps ? taps : pats) > 1 ? "s" : "");
-    }
-    const uint32_t min = ago_ms / 60000;
-    char when[48];
-    if (min == 0) {
-        snprintf(when, sizeof when, "just now");
-    } else {
-        snprintf(when, sizeof when, "%lu minute%s ago", (unsigned long) min, min > 1 ? "s" : "");
-    }
-    snprintf(ag.news, sizeof ag.news, "Since your last message, someone touched your screen: %s (a pat is three quick "
-             "taps); the last one %s.", what, when);
-}
-
-
 static void turn(const char *text) {
     words_n = 0;
     if (words) {
@@ -312,7 +315,6 @@ static void turn(const char *text) {
     }
     mode = 0;
     face_this_turn = false;
-    touch_news();
     agent_turn(&ag, text);
     if (mode) {
         chat_puts("\n");
@@ -346,10 +348,10 @@ static void her_task(void *arg) {
         const int wait_s = left < 0 || left > MOOD_EVERY_S ? MOOD_EVERY_S : left;
         char *msg = NULL;
         if (xQueueReceive(inbox, &msg, pdMS_TO_TICKS(wait_s * 1000 + 50)) != pdTRUE) {
-            if (ready) {
+            if (ready && on) {
                 show_mood();
             }
-            if (left >= 0 && left <= wait_s) {
+            if (on && left >= 0 && left <= wait_s) {
                 busy = true;
                 agent_idle(&ag);
                 busy = false;
@@ -360,7 +362,10 @@ static void her_task(void *arg) {
             vTaskDelay(pdMS_TO_TICKS(EVENT_GATHER_MS));
             event_queued = false;
             static char happened[1024];
-            if (body_take_events(happened, sizeof happened) && ready) {
+            if (!on) {
+                continue;               // another agent answers them: they wait in the feed
+            }
+            if (events_sentence(events_from, happened, sizeof happened, &events_from) && ready) {
                 busy = true;
                 chat_line("\n%s", happened);
                 turn(happened);
@@ -370,7 +375,9 @@ static void her_task(void *arg) {
         }
         busy = true;
         chat_line("\nyou> %s", msg);
-        if (!strcmp(msg, "/reload")) {
+        if (!on && strcmp(msg, "/reload") != 0) {
+            chat_line("[harness] Her agent is off: another agent drives the unit (POST /her?on=1 turns her on)");
+        } else if (!strcmp(msg, "/reload")) {
             open_her();
             if (ready) {
                 chat_line("[harness] Reloaded her settings and character");
@@ -428,7 +435,15 @@ void her_start(void) {
         inbox = NULL;
         return;
     }
-    body_on_event(body_event);
+    events_on_add(event_arrived);
+    nvs_handle_t h;
+    uint8_t v = 1;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, NVS_ON, &v);
+        nvs_close(h);
+    }
+    on = v != 0;
+    ESP_LOGI(TAG, "Her agent is %s", on ? "on" : "off");
 
     // The wall clock, for the times she is told. NTP starts again each time the unit gets its address: started
     // before that, its first try fails and it may not try again for long

@@ -356,10 +356,6 @@ static void context_message(agent_t *ag) {
         buf_puts(&c, "[device] ");
     }
     buf_printf(&c, "The time: %s.", when);
-    if (ag->news[0]) {
-        buf_printf(&c, " %s", ag->news);
-        ag->news[0] = '\0';
-    }
     buf_t mood = {0};
     mood_paragraph(plat_epoch(), &mood);
     if (mood.n) {

@@ -25,6 +25,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 import animation
+import touch_map
 from bake import CHARACTERS, FEATHER, REFERENCE, SCALE, STATES, eyes, part_mask, picture
 
 HERE = pathlib.Path(__file__).parent
@@ -295,7 +296,8 @@ def placements(name, spec):
 def bake_layers(name, preview):
     """Pack version 3: per layout, each layer at the panel's scale (RGB565 then A8), with its depth for the turn (the
     board composes her picture for the move between layouts too); where her eyes are and how far a full turn
-    moves a layer (`<layout>/meta`); and her expressions as states of the layers (`expressions`). A layer may reach past
+    moves a layer (`<layout>/meta`); where on her each spot of the screen is, in words (`<layout>/touch`, touch_map.py);
+    and her expressions as states of the layers (`expressions`). A layer may reach past
     the panel's edge by what a turn can move it, so x and y are signed."""
     folder = CHARACTERS / name / "layers"
     spec = json.loads((folder / "layers.json").read_text(encoding="utf-8"))
@@ -451,6 +453,11 @@ def bake_layers(name, preview):
         ey = np.mean([(L_[s][1] + L_[s][3] / 2) for s in ("eyelash_calm_L", "eyelash_calm_R")]) * k + t[1]
         meta = f"turn {turn:.2f}\neyes {ex:.0f} {ey:.0f}\n".encode()
         images.append((f"{layout}/meta", 0, 0, 0, 0, FORMAT_TEXT, 0, meta))
+        # Where on her each spot of the screen is, in words, for a touch (ADR-008)
+        places, cells = touch_map.grid(touch_map.words_map(folder, spec, place[layout]))
+        images.append((f"{layout}/touch", 0, 0, 0, 0, FORMAT_TEXT, 0, touch_map.text(places, cells)))
+        if preview:
+            touch_map.picture(places, cells, size).save(OUT / f"{name}_{layout}_touch.png")
         if sheet is not None:
             sheet.convert("RGB").save(OUT / f"{name}_{layout}.png")
     # Her animation, compiled (ADR-007): her expressions, and how she blinks, looks, talks and changes

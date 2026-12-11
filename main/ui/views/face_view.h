@@ -7,7 +7,8 @@
 #include "lvgl.h"
 
 // Her face on the whole screen: the base picture, the eyes and the mouth over it, and the speech bubble. She blinks
-// and looks around by herself, looks at a touch and reacts to it, and changes expression and talks when told to.
+// and looks around by herself, and changes expression and talks when told to. A touch changes nothing on her face: it
+// goes into her events in words (events.h), for whichever agent answers it (ADR-008).
 // Every function but face_view_create takes the LVGL lock itself, so any task may call it.
 
 // Build the view on the screen, turned as the remote control last set it. With no face in flash it says so
@@ -24,9 +25,6 @@ bool face_view_mood(const char *name);
 // End the emotion shown now: her face goes back to her mood
 void face_view_settle(void);
 
-// A reaction of her body (ADR-004): `name` for `ms`, then the emotion `then` (or NULL: back to what she showed)
-bool face_view_react(const char *name, uint32_t ms, const char *then);
-
 // The motion her body feels, across the screen (to the right): its acceleration without gravity (m/s²) and gravity's
 // share. Her bangs swing with it. Any task, no lock: the latest values are used
 void face_view_motion(float ax, float hang);
@@ -34,7 +32,7 @@ void face_view_motion(float ax, float hang);
 // Push her bangs across as if moved (px/s), to see them swing without moving the unit
 void face_view_nudge(float vx);
 
-// Asleep: the screen dark and her face still; awake: the screen lit, her eyes heavy for a moment
+// Asleep: the screen dark and her face still; awake: the screen lit, her face as it was
 void face_view_sleep(bool asleep);
 
 // How the screen is turned now: 0, 90, 180 or 270
@@ -59,16 +57,9 @@ bool face_view_rotate(int degrees);
 // Before the face partition is rewritten: take every picture off the screen and show a message
 void face_view_stop(const char *message);
 
-// The touches since the previous call, as a JSON array of {"x","y","ms","kind"} (kind: tap, pat); returns its length
-size_t face_view_take_touches(char *buf, size_t size);
-
-// The taps and pats since the previous call, and how long ago the last one was, for her harness (kept apart from
-// face_view_take_touches, which the remote control empties)
-void face_view_take_touch_counts(unsigned *taps, unsigned *pats, uint32_t *last_ago_ms);
-
-// A touch from the remote control, as the touch screen gives one: a finger down at (x, y) on the screen as she is
-// drawn (she looks at it), or a tap (she reacts)
-bool face_view_touch(int32_t x, int32_t y, bool tap);
+// A touch from the remote control, as if a finger had made it: from (x, y) to (to_x, to_y) on the screen as she is
+// drawn, `ms` long. It goes into her events as a real one does: a tap, taps, a hold or a stroke
+bool face_view_touch(int32_t x, int32_t y, int32_t to_x, int32_t to_y, uint32_t ms);
 
 // Her state, as a JSON object: expression, where she looks, layout, whether she is talking, the demo
 size_t face_view_status(char *buf, size_t size);

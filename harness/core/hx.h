@@ -113,8 +113,6 @@ typedef struct {
     int64_t last_active;  // epoch of the last turn
     buf_t pending;        // messages not yet in the transcript, in transcript form
     char face[24], look[16];
-    char news[512];       // set by the device before a turn: what it noticed since her last message (touches);
-                          // goes into that turn's [device] note, then is cleared
     bool silent;          // she chose to let this turn pass without a word (stay_silent)
 } agent_t;
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);

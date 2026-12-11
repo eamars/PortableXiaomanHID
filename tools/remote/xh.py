@@ -8,13 +8,16 @@ usage (repo venv):  venv\\Scripts\\python.exe tools\\remote\\xh.py [--host xiaom
   say <text>                  in the speech bubble
   demo on|off                 she cycles expressions and lines by herself
   rotate 0|90|180|270         portrait (0, 180) or landscape (90, 270), kept
-  touches                     the touches since the last read
+  events [--follow]           what happens to her, in words (touches, knocks, pickups...), as her agent is told
+  her on|off                  her own agent answers her events and the chat (on), or not: another agent drives her
   screen [file.png]           what the screen shows, as LVGL draws it
   log [--follow]              the unit's log
   ota [firmware.bin]          upload build/XiaomanHID.bin and wait until the unit runs it
   face [face.bin]             upload tools/face_bake/board/xiaoman.bin; the unit restarts
   restart
-  touch <x> <y> [--up]        a finger down at x, y on the screen as she is drawn; --up: the tap
+  touch <x> <y> [<to_x> <to_y>] [--ms 100]
+                              a touch at x, y on the screen as she is drawn (to to_x, to_y: a stroke; --ms 700 or
+                              more without moving: a hold); it goes into her events as a real one
   record <script.json> [out.gif] [--fps 20]
                               her, frame by frame, as the board draws her: her clock is stopped and moved on a frame
                               at a time, and the script's events happen at their times (see tools/remote/*.json)
@@ -119,8 +122,8 @@ def measure(unit, seconds, demo):
 def record(unit, script_path, out, fps):
     """Record her as the board draws her: stop her clock, then for each frame do the script's events that are due, move
     the clock on one frame and take the screen. The script is a JSON list of [seconds, command, args...], with the
-    commands express, look (dir, ms), say (text), press (x, y), tap (x, y), rotate (deg), nudge (x: px/s pushed into her
-    bangs), and end"""
+    commands express, look (dir, ms), say (text), tap (x, y: into her events; her face does not change by itself),
+    rotate (deg), nudge (x: px/s pushed into her bangs), and end"""
     from PIL import Image
     script = sorted(json.loads(pathlib.Path(script_path).read_text(encoding="utf-8")), key=lambda e: e[0])
     end = next((e[0] for e in script if e[1] == "end"), script[-1][0] + 3)
@@ -129,8 +132,7 @@ def record(unit, script_path, out, fps):
         "express": lambda name: unit.post(f"/express?name={name}"),
         "look": lambda d, ms=2000: unit.post(f"/look?dir={d}&ms={ms}"),
         "say": lambda text: unit.post("/say", text.encode()),
-        "press": lambda x, y: unit.post(f"/touch?x={x}&y={y}"),
-        "tap": lambda x, y: unit.post(f"/touch?x={x}&y={y}&up=1"),
+        "tap": lambda x, y: unit.post(f"/touch?x={x}&y={y}"),
         "rotate": lambda deg: unit.post(f"/rotate?deg={deg}"),
         "nudge": lambda x: unit.post(f"/nudge?x={x}"),
         "end": lambda: None,
@@ -216,11 +218,10 @@ def main():
     ap.add_argument("--host", default="xiaoman.local")
     ap.add_argument("command")
     ap.add_argument("args", nargs="*")
-    ap.add_argument("--ms", type=int, default=2000)
+    ap.add_argument("--ms", type=int)
     ap.add_argument("--seconds", type=int, default=90)
     ap.add_argument("--no-demo", action="store_true")
     ap.add_argument("--follow", action="store_true")
-    ap.add_argument("--up", action="store_true")
     ap.add_argument("--fps", type=int, default=20)
     ap.add_argument("--tz")
     a = ap.parse_args()
@@ -232,7 +233,7 @@ def main():
     elif cmd == "express":
         print(unit.post(f"/express?name={args[0]}"))
     elif cmd == "look":
-        print(unit.post(f"/look?dir={args[0]}&ms={a.ms}"))
+        print(unit.post(f"/look?dir={args[0]}&ms={a.ms or 2000}"))
     elif cmd == "say":
         print(unit.post("/say", " ".join(args).encode()))
     elif cmd == "demo":
@@ -240,11 +241,22 @@ def main():
     elif cmd == "rotate":
         print(unit.post(f"/rotate?deg={args[0]}"))
     elif cmd == "touch":
-        print(unit.post(f"/touch?x={args[0]}&y={args[1]}" + ("&up=1" if a.up else "")))
+        to = f"&to_x={args[2]}&to_y={args[3]}" if len(args) >= 4 else ""
+        print(unit.post(f"/touch?x={args[0]}&y={args[1]}{to}&ms={a.ms or 100}"))
     elif cmd == "record":
         record(unit, args[0], args[1] if len(args) > 1 else ROOT / "logs" / "her.gif", a.fps)
-    elif cmd == "touches":
-        print(json.dumps(unit.get_json("/touches")))
+    elif cmd == "events":
+        at = 0 if not a.follow else int(unit.request("/events?from=4294967295")[1]["X-Events-Next"])
+        while True:
+            text, headers = unit.request(f"/events?from={at}")
+            sys.stdout.write(text.decode(errors="replace"))
+            sys.stdout.flush()
+            at = int(headers["X-Events-Next"])
+            if not a.follow:
+                break
+            time.sleep(1)
+    elif cmd == "her":
+        print(unit.post(f"/her?on={0 if args and args[0] == 'off' else 1}") if args else unit.request("/her")[0].decode())
     elif cmd == "screen":
         from PIL import Image
         out = pathlib.Path(args[0] if args else ROOT / "logs" / "screen.png")

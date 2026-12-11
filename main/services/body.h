@@ -6,21 +6,13 @@
 #include <stdint.h>
 
 // Her body (ADR-004): the IMU (BNO085 on the second I2C bus) as her sense of being moved. Its motion swings her hair
-// and face; the chip's own detectors tell a knock, a shake and being picked up, which her face reacts to and she hears
-// of in her next message; laid face down and still, she sleeps with her screen dark; the screen turns with gravity.
+// and face; the chip's own detectors tell a knock, a shake and being picked up, which go into her events in words
+// (events.h; her face does not react by itself: ADR-008); laid face down and still, the screen goes dark; the screen
+// turns with gravity. Picked up, put down, laid down flat, sat up, laid face down and lifted, knocked on, shaken,
+// carried and riding are her events (ADR-005).
 
 // Start the IMU and her body's task. False when the IMU does not answer: her face goes on without it
 bool body_start(void);
-
-// What happens to her reaches her as it happens (ADR-005): picked up, put down, laid down flat, sat up, laid face
-// down and lifted, knocked on, shaken, carried, riding. `fn` is called (from her body's task) at each event
-void body_on_event(void (*fn)(void));
-
-// An event as if her body had felt it ("picked up off the table"), to test her event turns without moving the unit
-void body_test_event(const char *what);
-
-// The events since the previous call, as her device's line ("[device] Something happened to ..."). False if none
-bool body_take_events(char *out, size_t size);
 
 // The screen turns with gravity (true, the default), or stays as the remote control set it. Kept across restarts
 void body_auto_rotate(bool on);

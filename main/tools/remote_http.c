@@ -25,6 +25,7 @@
 #include "lvgl_display.h"
 #include "display_flush.h"
 #include "her.h"
+#include "events.h"
 #include "body.h"
 #include "warp_probe.h"
 #include "wifi.h"
@@ -47,19 +48,21 @@ static const char HELP[] =
     "GET  /status                    the firmware, Wi-Fi, memory and her state\n"
     "GET  /stats                     what the display did since the previous /stats (refreshes, time, pixels)\n"
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
-    "GET  /touches                   the touches since the previous /touches\n"
+    "GET  /events?from=N             what happened to her from position N, in words, a line each \"HH:MM:SS what\"\n"
+    "                                (header X-Events-Next: where the next read starts): touches, knocks, pickups...\n"
     "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
     "POST /express?name=smile        neutral smile happy laugh wink shy surprised thinking sad pout sleepy dizzy\n"
     "POST /look?dir=left&ms=2000     left right up down centre\n"
     "POST /say                       the body (UTF-8 text) in the speech bubble\n"
     "POST /demo?on=1                 cycle the expressions and lines by herself (on=0 stops)\n"
-    "POST /touch?x=300&y=140&up=1    a touch: a finger down (up=0, she looks) or a tap (up=1, she reacts)\n"
+    "POST /touch?x=300&y=140         a touch, into her events as a real one: a tap; to_x=&to_y= a stroke to there;\n"
+    "                                ms= how long the finger stayed (700 or more, without moving: a hold)\n"
     "POST /clock?run=0               stop her clock (run=1 runs it); step=50 moves it 50 ms on, to record frames\n"
     "POST /rotate?deg=270            turn the screen: 0 or 180 portrait, 90 or 270 landscape (kept; it no longer turns\n"
     "                                with gravity); auto=1: it turns with gravity again\n"
     "GET  /body                      her body: gravity (m/s², the IMU's axes), stillness, asleep, knocks, shakes, pickups\n"
     "POST /nudge?x=150               push her bangs across (px/s), to see them swing\n"
-    "POST /event?what=shaken         an event as if her body felt it, to test her event turns (URL-encoded words)\n"
+    "POST /event?what=...            an event in words, into her events, to test (URL-encoded: \"you were shaken\")\n"
     "POST /imu?id=30&us=100000       start an SH-2 sensor of the IMU (id in decimal), for finding out what it can do;\n"
     "                                us=0 only reads its newest report; specific=0x1FE its own word. The log shows\n"
     "                                \"Sensor Config, <id>\" if the IMU takes it\n"
@@ -67,6 +70,8 @@ static const char HELP[] =
     "POST /ota                       the body is a new firmware (build/XiaomanHID.bin); restarts into it\n"
     "POST /face                      the body is a new face (tools/face_bake/board/<name>.bin); restarts\n"
     "POST /restart\n"
+    "POST /her?on=0                  her own agent off: nothing on the unit answers her events or the chat, for\n"
+    "                                another agent to drive her (on=1: on again; kept across restarts). GET: on or off\n"
     "GET  /chat                      a page to talk to her (her agent harness)\n"
     "POST /chat                      the body is a message for her, or /status, /compact, /reload\n"
     "GET  /chat/log?from=N           the chat from position N (headers X-Chat-Next, X-Busy)\n"
@@ -229,10 +234,37 @@ static esp_err_t screen_get(httpd_req_t *req) {
 }
 
 
-static esp_err_t touches_get(httpd_req_t *req) {
-    char buf[REPLY_SIZE];
-    face_view_take_touches(buf, sizeof(buf));
-    return reply_json(req, buf);
+static esp_err_t events_get(httpd_req_t *req) {
+    char value[16];
+    const uint32_t from = query(req, "from", value, sizeof(value)) ? strtoul(value, NULL, 10) : 0;
+    char *buf = malloc(CHUNK);
+    if (buf == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    uint32_t next;
+    const size_t n = events_read(from, buf, CHUNK, &next);
+    char at[16];
+    snprintf(at, sizeof(at), "%lu", (unsigned long) next);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "X-Events-Next", at);
+    const esp_err_t ret = httpd_resp_send(req, buf, n);
+    free(buf);
+    return ret;
+}
+
+
+static esp_err_t her_get(httpd_req_t *req) {
+    return reply(req, "200 OK", "text/plain", her_on() ? "on\n" : "off\n");
+}
+
+
+static esp_err_t her_post(httpd_req_t *req) {
+    char on[4];
+    if (!query(req, "on", on, sizeof(on))) {
+        return reply(req, "400 Bad Request", "text/plain", "her?on=0|1\n");
+    }
+    her_set_on(on[0] != '0');
+    return her_get(req);
 }
 
 
@@ -337,12 +369,12 @@ static void url_decode(const char *in, char *out, size_t size) {
 
 
 static esp_err_t event_post(httpd_req_t *req) {
-    char what[72], decoded[72];
+    char what[288], decoded[96];
     if (!query(req, "what", what, sizeof(what))) {
         return reply(req, "400 Bad Request", "text/plain", "what: the event in words, as \"you were ...\" goes on\n");
     }
     url_decode(what, decoded, sizeof(decoded));
-    body_test_event(decoded);
+    events_add("%s", decoded);
     return reply(req, "200 OK", "text/plain", "ok\n");
 }
 
@@ -363,12 +395,16 @@ static esp_err_t tear_free_post(httpd_req_t *req) {
 }
 
 
-// A touch, as the touch screen gives one: x, y on the screen as she is drawn; up=0 a finger down, up=1 the tap
+// A touch, as a finger would make it: from x, y on the screen as she is drawn, to to_x, to_y, ms long
 static esp_err_t touch_post(httpd_req_t *req) {
-    char x[8], y[8], up[4];
-    if (!query(req, "x", x, sizeof(x)) || !query(req, "y", y, sizeof(y)) ||
-        !face_view_touch(atoi(x), atoi(y), query(req, "up", up, sizeof(up)) && up[0] == '1')) {
-        return reply(req, "400 Bad Request", "text/plain", "touch?x=&y=[&up=1]\n");
+    char x[8], y[8], tx[8], ty[8], ms[8];
+    if (!query(req, "x", x, sizeof(x)) || !query(req, "y", y, sizeof(y))) {
+        return reply(req, "400 Bad Request", "text/plain", "touch?x=&y=[&to_x=&to_y=][&ms=]\n");
+    }
+    const bool to = query(req, "to_x", tx, sizeof(tx)) && query(req, "to_y", ty, sizeof(ty));
+    if (!face_view_touch(atoi(x), atoi(y), to ? atoi(tx) : atoi(x), to ? atoi(ty) : atoi(y),
+                         query(req, "ms", ms, sizeof(ms)) ? strtoul(ms, NULL, 10) : 100)) {
+        return reply(req, "503 Service Unavailable", "text/plain", "no face\n");
     }
     return reply(req, "200 OK", "text/plain", "ok\n");
 }
@@ -714,7 +750,9 @@ esp_err_t remote_http_start(void) {
         {.uri = "/status", .method = HTTP_GET, .handler = status_get},
         {.uri = "/stats", .method = HTTP_GET, .handler = stats_get},
         {.uri = "/log", .method = HTTP_GET, .handler = log_get},
-        {.uri = "/touches", .method = HTTP_GET, .handler = touches_get},
+        {.uri = "/events", .method = HTTP_GET, .handler = events_get},
+        {.uri = "/her", .method = HTTP_GET, .handler = her_get},
+        {.uri = "/her", .method = HTTP_POST, .handler = her_post},
         {.uri = "/screen", .method = HTTP_GET, .handler = screen_get},
         {.uri = "/express", .method = HTTP_POST, .handler = express_post},
         {.uri = "/look", .method = HTTP_POST, .handler = look_post},
