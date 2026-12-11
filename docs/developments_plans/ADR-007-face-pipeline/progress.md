@@ -58,3 +58,15 @@ Each is measured three ways: the pack's size, `compare.py` against the baseline 
   - Layers no state of her animation draws are left out (DeepSeek-chan: `brow_closed` and `brow_sleepy`, both sides).
   - Every frame `compare.py` draws comes out of `Board` the same from this pack as from the last one, pixel for pixel, in all three layouts; on the unit all 12 expressions match `Board` to the pixel (firmware 5cba1570e2ab14ef, 293 images, none refused). Her pack is 1.95 MB, from 3.39 (2.64 at the baseline); composing is faster than at the baseline. Claude-chan's pack, baked by the same tools, is 3.20 MB, from 4.81.
 - **Left as it is:** her front hair is the largest layer stored whole (140 KB a layout, about half of it empty); storing it as runs needs the bend to read runs. Her face is still stored where her front hair always hides it (about 30% of it, some 19 KB a layout), since her bangs swing. Tilts stay out, as ADR-001's probe measured them too slow. Neither saving is needed for her to fit.
+
+## 2026-12-11: step 4, Claude-chan through the same pipeline
+
+The owner was away, so Claude-chan went before DeepSeek-chan's judging. Nothing in the tools changed for her.
+
+| Claude-chan | Pack | Portrait rest / look / change | Face rest / look / change | Talk rest / look / change | Compose mean / max |
+|---|---|---|---|---|---|
+| Before step 3 (baked from step 2's commit) | 4.81 MB | 6.1 / 10.1 / 6.2% | 4.5 / 5.3 / 4.8% | 6.4 / 7.3 / 6.3% | 18.8 / 50 ms |
+| The pipeline now | 3.20 MB | 0.73 / 0.86 / 1.12% | 0.67 / 0.99 / 1.02% | 0.85 / 0.95 / 1.10% | 15.0 / 40 ms |
+
+- Her worst frames are halfway through a change into or out of thinking (5.4% in portrait): thin lines along every edge of her head, where her design draws her head's turn at a part of a pixel and the board moves each layer by whole pixels. They last the ~200 ms of the glide; her fine dark hair strands make them show more than on DeepSeek-chan.
+- On the unit (firmware 5cba1570e2ab14ef, her pack, her character on the local engine): it read 293 images and her animation; all 12 expressions match `Board` to the pixel. She composes slower than DeepSeek-chan because her head and hair take up twice the screen a turn redraws (38% of the screen a frame against 20%), and faster than her own pack before step 3.
