@@ -3,11 +3,12 @@ face pack for the board.
 
 The defaults are animation.json, beside this file, for every character; characters/<name>/animation.json, if she has
 one, replaces what it names (an expression, the blink, a look...). `load` merges them, `check` names every drawing the
-animation uses that her layer set does not have, `compile_pack` writes the pack's two texts (`expressions`, and
-`animation`, read by face_view.c), and `parse` reads them back (render.Board, compare.py).
+animation uses that her layer set does not have, `compile_pack` writes the pack's texts (`expressions` and
+`animation`, read by face_view.c; `faces`, what an agent may choose, read by her harness), and `parse` reads them back (render.Board, compare.py).
 
-usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\animation.py <name>
-Checks her animation against her layer set and prints what it compiles to.
+usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\animation.py <name> [--faces]
+Checks her animation against her layer set and prints what it compiles to; --faces prints only what her face can
+show, for whichever agent chooses it (the pack's `faces`; harness.exe chat --faces FILE).
 """
 
 import copy
@@ -92,7 +93,7 @@ def turn_reach(anim):
 
 
 def compile_pack(anim):
-    """The pack's texts: {"expressions": ..., "animation": ...}, a line each, words split by spaces."""
+    """The pack's texts: {"expressions": ..., "animation": ..., "faces": ...}, a line each."""
     ex = []
     for name, e in anim["expressions"].items():
         tx, ty = e.get("turn", [0, 0])
@@ -111,7 +112,19 @@ def compile_pack(anim):
               f"talk {t['every'][0]} {t['every'][1]} " + " ".join(m if m else "-" for m in t["mouths"])]
     lines += [f"moment {n} {s if s else '-'} {ms}" for n, (s, ms) in anim["moments"].items()]
     lines += [f"ease {c['ease']:g}", f"pass {c['pass'][0]} {c['pass'][1]}", f"blush {c['blush']}"]
-    return {"expressions": "\n".join(ex) + "\n", "animation": "\n".join(lines) + "\n"}
+    # What an agent may choose (ADR-008): each expression with what it shows, a line each "face<TAB>name<TAB>when";
+    # then where she can look, "look<TAB>name"
+    faces = []
+    for name, e in anim["expressions"].items():
+        if not e.get("when"):
+            continue
+        when = e["when"]
+        if name in anim["moments"]:
+            settle = anim["moments"][name][0]
+            when += f" (a moment, then {settle if settle else 'the face you had'})"
+        faces.append(f"face\t{name}\t{when}")
+    faces += [f"look\t{n}" for n in ["centre", *anim["looks"]]]
+    return {"expressions": "\n".join(ex) + "\n", "animation": "\n".join(lines) + "\n", "faces": "\n".join(faces) + "\n"}
 
 
 def parse(texts):
@@ -162,15 +175,22 @@ def main():
     missing = check(anim, layers)
     texts = compile_pack(anim)
     assert _strip(parse(texts)) == _strip(copy.deepcopy(_roundtrip(anim))), "compile and parse disagree"
-    print(texts["expressions"] + texts["animation"], end="")
+    offered = [l.split("\t")[1] for l in texts["faces"].splitlines() if l.startswith("face\t")]
+    assert all(n in anim["expressions"] for n in offered), "her faces name an expression she lacks"
+    if "--faces" in sys.argv:
+        print(texts["faces"], end="")
+        return
+    print(texts["expressions"] + texts["animation"] + texts["faces"], end="")
     if missing:
         sys.exit("Her layer set lacks what her animation uses:\n  " + "\n  ".join(missing))
 
 
 def _roundtrip(anim):
-    """The animation as parse gives it back: every expression with a gaze and a turn."""
+    """The animation as parse gives it back: every expression with a gaze and a turn; what each shows (when) is for
+    agents, in the faces text, not for the board."""
     out = copy.deepcopy(anim)
     for e in out["expressions"].values():
+        e.pop("when", None)
         e["glances"] = bool(e.get("glances"))
         e["turn"] = list(e.get("turn", [0, 0]))
     return out

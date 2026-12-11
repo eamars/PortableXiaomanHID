@@ -84,7 +84,7 @@ static void prefix_build(agent_t *ag, buf_t *p) {
     buf_puts(p, ",\"cache_control\":{\"type\":\"ephemeral\"},\"system\":[{\"type\":\"text\",\"text\":");
     buf_json_str(p, ag->system, strlen(ag->system));
     buf_puts(p, ",\"cache_control\":{\"type\":\"ephemeral\"}}],\"tools\":");
-    buf_puts(p, TOOLS_JSON);
+    buf_puts(p, ag->tools);
     buf_puts(p, ",\"messages\":[");
 }
 
@@ -573,6 +573,11 @@ static void repair(agent_t *ag) {
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn) {
     memset(ag, 0, sizeof *ag);
     ag->ui = ui;
+    ag->tools = tools_build(ag);
+    if (!ag->tools) {
+        snprintf(err, errn, "out of memory for her tools");
+        return false;
+    }
     if (!settings_load(&ag->set, settings_file, err, errn)) return false;
     // her character file is relative to the settings file's folder
     char cpath[400];
@@ -627,4 +632,7 @@ void agent_close(agent_t *ag) {
     buf_free(&ag->pending);
     hx_free(ag->system);
     ag->system = NULL;
+    hx_free(ag->tools);
+    hx_free(ag->faces);
+    ag->tools = ag->faces = NULL;
 }

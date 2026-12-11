@@ -101,6 +101,9 @@ typedef struct {
     void (*note)(const char *line);             // the harness's own notes
     void (*stats)(const char *json);            // one line of measurements per request
     void (*sensors)(char *out, size_t n);       // the device's sensors now, in words; NULL where there are none
+    // What her face can show (ADR-008): lines "face<TAB>name<TAB>what it shows" and "look<TAB>name", from her face
+    // pack; NULL, or no function: the harness's own list
+    const char *(*faces)(void);
 } hx_ui_t;
 
 // ---- the agent ----
@@ -113,6 +116,10 @@ typedef struct {
     int64_t last_active;  // epoch of the last turn
     buf_t pending;        // messages not yet in the transcript, in transcript form
     char face[24], look[16];
+    char *tools;          // her tools as JSON, the face tool made from her faces; fixed for the agent's life
+    char *faces;          // her faces' text, ours: the names below point into it
+    const char *expressions[32], *looks[12];
+    int n_expressions, n_looks;
     bool silent;          // she chose to let this turn pass without a word (stay_silent)
 } agent_t;
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);
@@ -124,7 +131,9 @@ int agent_quiet_left_s(const agent_t *ag);  // seconds until a quiet compaction,
 void agent_close(agent_t *ag);
 
 // ---- the parts of the agent, used by agent.c ----
-extern const char TOOLS_JSON[];
+// Her tools as JSON, the face tool made from what her face can show (ui.faces, or the harness's own list); NULL when
+// out of memory. Sets ag->faces and the names in it
+char *tools_build(agent_t *ag);
 // Runs one tool call; writes its result text and says whether it failed.
 bool tool_run(agent_t *ag, const char *name, const jv_t *input, buf_t *result);
 bool memory_command(const jv_t *in, buf_t *out);

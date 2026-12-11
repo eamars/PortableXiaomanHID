@@ -25,6 +25,7 @@
 #include "lvgl_display.h"
 #include "display_flush.h"
 #include "her.h"
+#include "face_pack.h"
 #include "events.h"
 #include "body.h"
 #include "warp_probe.h"
@@ -51,7 +52,9 @@ static const char HELP[] =
     "GET  /events?from=N             what happened to her from position N, in words, a line each \"HH:MM:SS what\"\n"
     "                                (header X-Events-Next: where the next read starts): touches, knocks, pickups...\n"
     "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
-    "POST /express?name=smile        neutral smile happy laugh wink shy surprised thinking sad pout sleepy dizzy\n"
+    "GET  /faces                     what her face can show: lines \"face<TAB>name<TAB>what it shows\", then\n"
+    "                                \"look<TAB>name\" (from her face pack)\n"
+    "POST /express?name=smile        one of her faces (GET /faces)\n"
     "POST /look?dir=left&ms=2000     left right up down centre\n"
     "POST /say                       the body (UTF-8 text) in the speech bubble\n"
     "POST /demo?on=1                 cycle the expressions and lines by herself (on=0 stops)\n"
@@ -250,6 +253,15 @@ static esp_err_t events_get(httpd_req_t *req) {
     const esp_err_t ret = httpd_resp_send(req, buf, n);
     free(buf);
     return ret;
+}
+
+
+static esp_err_t faces_get(httpd_req_t *req) {
+    const char *text = face_pack_text("faces");
+    if (text == NULL) {
+        return reply(req, "404 Not Found", "text/plain", "her face pack lists no faces: bake it again (bake_board.py)\n");
+    }
+    return reply(req, "200 OK", "text/plain; charset=utf-8", text);
 }
 
 
@@ -752,6 +764,7 @@ esp_err_t remote_http_start(void) {
         {.uri = "/log", .method = HTTP_GET, .handler = log_get},
         {.uri = "/events", .method = HTTP_GET, .handler = events_get},
         {.uri = "/her", .method = HTTP_GET, .handler = her_get},
+        {.uri = "/faces", .method = HTTP_GET, .handler = faces_get},
         {.uri = "/her", .method = HTTP_POST, .handler = her_post},
         {.uri = "/screen", .method = HTTP_GET, .handler = screen_get},
         {.uri = "/express", .method = HTTP_POST, .handler = express_post},

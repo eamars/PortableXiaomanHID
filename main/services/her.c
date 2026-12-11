@@ -14,6 +14,7 @@
 #include "events.h"
 #include "esp_netif_types.h"
 #include "face_view.h"
+#include "face_pack.h"
 #include "body.h"
 #include "power.h"
 #include "freertos/FreeRTOS.h"
@@ -209,6 +210,11 @@ static void ui_face(const char *expression, const char *look) {
 }
 
 // What her device tool's op sensors reads: her body, then the power
+// What her face can show: her face pack's list
+static const char *ui_faces(void) {
+    return face_pack_text("faces");
+}
+
 static void ui_sensors(char *out, size_t n) {
     body_describe(out, n);
     const size_t at = strlen(out);
@@ -296,7 +302,7 @@ static void open_her(void) {
     }
     char data[64];
     read_settings(data, sizeof data);
-    const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors};
+    const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors, ui_faces};
     char err[300];
     ready = agent_open(&ag, SETTINGS, data, ui, err, sizeof(err));
     if (!ready) {

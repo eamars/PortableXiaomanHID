@@ -1,16 +1,25 @@
-// Her tools: one fixed list, always these bytes, so the cached front never changes.
+// Her tools: one list, the same bytes for the agent's life, so the cached front never changes. The face tool is made
+// from what her face can show (her face pack's list); the others are fixed.
 // A call that can't run now comes back as an error that says why; the list stays.
 #include "hx.h"
 #include <string.h>
 
-const char TOOLS_JSON[] =
-    "["
-    "{\"name\":\"face\",\"description\":\"Your face on the device's screen: show how you feel this moment, where you "
-    "look, or both. An expression shows while you speak and a little after, then your face goes back to your mood "
-    "(see feel). happy (eyes closed), laugh, wink and surprised last only a moment: the first three settle into a "
-    "smile, surprised into the face you had before.\",\"input_schema\":{\"type\":\"object\",\"properties\":{"
-    "\"expression\":{\"type\":\"string\",\"enum\":[\"neutral\",\"smile\",\"happy\",\"laugh\",\"wink\",\"shy\",\"surprised\",\"thinking\",\"sad\",\"pout\",\"sleepy\"]},"
-    "\"look\":{\"type\":\"string\",\"enum\":[\"centre\",\"left\",\"right\",\"up\",\"down\"]}}}},"
+// Her faces when the device gives none (the computer without a face pack): the faces every pack has had
+static const char DEFAULT_FACES[] =
+    "face\tneutral\tat rest, calm\n"
+    "face\tsmile\tcontent, friendly\n"
+    "face\thappy\tpleased, a happy smile with your eyes closed (a moment, then smile)\n"
+    "face\tlaugh\tsomething is funny (a moment, then smile)\n"
+    "face\twink\tplayful, teasing (a moment, then smile)\n"
+    "face\tshy\tembarrassed or flattered, blushing\n"
+    "face\tsurprised\tstartled or amazed (a moment, then the face you had)\n"
+    "face\tthinking\tworking something out\n"
+    "face\tsad\thurt or let down\n"
+    "face\tpout\tsulky, a little cross\n"
+    "face\tsleepy\ttired, drowsy\n"
+    "look\tcentre\nlook\tleft\nlook\tright\nlook\tup\nlook\tdown\n";
+
+static const char OTHER_TOOLS_JSON[] =
     "{\"name\":\"device\",\"description\":\"The device you live on. op time: the local date and time. "
     "op status: your mood and face, the conversation's size, memory and storage in use. op sensors: how the device "
     "is held and what has happened to it (its motion sensor), and its power (battery, charging, USB).\",\"input_schema\":{\"type\":\"object\","
@@ -46,12 +55,64 @@ const char TOOLS_JSON[] =
     "until the next thing comes.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}"
     "]";
 
-static const char *EXPRESSIONS[] = {"neutral", "smile", "happy", "laugh", "wink", "shy", "surprised", "thinking", "sad", "pout", "sleepy", NULL};
-static const char *LOOKS[] = {"centre", "left", "right", "up", "down", NULL};
+char *tools_build(agent_t *ag) {
+    const char *given = ag->ui.faces ? ag->ui.faces() : NULL;
+    const char *text = given && *given ? given : DEFAULT_FACES;
+    const size_t len = strlen(text);
+    ag->faces = hx_alloc(len + 1);
+    if (!ag->faces) return NULL;
+    memcpy(ag->faces, text, len + 1);
+    // Her faces and looks, and what each face shows, from the lines "face\tname\twhen" and "look\tname"
+    const char *whens[32];
+    for (char *line = ag->faces; line && *line;) {
+        char *end = strchr(line, '\n');
+        if (end) *end = '\0';
+        char *name = strchr(line, '\t');
+        if (name) {
+            *name++ = '\0';
+            char *when = strchr(name, '\t');
+            if (when) *when++ = '\0';
+            if (!strcmp(line, "face") && when && ag->n_expressions < 32) {
+                whens[ag->n_expressions] = when;
+                ag->expressions[ag->n_expressions++] = name;
+            } else if (!strcmp(line, "look") && ag->n_looks < 12) {
+                ag->looks[ag->n_looks++] = name;
+            }
+        }
+        line = end ? end + 1 : NULL;
+    }
+    buf_t t = {0};
+    buf_puts(&t, "[{\"name\":\"face\",\"description\":");
+    buf_t d = {0};
+    buf_puts(&d, "Your face on the device's screen: show how you feel this moment, where you look, or both. An expression "
+                 "shows while you speak and a little after, then your face goes back to your mood (see feel). "
+                 "Expressions:");
+    for (int i = 0; i < ag->n_expressions; i++) buf_printf(&d, "%s %s: %s", i ? ";" : "", ag->expressions[i], whens[i]);
+    buf_puts(&d, ".");
+    buf_json_str(&t, d.p ? d.p : "", d.n);
+    buf_free(&d);
+    buf_puts(&t, ",\"input_schema\":{\"type\":\"object\",\"properties\":{\"expression\":{\"type\":\"string\",\"enum\":[");
+    for (int i = 0; i < ag->n_expressions; i++) {
+        if (i) buf_puts(&t, ",");
+        buf_json_str(&t, ag->expressions[i], strlen(ag->expressions[i]));
+    }
+    buf_puts(&t, "]},\"look\":{\"type\":\"string\",\"enum\":[");
+    for (int i = 0; i < ag->n_looks; i++) {
+        if (i) buf_puts(&t, ",");
+        buf_json_str(&t, ag->looks[i], strlen(ag->looks[i]));
+    }
+    buf_puts(&t, "]}}}},");
+    buf_puts(&t, OTHER_TOOLS_JSON);
+    if (t.oom) {
+        buf_free(&t);
+        return NULL;
+    }
+    return t.p;
+}
 
-static bool one_of(const char *v, const char **set) {
-    for (; *set; set++)
-        if (!strcmp(v, *set)) return true;
+static bool one_of(const char *v, const char *const *set, int n) {
+    for (int i = 0; i < n; i++)
+        if (!strcmp(v, set[i])) return true;
     return false;
 }
 
@@ -59,8 +120,8 @@ static bool face(agent_t *ag, const jv_t *in, buf_t *out) {
     const char *e = jstr(jget(in, "expression"), NULL), *l = jstr(jget(in, "look"), NULL);
     if (!e && !l) return buf_puts(out, "Give an expression, a look, or both."), false;
     bool ok = true;
-    if (e && !one_of(e, EXPRESSIONS)) buf_printf(out, "No expression \"%s\". ", e), ok = false;
-    if (l && !one_of(l, LOOKS)) buf_printf(out, "No look \"%s\". ", l), ok = false;
+    if (e && !one_of(e, ag->expressions, ag->n_expressions)) buf_printf(out, "No expression \"%s\". ", e), ok = false;
+    if (l && !one_of(l, ag->looks, ag->n_looks)) buf_printf(out, "No look \"%s\". ", l), ok = false;
     if (!ok) return false;
     if (e) snprintf(ag->face, sizeof ag->face, "%s", e);
     if (l) snprintf(ag->look, sizeof ag->look, "%s", l);

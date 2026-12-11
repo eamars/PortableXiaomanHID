@@ -1,7 +1,10 @@
 // harness chat: talk to her on the computer. Her words stream; her face shows as text.
 //
 //   harness chat --settings harness/settings/local.json --data logs/harness/claude_chan
-//                [--stats logs/harness/stats.jsonl] [--quiet SECONDS] [--budget TOKENS]
+//                [--stats logs/harness/stats.jsonl] [--quiet SECONDS] [--budget TOKENS] [--faces FILE]
+//
+// --faces: what her face can show, as her face pack lists it (tools/face_bake/animation.py NAME --faces); without it,
+// the harness's own list.
 //
 // Lines starting with '/' are for the harness: /compact, /status, /wait SECONDS, /quit.
 // Input can be typed or piped from a file (one message per line).
@@ -125,16 +128,22 @@ static void wait_s(int s) {
     }
 }
 
+static char *faces_text;
+static const char *ui_faces(void) {
+    return faces_text;
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     DWORD m;
     if (GetConsoleMode(out, &m)) SetConsoleMode(out, m | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
 
-    const char *settings = NULL, *data = NULL, *stats = NULL;
+    const char *settings = NULL, *data = NULL, *stats = NULL, *faces = NULL;
     int quiet = -1, budget = -1;
     if (argc < 2 || strcmp(argv[1], "chat")) {
-        fprintf(stderr, "usage: harness chat --settings FILE --data FOLDER [--stats FILE] [--quiet S] [--budget TOKENS]\n");
+        fprintf(stderr, "usage: harness chat --settings FILE --data FOLDER [--stats FILE] [--quiet S] [--budget TOKENS] "
+                        "[--faces FILE]\n");
         return 2;
     }
     for (int i = 2; i + 1 < argc; i += 2) {
@@ -143,12 +152,21 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--stats")) stats = argv[i + 1];
         else if (!strcmp(argv[i], "--quiet")) quiet = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--budget")) budget = atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "--faces")) faces = argv[i + 1];
         else return fprintf(stderr, "unknown option %s\n", argv[i]), 2;
     }
     if (!settings || !data) return fprintf(stderr, "--settings and --data are needed\n"), 2;
     if (stats) stats_file = fopen(stats, "ab");
 
-    hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats};
+    if (faces) {
+        FILE *f = fopen(faces, "rb");
+        if (!f) return fprintf(stderr, "can't open %s\n", faces), 1;
+        static char text[8192];
+        text[fread(text, 1, sizeof text - 1, f)] = '\0';
+        fclose(f);
+        faces_text = text;
+    }
+    hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, NULL, ui_faces};
     char err[300];
     if (!agent_open(&ag, settings, data, ui, err, sizeof err)) return fprintf(stderr, "%s\n", err), 1;
     if (quiet >= 0) ag.set.quiet_s = quiet;

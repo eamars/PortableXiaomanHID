@@ -1,19 +1,19 @@
 {
  "about": "How a face of layers moves (ADR-007's animation stage), for every character unless her own characters/<name>/animation.json changes part of it. animation.py checks it against her layer set and compiles it into her face pack, which the board reads. Times in ms.",
  "expressions": {
-  "about": "Each expression as the seed of each part. glances: she looks around with it. turn: her head's small turn with it, [across, up-down] as a share of a full turn (+ is right and down on the screen).",
-  "neutral": {"eyeL": "calm", "eyeR": "calm", "brows": "calm", "mouth": "calm", "face": "calm", "glances": true},
-  "happy": {"eyeL": "happy", "eyeR": "happy", "brows": "happy", "mouth": "happy", "face": "calm", "turn": [0, -0.3]},
-  "laugh": {"eyeL": "laugh", "eyeR": "laugh", "brows": "laugh", "mouth": "laugh", "face": "calm", "turn": [0, -0.3]},
-  "wink": {"eyeL": "calm", "eyeR": "happy", "brows": "calm", "mouth": "happy", "face": "calm"},
-  "shy": {"eyeL": "shy", "eyeR": "shy", "brows": "shy", "mouth": "shy", "face": "shy", "turn": [-0.4, 0.7]},
-  "surprised": {"eyeL": "surprised", "eyeR": "surprised", "brows": "surprised", "mouth": "surprised", "face": "calm", "turn": [0, -0.5]},
-  "thinking": {"eyeL": "thinking", "eyeR": "thinking", "brows": "thinking", "mouth": "thinking", "face": "calm", "turn": [0.6, -0.7]},
-  "sad": {"eyeL": "sad", "eyeR": "sad", "brows": "sad", "mouth": "sad", "face": "calm", "turn": [0, 0.8]},
-  "pout": {"eyeL": "pout", "eyeR": "pout", "brows": "pout", "mouth": "pout", "face": "calm", "turn": [0.4, 0]},
-  "sleepy": {"eyeL": "sleepy", "eyeR": "sleepy", "brows": "calm", "mouth": "calm", "face": "calm", "turn": [0, 0.5]},
-  "dizzy": {"eyeL": "dizzy", "eyeR": "dizzy", "brows": "dizzy", "mouth": "dizzy", "face": "calm"},
-  "smile": {"eyeL": "smile", "eyeR": "smile", "brows": "smile", "mouth": "smile", "face": "calm"}
+  "about": "Each expression as the seed of each part. glances: she looks around with it. turn: her head's small turn with it, [across, up-down] as a share of a full turn (+ is right and down on the screen). when: what it shows, for whichever agent chooses her face; an expression without it is not offered.",
+  "neutral": {"eyeL": "calm", "eyeR": "calm", "brows": "calm", "mouth": "calm", "face": "calm", "glances": true, "when": "at rest, calm"},
+  "happy": {"eyeL": "happy", "eyeR": "happy", "brows": "happy", "mouth": "happy", "face": "calm", "turn": [0, -0.3], "when": "pleased, a happy smile with your eyes closed"},
+  "laugh": {"eyeL": "laugh", "eyeR": "laugh", "brows": "laugh", "mouth": "laugh", "face": "calm", "turn": [0, -0.3], "when": "something is funny"},
+  "wink": {"eyeL": "calm", "eyeR": "happy", "brows": "calm", "mouth": "happy", "face": "calm", "when": "playful, teasing"},
+  "shy": {"eyeL": "shy", "eyeR": "shy", "brows": "shy", "mouth": "shy", "face": "shy", "turn": [-0.4, 0.7], "when": "embarrassed or flattered, blushing"},
+  "surprised": {"eyeL": "surprised", "eyeR": "surprised", "brows": "surprised", "mouth": "surprised", "face": "calm", "turn": [0, -0.5], "when": "startled or amazed"},
+  "thinking": {"eyeL": "thinking", "eyeR": "thinking", "brows": "thinking", "mouth": "thinking", "face": "calm", "turn": [0.6, -0.7], "when": "working something out"},
+  "sad": {"eyeL": "sad", "eyeR": "sad", "brows": "sad", "mouth": "sad", "face": "calm", "turn": [0, 0.8], "when": "hurt or let down"},
+  "pout": {"eyeL": "pout", "eyeR": "pout", "brows": "pout", "mouth": "pout", "face": "calm", "turn": [0.4, 0], "when": "sulky, a little cross"},
+  "sleepy": {"eyeL": "sleepy", "eyeR": "sleepy", "brows": "calm", "mouth": "calm", "face": "calm", "turn": [0, 0.5], "when": "tired, drowsy"},
+  "dizzy": {"eyeL": "dizzy", "eyeR": "dizzy", "brows": "dizzy", "mouth": "dizzy", "face": "calm", "when": "dizzy, spun or shaken about"},
+  "smile": {"eyeL": "smile", "eyeR": "smile", "brows": "smile", "mouth": "smile", "face": "calm", "when": "content, friendly"}
  },
  "moments": {
   "about": "Faces nobody holds for long: shown for ms, then settled into another (null: back to the one before).",

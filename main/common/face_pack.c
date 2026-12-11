@@ -6,6 +6,7 @@
 #include "app_cfg.h"
 #include <inttypes.h>
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 
@@ -165,4 +166,36 @@ const face_image_t *face_pack_part(const char *layout, const char *region, const
     char name[FACE_PACK_NAME_LEN];
     snprintf(name, sizeof(name), "%s/%s/%s", layout, region, state);
     return face_pack_find(name);
+}
+
+
+const char *face_pack_text(const char *name) {
+    // A few texts are asked for (her faces); each is copied once, with its end
+    static struct {
+        char name[32];
+        char *text;
+    } kept[4];
+    for (size_t i = 0; i < sizeof kept / sizeof kept[0]; i++) {
+        if (kept[i].text != NULL && strcmp(kept[i].name, name) == 0) {
+            return kept[i].text;
+        }
+    }
+    const face_image_t *t = face_pack_find(name);
+    if (t == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < sizeof kept / sizeof kept[0]; i++) {
+        if (kept[i].text == NULL) {
+            char *text = heap_caps_malloc(t->dsc.data_size + 1, MALLOC_CAP_SPIRAM);
+            if (text == NULL) {
+                return NULL;
+            }
+            memcpy(text, t->dsc.data, t->dsc.data_size);
+            text[t->dsc.data_size] = '\0';
+            snprintf(kept[i].name, sizeof kept[i].name, "%s", name);
+            kept[i].text = text;
+            return text;
+        }
+    }
+    return NULL;
 }

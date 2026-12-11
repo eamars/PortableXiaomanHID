@@ -20,3 +20,12 @@
 
 - **An empty band at the top in portrait** (the owner's photo): her picture stopped about 17 px below the screen's top, and the AMOLED shows that black as pixels off. `bake_board.py` kept only the cut sides of her picture off the screen; the top of her head now counts as one too, so in every layout her picture reaches past the top by what a turn can move it. Every girl moved up in portrait and in the talk layout; the face layout, which cut her head already, is unchanged.
 - **Her neck behind her collar:** see-through draws her collar whole, its back too, which in her picture is behind her neck. Xiaoman's set (and Claude-chan's new one) already take her body from the picture's own pixels; DeepSeek-chan's set was made before that and is now made again from her existing splits: only her `rest` layer changes, and her neck shows in front of the back of her collar as in her picture.
+
+## 2026-12-11: Her list of faces from her pack (step 2)
+
+- **Each expression says what it shows** (`when` in `animation.json`); `animation.py` compiles them into her pack's `faces` text, a line each, with a moment's end added from her moments ("a moment, then smile"), and where she can look. `animation.py <name> --faces` prints it.
+- **Her harness makes her face tool from it:** the platform gives the list (`hx_ui_t.faces`: on the unit her pack's `faces`; on the computer `harness.exe chat --faces FILE`, else the harness's own eleven), and the tool's description names each face and what it shows. The tool's bytes are fixed for an agent's life, so the cache holds.
+- **`GET /faces`** gives an outside agent the same list. `/express`'s help no longer names faces.
+- **Her character files** no longer name her faces; their device paragraphs now say that a touch or a knock reaches her in words and nothing shows on her face until she chooses (they still said her face had reacted already).
+- **On the unit** (firmware 22b3079e212b34e5, DeepSeek-chan's pack): `/faces` lists her 12 faces and 5 looks; asked for a dizzy face, which the old list lacked, she chose dizzy and the face showed it.
+- Her "agitated" mood still rests on pout: angry comes with her new seeds (step 1).

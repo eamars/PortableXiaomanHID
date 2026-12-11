@@ -31,4 +31,7 @@ int face_pack_version(void);
 // Any entry by its name, e.g. "face/eyelash_calm_L" or "expressions"; NULL if it is not in the pack
 const face_image_t *face_pack_find(const char *name);
 
+// A text entry of the pack ("faces"), as a string of ours (kept for the pack's life); NULL if the pack has none
+const char *face_pack_text(const char *name);
+
 #endif  // FACE_PACK_H
