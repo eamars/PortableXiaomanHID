@@ -1,6 +1,6 @@
 # ADR-008: More emotions for every girl, and every event as something she feels
 
-**Status: Open** (2026-12-11), approved by the owner. Builds on ADR-007's pipeline (new seeds and new lines of her animation) and on ADR-005's events (a touch reaches her as a knock does, and nothing reaches her face but through her).
+**Status: Built** (2026-12-12), closed by the owner once its checks passed: every step built, each girl's 19 faces on the unit identical to her pack, her life cycle without a fault, and each girl asked by her own agent for every face (`progress.md`). Approved by the owner 2026-12-11. Builds on ADR-007's pipeline (new seeds and new lines of her animation) and on ADR-005's events (a touch reaches her as a knock does, and nothing reaches her face but through her).
 
 ## What we want
 
