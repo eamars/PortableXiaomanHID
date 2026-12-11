@@ -12,7 +12,6 @@
 #include "events.h"
 #include "face_pack.h"
 #include "face_layers.h"
-#include "face_part.h"
 #include "esp_heap_caps.h"
 #include "bsp.h"
 #include "lvgl_display.h"
@@ -21,7 +20,6 @@
 #define TAG "FaceView"
 
 #define TICK_MS 10
-#define GAZE_STEP_MS 30             // each step of her eyes on the way to where she looks
 #define LOCK_MS 1000
 
 // Where the face sits on the screen in each layout: the face's centre on the baked canvas and its scale on the panel.
@@ -88,21 +86,7 @@ typedef struct {
     float turn_x, turn_y;           // a face of layers: her head's small turn with it (as look_t's)
 } expression_t;
 
-static const expression_t EXPRESSIONS[] = {
-    {"neutral",   "open",    "open",    "smile", true, NULL, NULL, 0, 0},
-    {"happy",     "happy",   "happy",   "a",     false, NULL, NULL, 0, 0},
-    {"laugh",     "happy",   "happy",   "laugh", false, NULL, NULL, 0, 0},
-    {"wink",      "open",    "happy",   "smile", false, NULL, NULL, 0, 0},
-    {"shy",       "down",    "down",    "smile", false, NULL, NULL, 0, 0},
-    {"surprised", "wide",    "wide",    "o",     false, NULL, NULL, 0, 0},
-    {"thinking",  "up",      "up",      "pout",  false, NULL, NULL, 0, 0},
-    {"sad",       "sad",     "sad",     "frown", false, NULL, NULL, 0, 0},
-    {"pout",      "annoyed", "annoyed", "pout",  false, NULL, NULL, 0, 0},
-    {"sleepy",    "half",    "half",    "smile", false, NULL, NULL, 0, 0},
-};
-#define EXPRESSION_COUNT (sizeof(EXPRESSIONS) / sizeof(EXPRESSIONS[0]))
-
-// A face of layers (face pack version 3) brings its own expressions: each part's seed, from the pack's "expressions"
+// Her expressions come with her face: each part's seed, from the pack's "expressions"
 #define LAYERED_EXPRESSIONS_MAX 16
 static expression_t layered_expressions[LAYERED_EXPRESSIONS_MAX];
 static char layered_names[1024];
@@ -188,11 +172,9 @@ static struct {
     const orientation_t *orient;
     lv_obj_t *screen, *base, *move, *bubble, *text_box, *label;
     lv_timer_t *timer;
-    face_part_t eyeL, eyeR, mouth;
 
-    const expression_t *exprs;      // her expressions: EXPRESSIONS, or a face of layers' own
+    const expression_t *exprs;      // her expressions, from her face pack
     size_t expr_count;
-    bool layered;                   // her face is composed from layers (face_layers), not sprites (face_part)
     const char *mouth_now;          // layers: her mouth while she talks, else NULL
     float look[4], look_to[4];      // layers: gaze x, y and turn x, y, now and where they are going
     float iris_off[2][2];           // layers: px each iris (left, right) is still off its own place, across and down
@@ -374,7 +356,7 @@ static void load_animation(void) {
 
 // Compose what changed and have LVGL redraw it
 static void layers_show(bool all) {
-    if (!fv.layered || fv.moving) {
+    if (fv.moving) {
         return;
     }
     const expression_t *e = fv.shown;
@@ -498,96 +480,17 @@ static void layers_tick(uint32_t now) {
 
 // ---- Rest states: the expression shown, and where she looks when it lets her --------------------------------
 
-// Where she looks: "open" (at you), or a direction with the baked steps on the way (bake.py, GAZE_STEPS = 3)
-static const char *const GAZE_STATES[4][3] = {
-    {"left1", "left2", "left"}, {"right1", "right2", "right"}, {"up1", "up2", "up"}, {"down1", "down2", "down"},
-};
-
-// How far a state looks (0 at you, 3 all the way) and which way; -1 for a state that is not a gaze
-static int gaze_of(const char *state, int *dir) {
-    *dir = -1;
-    if (strcmp(state, "open") == 0) {
-        return 0;
-    }
-    for (int d = 0; d < 4; d++) {
-        for (int i = 0; i < 3; i++) {
-            if (strcmp(state, GAZE_STATES[d][i]) == 0) {
-                *dir = d;
-                return i + 1;
-            }
-        }
-    }
-    return -1;
-}
-
-
-// The eye states between two gazes, in cuts: back to the centre along the old direction, then out along the new.
-// The last state (`to` itself) is not in the path: it is the rest the part returns to
-static uint8_t gaze_path(const char *from, const char *to, face_step_t *steps, uint8_t max) {
-    int fd, td;
-    int f = gaze_of(from, &fd), t = gaze_of(to, &td);
-    uint8_t n = 0;
-    if (f < 0 || t < 0) {
-        return 0;
-    }
-    if (f > 0 && fd != td) {
-        for (int i = f - 1; i >= 1 && n < max; i--) {
-            steps[n++] = (face_step_t) {GAZE_STATES[fd][i - 1], 0, GAZE_STEP_MS};
-        }
-        if (t > 0 && n < max) {
-            steps[n++] = (face_step_t) {"open", 0, GAZE_STEP_MS};
-        }
-        f = 0;
-    }
-    // Now f and t lie on one line through the centre (t's direction): the steps strictly between them
-    const int d = t > 0 ? td : fd, step = t > f ? 1 : -1;
-    for (int i = f + step; f != t && i != t && n < max; i += step) {
-        steps[n++] = (face_step_t) {i == 0 ? "open" : GAZE_STATES[d][i - 1], 0, GAZE_STEP_MS};
-    }
-    return n;
-}
-
-
-// Where an eye rests: between gazes she moves her eyes step by step. Every change of her eyes and mouth is a cut, as
-// in drawn animation: a cross-fade between two drawings shows both at once (two sets of lids, two mouths)
-static void eye_rest(face_part_t *eye, const char *rest) {
-    int d;
-    if (gaze_of(eye->state, &d) < 0 || gaze_of(rest, &d) < 0 || face_part_playing(eye)) {
-        face_part_rest(eye, rest, 0);
-        return;
-    }
-    face_step_t steps[FACE_PART_STEPS];
-    const uint8_t n = gaze_path(eye->state, rest, steps, FACE_PART_STEPS);
-    eye->rest = rest;
-    if (n > 0) {
-        face_part_play(eye, steps, n);
-    } else {
-        face_part_set(eye, rest, 0);
-    }
-}
-
-
+// Every change of her eyes and mouth is a cut, as in drawn animation: a cross-fade between two drawings shows both at
+// once (two sets of lids, two mouths)
 static void apply_rest(void) {
-    if (fv.layered) {
-        if (!fv.typing) {
-            fv.mouth_now = NULL;
-        }
-        layers_rest();
-        return;
-    }
-    const expression_t *e = fv.shown;
-    const bool gazing = e->gaze && fv.gaze != NULL;
-    eye_rest(&fv.eyeL, gazing ? fv.gaze : e->eyeL);
-    eye_rest(&fv.eyeR, gazing ? fv.gaze : e->eyeR);
     if (!fv.typing) {
-        face_part_rest(&fv.mouth, e->mouth, 0);
-    } else {
-        fv.mouth.rest = e->mouth;
+        fv.mouth_now = NULL;
     }
+    layers_rest();
 }
 
 
-// A face of layers, when her expression changes: what moves on a face moves, what changes shape cuts. Each new iris
+// When her expression changes: what moves on a face moves, what changes shape cuts. Each new iris
 // and brow starts where the old one was on the screen and glides to its own place, as her gaze does. An eye that opens
 // or shuts passes through her half-shut lids, as in a blink. Her eyes as wholes, her lids' shapes and her mouth cut
 static void move_parts(const expression_t *from, const expression_t *to) {
@@ -624,17 +527,11 @@ static void move_parts(const expression_t *from, const expression_t *to) {
 
 
 static void show_expression(const expression_t *e) {
-    if (fv.layered && fv.shown != NULL) {
+    if (fv.shown != NULL) {
         move_parts(fv.shown, e);
     }
     fv.shown = e;
-    if (fv.layered) {
-        fv.blink_steps = 0;        // stop a blink under way
-        apply_rest();
-        return;
-    }
-    face_part_set(&fv.eyeL, NULL, 0);   // stop a blink under way, so the new eyes are not overwritten by its end
-    face_part_set(&fv.eyeR, NULL, 0);
+    fv.blink_steps = 0;        // stop a blink under way
     apply_rest();
 }
 
@@ -642,8 +539,8 @@ static void show_expression(const expression_t *e) {
 // ---- The layouts: the face alone, or beside the bubble, and the move between them ---------------------------
 
 // Show the talk layout's picture as the panel would show `at`: the talk picture covers more of her than the face
-// picture, so it can stand in for every layout in between, scaled about the screen's centre. A face of layers composes
-// it as she is when the move starts; a face of sprites has it baked (her neutral face)
+// picture, so it can stand in for every layout in between, scaled about the screen's centre. It is composed as she is
+// when the move starts
 static void place_move_image(float cx, float cy, float s) {
     const layout_t *talk = fv.orient->talk;
     const float k = s / talk->s;
@@ -662,26 +559,11 @@ static void move_exec(void *var, int32_t v) {
 
 static void set_layout(const layout_t *layout) {
     fv.layout = layout;
-    if (fv.layered) {
-        face_layers_open(layout->name, layers_frame, fv.orient->w, fv.orient->h);
-        lv_obj_set_hidden(fv.base, false);
-        lv_obj_set_hidden(fv.move, true);
-        layers_show(true);
-        lv_obj_invalidate(fv.base);
-        return;
-    }
-    const face_image_t *base = face_pack_base(layout->name);
-    if (base != NULL) {
-        lv_image_set_src(fv.base, &base->dsc);
-    }
+    face_layers_open(layout->name, layers_frame, fv.orient->w, fv.orient->h);
     lv_obj_set_hidden(fv.base, false);
     lv_obj_set_hidden(fv.move, true);
-    face_part_set_layout(&fv.eyeL, layout->name);
-    face_part_set_layout(&fv.eyeR, layout->name);
-    face_part_set_layout(&fv.mouth, layout->name);
-    face_part_hide(&fv.eyeL, false);
-    face_part_hide(&fv.eyeR, false);
-    face_part_hide(&fv.mouth, false);
+    layers_show(true);
+    lv_obj_invalidate(fv.base);
 }
 
 
@@ -711,19 +593,12 @@ static void start_move(const layout_t *to) {
     }
     fv.move_from = fv.layout;
     fv.move_to = to;
-    if (fv.layered) {
-        // The move scales her as she is now (her expression, where she looks), composed at the talk layout, which
-        // covers the most of her
-        face_layers_open(fv.orient->talk->name, layers_frame, fv.orient->w, fv.orient->h);
-        layers_show(true);
-        lv_image_set_src(fv.move, &layers_dsc);
-    }
+    // The move scales her as she is now (her expression, where she looks), composed at the talk layout, which covers
+    // the most of her
+    face_layers_open(fv.orient->talk->name, layers_frame, fv.orient->w, fv.orient->h);
+    layers_show(true);
+    lv_image_set_src(fv.move, &layers_dsc);
     fv.moving = true;
-    if (!fv.layered) {
-        face_part_hide(&fv.eyeL, true);
-        face_part_hide(&fv.eyeR, true);
-        face_part_hide(&fv.mouth, true);
-    }
     lv_obj_set_hidden(fv.base, true);
     lv_obj_set_hidden(fv.bubble, true);
     fv.bubble_shown = false;
@@ -788,23 +663,14 @@ static void speech_tick(uint32_t now) {
             fv.next_char_ms = now + 1000 / (cjk ? TYPE_CPS_CJK : TYPE_CPS);
         }
         if ((int32_t) (now - fv.next_mouth_ms) >= 0) {
-            static const char *const SYLLABLES[] = {"a", "talk", "o", "talk", "a", "smile"};
-            if (fv.layered) {
-                fv.mouth_now = anim.talk[esp_random() % anim.talk_n];   // NULL: her expression's own mouth
-                layers_show(false);
-            } else {
-                face_part_set(&fv.mouth, SYLLABLES[esp_random() % 6], 0);   // cuts, as drawn lip flaps
-            }
+            fv.mouth_now = anim.talk[esp_random() % anim.talk_n];   // NULL: her expression's own mouth
+            layers_show(false);
             fv.next_mouth_ms = now + rand_between(anim.talk_every[0], anim.talk_every[1]);
         }
         if (fv.typed >= fv.text_len) {
             fv.typing = false;
-            if (fv.layered) {
-                fv.mouth_now = NULL;
-                layers_show(false);
-            } else {
-                face_part_rest(&fv.mouth, fv.shown->mouth, 0);
-            }
+            fv.mouth_now = NULL;
+            layers_show(false);
             uint32_t linger = LINGER_MS + LINGER_PER_CHAR_MS * (uint32_t) fv.text_len;
             fv.bubble_until = now + (linger < LINGER_MAX_MS ? linger : LINGER_MAX_MS);
         }
@@ -1018,25 +884,12 @@ static void screen_event_cb(lv_event_t *e) {
 // ---- Her own life: blinking, glancing, the demo ---------------------------------------------------------------
 
 static void blink(void) {
-    if (fv.layered) {
-        const bool twice = anim.double_in > 0 && esp_random() % anim.double_in == 0 && anim.twice_n > 0;
-        fv.blink_seq = twice ? anim.twice : anim.once;
-        fv.blink_step = 0;
-        fv.blink_steps = twice ? anim.twice_n : anim.once_n;
-        fv.blink_until = lv_tick_get() + fv.blink_seq[0].ms;
-        layers_show(false);
-        return;
-    }
-    // Cuts, as a drawn blink: a cross-fade between two drawings of her lids shows both at once
-    static const face_step_t BLINK[] = {
-        {"half", 0, 40}, {"closed", 0, 70}, {"half", 0, 40},
-    };
-    static const face_step_t DOUBLE[] = {
-        {"half", 0, 40}, {"closed", 0, 60}, {"half", 0, 50}, {"closed", 0, 60}, {"half", 0, 40},
-    };
-    const bool twice = esp_random() % 7 == 0;
-    face_part_play(&fv.eyeL, twice ? DOUBLE : BLINK, twice ? 5 : 3);
-    face_part_play(&fv.eyeR, twice ? DOUBLE : BLINK, twice ? 5 : 3);
+    const bool twice = anim.double_in > 0 && esp_random() % anim.double_in == 0 && anim.twice_n > 0;
+    fv.blink_seq = twice ? anim.twice : anim.once;
+    fv.blink_step = 0;
+    fv.blink_steps = twice ? anim.twice_n : anim.once_n;
+    fv.blink_until = lv_tick_get() + fv.blink_seq[0].ms;
+    layers_show(false);
 }
 
 
@@ -1133,20 +986,14 @@ static void tick_cb(lv_timer_t *t) {
     // Blinking, unless her eyes are closed already
     if ((int32_t) (now - fv.next_blink) >= 0) {
         fv.next_blink = now + rand_between(anim.blink_every[0], anim.blink_every[1]);
-        const char *rest = fv.layered ? fv.shown->eyeL : fv.eyeL.rest;
+        const char *rest = fv.shown->eyeL;
         if (!fv.moving && strcmp(rest, "happy") != 0 && strcmp(rest, "closed") != 0 && strcmp(rest, "laugh") != 0 &&
             strcmp(rest, "dizzy") != 0) {
             blink();
         }
     }
 
-    if (fv.layered) {
-        layers_tick(now);
-    } else {
-        face_part_tick(&fv.eyeL, now);
-        face_part_tick(&fv.eyeR, now);
-        face_part_tick(&fv.mouth, now);
-    }
+    layers_tick(now);
     speech_tick(now);
     demo_tick(now);
 }
@@ -1189,9 +1036,6 @@ static void teardown(void) {
         lv_timer_delete(fv.timer);
         fv.timer = NULL;
     }
-    lv_anim_delete(&fv.eyeL, NULL);
-    lv_anim_delete(&fv.eyeR, NULL);
-    lv_anim_delete(&fv.mouth, NULL);
     lv_anim_delete(&fv.move_anim, NULL);
     free(fv.text);
     fv.text = NULL;
@@ -1226,60 +1070,43 @@ static void build(lv_obj_t *screen, int deg) {
     lv_obj_set_scrollable(screen, false);
 
     const orientation_t *o = fv.orient;
-    fv.layered = face_pack_version() == 3;
-    const face_image_t *face = face_pack_base(o->face->name), *talk = face_pack_base(o->talk->name);
     char meta[24];
     snprintf(meta, sizeof(meta), "%s/meta", o->face->name);
     char talk_meta[24];
     snprintf(talk_meta, sizeof(talk_meta), "%s/meta", o->talk->name);
-    const bool ok = fv.layered ? face_pack_find(meta) != NULL && face_pack_find(talk_meta) != NULL :
-                    face != NULL && talk != NULL && face->dsc.header.w == o->w && face->dsc.header.h == o->h;
-    if (fv.layered && layers_frame == NULL) {
+    const bool ok = face_pack_find(meta) != NULL && face_pack_find(talk_meta) != NULL;
+    if (ok && layers_frame == NULL) {
         layers_frame = heap_caps_malloc((size_t) o->w * o->h * 2, MALLOC_CAP_SPIRAM);
     }
-    if (!ok || (fv.layered && layers_frame == NULL)) {
+    if (!ok || layers_frame == NULL) {
         show_message("No face for this orientation in flash.\nUpload one to /face.");
         ESP_LOGE(TAG, "No face for %d degrees in the face pack", deg);
         return;
     }
-    fv.exprs = EXPRESSIONS;
-    fv.expr_count = EXPRESSION_COUNT;
     anim = ANIMATION;
-    if (fv.layered) {
-        fv.expr_count = load_layered_expressions();
-        load_animation();
-        fv.exprs = layered_expressions;
-        if (fv.expr_count == 0) {
-            show_message("The face in flash has no expressions.");
-            return;
-        }
-        layers_dsc = (lv_image_dsc_t) {
-            .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = o->w, .h = o->h,
-                       .stride = (uint32_t) o->w * 2},
-            .data_size = (uint32_t) o->w * o->h * 2,
-            .data = (const uint8_t *) layers_frame,
-        };
+    fv.expr_count = load_layered_expressions();
+    load_animation();
+    fv.exprs = layered_expressions;
+    if (fv.expr_count == 0) {
+        show_message("The face in flash has no expressions.");
+        return;
     }
+    layers_dsc = (lv_image_dsc_t) {
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = o->w, .h = o->h,
+                   .stride = (uint32_t) o->w * 2},
+        .data_size = (uint32_t) o->w * o->h * 2,
+        .data = (const uint8_t *) layers_frame,
+    };
 
     fv.base = image(screen);
-    if (fv.layered) {
-        lv_image_set_src(fv.base, &layers_dsc);
-    }
+    lv_image_set_src(fv.base, &layers_dsc);
     fv.move = image(screen);
-    if (!fv.layered) {
-        lv_image_set_src(fv.move, &talk->dsc);
-    }
     lv_image_set_pivot(fv.move, o->w / 2, o->h / 2);
     lv_image_set_antialias(fv.move, false);   // nearest pixel while she moves: smoothing the scale took most of a frame
     lv_obj_set_hidden(fv.move, true);
 
     fv.mood = fv.expr = fv.shown = &fv.exprs[0];
     fv.layout = o->face;
-    if (!fv.layered) {
-        face_part_create(&fv.eyeL, screen, "eyeL", "open");
-        face_part_create(&fv.eyeR, screen, "eyeR", "open");
-        face_part_create(&fv.mouth, screen, "mouth", "smile");
-    }
     set_layout(o->face);
 
     fv.bubble = lv_obj_create(screen);

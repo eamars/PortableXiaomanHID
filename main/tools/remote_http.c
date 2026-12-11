@@ -28,7 +28,6 @@
 #include "face_pack.h"
 #include "events.h"
 #include "body.h"
-#include "warp_probe.h"
 #include "wifi.h"
 
 #define TAG "RemoteHTTP"
@@ -79,9 +78,7 @@ static const char HELP[] =
     "POST /chat                      the body is a message for her, or /status, /compact, /reload\n"
     "GET  /chat/log?from=N           the chat from position N (headers X-Chat-Next, X-Busy)\n"
     "GET  /file?path=settings.json   a file of her storage (/h): her settings, data/conv/000001.jsonl, ...\n"
-    "PUT  /file?path=settings.json   the body replaces that file (up to 256 KB)\n"
-    "POST /warp?on=1&bilinear=0      the board test for a Live2D-like face: her picture bent every frame (on=0 stops)\n"
-    "GET  /warp                      its numbers: frames a second, the bending's time\n";
+    "PUT  /file?path=settings.json   the body replaces that file (up to 256 KB)\n";
 
 
 static esp_err_t reply(httpd_req_t *req, const char *status, const char *type, const char *body) {
@@ -471,26 +468,6 @@ typedef esp_err_t (*sink_t)(void *ctx, const void *data, size_t len);
 static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx);
 
 
-static esp_err_t warp_post(httpd_req_t *req) {
-    char on[4] = "1", bi[4] = "0";
-    query(req, "on", on, sizeof(on));
-    query(req, "bilinear", bi, sizeof(bi));
-    if (on[0] == '0') {
-        warp_probe_stop();
-    } else if (!warp_probe_start(bi[0] == '1')) {
-        return reply(req, "500 Internal Server Error", "text/plain", "no landscape face, or no memory\n");
-    }
-    return reply(req, "200 OK", "text/plain", "ok\n");
-}
-
-
-static esp_err_t warp_get(httpd_req_t *req) {
-    char buf[256];
-    warp_probe_stats(buf, sizeof(buf));
-    return reply_json(req, buf);
-}
-
-
 // Her agent harness: the chat page, her messages, the chat as it happens, the files of her storage
 
 #define CHAT_MAX 2048
@@ -787,8 +764,6 @@ esp_err_t remote_http_start(void) {
         {.uri = "/chat/log", .method = HTTP_GET, .handler = chat_log_get},
         {.uri = "/file", .method = HTTP_GET, .handler = file_get},
         {.uri = "/file", .method = HTTP_PUT, .handler = file_put},
-        {.uri = "/warp", .method = HTTP_POST, .handler = warp_post},
-        {.uri = "/warp", .method = HTTP_GET, .handler = warp_get},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "%s", uris[i].uri);
