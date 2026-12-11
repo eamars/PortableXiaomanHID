@@ -70,3 +70,20 @@ The owner was away, so Claude-chan went before DeepSeek-chan's judging. Nothing 
 
 - Her worst frames are halfway through a change into or out of thinking (5.4% in portrait): thin lines along every edge of her head, where her design draws her head's turn at a part of a pixel and the board moves each layer by whole pixels. They last the ~200 ms of the glide; her fine dark hair strands make them show more than on DeepSeek-chan.
 - On the unit (firmware 5cba1570e2ab14ef, her pack, her character on the local engine): it read 293 images and her animation; all 12 expressions match `Board` to the pixel. She composes slower than DeepSeek-chan because her head and hair take up twice the screen a turn redraws (38% of the screen a frame against 20%), and faster than her own pack before step 3.
+
+## 2026-12-11: Xiaoman through the same pipeline (the owner's request)
+
+Xiaoman had only her sprite face. She now has a layer set, made by the same steps; three changes to the tools came out of it, each a gap her pictures showed, not a setting for her.
+
+- **Her calm seed.** She has no LoRA, and her look comes only from her own pictures (ADR-001), so her calm picture starts from her base picture (`make_base.py`, a Qwen redraw of her selfie, head tilted, smiling, on black). `make_seeds.py <name> calm` has Qwen redraw it upright, calm and on white, six times (`logs/seeds/xiaoman/calm_sheet.png`); `calm N` takes one. Calm 4 was taken: the only one with both eyes clear of her side-swept bangs, set level, no blush. Her crop is the top square of the picture (1152 px).
+- **Her states.** All 13 Qwen edits changed only her face (2–4% of the picture each, against a 15% limit). Her wide picture was dropped: its prompt continues long hair, and gave her bob long strands at its sides; her picture does not cut her hair, as Claude-chan's does not. `make_seeds.py` now makes `wide` only when named.
+- **Her eye whites.** see-through gave no eye white for her narrowed eyes (sad, sleepy, pout), three splits each, though it gave their irises and lashes; drawn without, those states showed her eyes shut. Her eyes are fixed on her face, so `make_layers.py` now starts such a state from calm's eye white and cuts it, as every eye white is cut, to what that seed shows open (`seen_white`). The other two characters have eye whites for every state and are not changed by it.
+- **Her body.** see-through draws each part whole, so stacked, the back of her shirt collar came out as a grey ring over her neck, and the skin her open collar leaves showed in no layer (black there). Her body never moves, so the layer of her picture beyond the crop (`rest`, her picture's own pixels) is now kept also wherever the picture shows her body with nothing of her head in front of it (her back hair is behind it). Her collar and neck now look as in her picture.
+  - This changes Claude-chan's and DeepSeek-chan's `rest` too, if their sets are made again: drafts of both (`logs/layers/<name>/draft`) differ from their sets in that layer only, and their clothes come out sharper and truer to their pictures (`logs/body_from_picture_claude_deepseek.png`). Their sets are not rebuilt: that is the owner's choice.
+- **Left as they are:** her surprised seed's right eye sat 13 px off calm's lower lid, flagged by the anchoring; on her face, anchored, it looks right. A few faint strand tips show on the right of her neck, and the left edge of her jaw is a little stepped.
+
+| Xiaoman | Pack | Portrait rest / look / change | Face rest / look / change | Talk rest / look / change | Compose mean / max |
+|---|---|---|---|---|---|
+| The pipeline | 2.67 MB | 0.42 / 0.84 / 0.86% | 1.19 / 1.62 / 1.59% | 0.59 / 1.19 / 0.97% | 11.1 / 29 ms |
+
+- On the unit (firmware 5cba1570e2ab14ef, her pack): 290 images and her animation read; all 12 expressions match `Board` to the pixel.

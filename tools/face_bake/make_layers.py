@@ -75,6 +75,8 @@ IRIS = "surprised"   # whose irises are whole (wide eyes), to move under every o
 SKIN_MARGIN, SKIN_GAP = 2, 12   # how much nearer her skin's colour than her eye white's a pixel must be to be skin
 EYE_MOVED = 0.25     # of her eye white's height: a state's eyes moved more than this on her face need a new seed
 LID_SPAN = 0.4       # the middle share of an eye's width over which its lower lid is measured (anchor_eyes)
+BODY_PARTS = {"neck", "topwear", "neckwear", "objects", "bottomwear", "handwear", "legwear", "footwear"}  # see-through's
+BEHIND_BODY = {"back hair", "tail", "wings"}   # see-through's parts drawn behind her body
 WHOLE = "whole"      # the calm seed split whole, not cut to her head: her picture beyond the crop ("rest")
 OVERLAP = 8          # px of the rest kept inside the crop at its sides and top, so no seam shows
 BAND, FADE = 160, 48 # px at the crop's bottom the rest draws over the layers behind her face, and over which it fades in
@@ -315,7 +317,10 @@ def rest_of_picture(name, whole, box):
     headdress above it), in the layer set's pixels: (x, y, RGBA), x and y may be negative. Its outline is the whole
     split's (all its parts together); its colours are the picture's own, with its background taken out of the soft
     edges. Kept outside the crop, OVERLAP px into it, and over the crop's bottom BAND, fading in: the crop cuts her
-    there, and see-through, seeing only the top of her sleeves, draws hair over them."""
+    there, and see-through, seeing only the top of her sleeves, draws hair over them. Kept too wherever the picture
+    shows her body (BODY_PARTS) with nothing of her head over it (her back hair is behind it): her body never moves, and see-through draws each part
+    whole, so stacked its parts can come out in an order her picture does not have (the back of a collar drawn as a
+    ring over her neck), and the skin a collar leaves open is in none of them."""
     if not (whole / "src_img.png").exists():
         return None
     seeds = CHARACTERS / name / "seeds"
@@ -329,9 +334,17 @@ def rest_of_picture(name, whole, box):
     ys, xs = np.nonzero(frame[..., 3] > 0)
     fx0, fy0, fx1, fy1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
     a = np.zeros(frame.shape[:2], np.float32)
+    body, head = np.zeros_like(a), np.zeros_like(a)
     for p in whole.glob("*.png"):
         if p.stem not in ("src_img", "src_head", "head"):
-            a = 1 - (1 - a) * (1 - load(p)[..., 3] / 255)                # every part, as one outline
+            part = load(p)[..., 3] / 255
+            a = 1 - (1 - a) * (1 - part)                                 # every part, as one outline
+            if p.stem in BODY_PARTS:
+                body = 1 - (1 - body) * (1 - part)
+            elif p.stem not in BEHIND_BODY:
+                head = 1 - (1 - head) * (1 - part)
+    shown = body * (1 - head)                                            # her body, nothing of her head over it
+    shown = np.asarray(Image.fromarray((shown[fy0:fy1, fx0:fx1] * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS))
     a = solid_pieces(np.dstack([np.zeros(a.shape + (3,), np.uint8), (a * 255).astype(np.uint8)])[fy0:fy1, fx0:fx1])
     a = np.asarray(Image.fromarray(a[..., 3]).resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
     bg = np.median(seed[a < 0.02], axis=0)
@@ -344,7 +357,8 @@ def rest_of_picture(name, whole, box):
     gx, gy = np.arange(w)[None, :], np.arange(h)[:, None]
     inx = np.clip(np.minimum(gx - cx0, cx1 - 1 - gx) / OVERLAP, 0, 1)
     iny = np.clip(np.minimum((gy - cy0) / OVERLAP, (cy1 - BAND - gy) / FADE), 0, 1)
-    out[..., 3] = (out[..., 3] * (1 - inx * iny)).astype(np.uint8)
+    shown = np.asarray(Image.fromarray(shown).resize((w, h), Image.LANCZOS)).astype(np.float32) / 255
+    out[..., 3] = (out[..., 3] * np.maximum(1 - inx * iny, shown)).astype(np.uint8)
     ys, xs = np.nonzero(out[..., 3] >= ALPHA_FLOOR)
     if not len(xs):
         return None
@@ -407,6 +421,12 @@ def build(name, out=None):
         if take.get("eyes"):
             for part in (OPEN if take["eyes"] == "open" else SHUT):
                 a = load(d / f"{part}.png")
+                if part == "eyewhite" and not shows(a):
+                    # see-through gives no eye white for some narrowed eyes (Xiaoman's sad, sleepy, pout): her eyes are
+                    # fixed on her face, so calm's whole eyeball covers this eye's opening, and seen_white cuts it to
+                    # what this seed shows open
+                    a = load(calm / "eyewhite.png")
+                    print(f"  {state}: no eye white of its own; calm's, cut to what it shows open")
                 if part == "eyewhite":
                     a = seen_white(a, np.asarray(Image.open(d / "src_img.png").convert("RGBA")), load(d / "face.png"),
                                    load(d / "irides.png"), load(d / "eyelash.png"))

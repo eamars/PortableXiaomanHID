@@ -1,7 +1,10 @@
 """Make a character's seed pictures: her calm picture edited by the local Qwen image editor into each state of her face.
 
 Her calm picture (characters/<name>/seeds/calm.png) is the start: drawn by her LoRA route, front on, on white, and
-straightened by Qwen so her head is upright and both eyes are clear of her hair. Each state here is one edit of it that
+straightened by Qwen so her head is upright and both eyes are clear of her hair. A character with no LoRA (Xiaoman, whose
+look comes only from her own pictures) starts from her base picture (make_base.py) instead: `calm` has Qwen redraw it
+upright, calm and on white, a few times, into logs/seeds/<name>/ with a sheet of them, and `calm N` takes the one you
+pick (its seed's crop, her head and shoulders, is the top square of the picture unless seeds.json says otherwise). Each state here is one edit of it that
 changes only her face. make_layers.py splits every seed into layers, and her layer set takes from each seed the parts
 that state changes, so the seeds must line up: each edit is moved back onto the calm picture (make_parts.align), and
 one that changed more than her face is asked again.
@@ -10,8 +13,10 @@ one that changed more than her face is asked again.
 cut them), with the calm picture itself put back over its own place: make_layers.py takes from it her picture beyond
 the crop, so the board can fill the screen with her. Where the calm picture sits in it is `wide` in seeds.json.
 
-usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_seeds.py <name> [state ... | wide]
-With no states it makes every one that is missing, and `wide`; name states to make them again. Needs the image service
+usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_seeds.py <name> [state ... | wide | calm [N]]
+With no states it makes every one that is missing; name states to make them again. `wide` is made only when named:
+a character needs it only where her picture cuts her hair or headdress (DeepSeek-chan), and its prompt is written for
+long hair. Needs the image service
 (text_to_image_comfyui) running at http://127.0.0.1:8191.
 """
 
@@ -53,6 +58,11 @@ WIDE = ("Extend this picture into the plain empty margins on the left, right and
         "outward where it reaches the edges, and the top of her headdress, on the same plain light background. Do not "
         "change anything already in the picture: keep her face, hair, ears, headdress, outfit, pose, art style and "
         "colours exactly the same.")
+CALM = ("Redraw this same girl facing the viewer straight on: head upright and level, centred, shoulders square, both "
+        "eyes fully open looking straight at the viewer and clear of her bangs, a calm neutral face, relaxed eyebrows, "
+        "her mouth gently closed, not smiling. Keep {keep}, the same framing, and the same anime art style, line work and "
+        "colours. Plain pure white background.")
+CALM_TRIES = 6
 PAD = (240, 128)      # px the wide picture adds at each side and at the top
 FEATHER = 24          # px over which the calm picture's own edge fades into Qwen's extension
 
@@ -103,11 +113,51 @@ def widen(folder):
     (folder / "seeds.json").write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
 
 
+def calm_candidates(name, take=None):
+    """Her calm picture from her base picture, for a character with no LoRA: candidates, or the one taken."""
+    import shutil
+    from PIL import Image, ImageDraw
+    import make_base
+    folder, out = CHARACTERS / name / "seeds", CHARACTERS.parents[2] / "logs" / "seeds" / name
+    if take is not None:
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copy(out / f"calm_{take}.png", folder / "calm.png")
+        spec_path = folder / "seeds.json"
+        spec = json.loads(spec_path.read_text(encoding="utf-8")) if spec_path.exists() else {}
+        w = Image.open(folder / "calm.png").width
+        spec.setdefault("crop", [0, 0, w, w])
+        spec_path.write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
+        print(f"{name}: calm {take} taken")
+        return
+    out.mkdir(parents=True, exist_ok=True)
+    source = upload(CHARACTERS / name / "base.png")
+    prompt = CALM.format(keep=make_base.CHARACTERS[name]["keep"])
+    shots = []
+    for t in range(CALM_TRIES):
+        img = edit(source, prompt, SEED + t, keep="")
+        img.save(out / f"calm_{t}.png")
+        shots.append(img)
+        print(f"calm {t}: {img.size}")
+    h = 640
+    small = [i.resize((round(i.width * h / i.height), h)) for i in shots]
+    sheet = Image.new("RGB", (sum(i.width for i in small), h + 28), "white")
+    x = 0
+    for t, i in enumerate(small):
+        sheet.paste(i, (x, 28))
+        ImageDraw.Draw(sheet).text((x + 8, 6), f"calm {t}", fill="black")
+        x += i.width
+    sheet.save(out / "calm_sheet.png")
+    print(f"candidates in {out}; take one with: make_seeds.py {name} calm N")
+
+
 def main():
     from PIL import Image
     name, wanted = sys.argv[1], sys.argv[2:]
     folder = CHARACTERS / name / "seeds"
-    if "wide" in wanted or (not wanted and not (folder / "wide.png").exists()):
+    if wanted[:1] == ["calm"]:
+        calm_candidates(name, int(wanted[1]) if len(wanted) > 1 else None)
+        return
+    if "wide" in wanted:                 # only for a character whose picture cuts her hair or headdress at its edges
         widen(folder)
     wanted = [w for w in wanted if w != "wide"] if wanted else None
     if wanted == []:
