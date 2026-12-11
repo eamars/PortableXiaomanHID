@@ -1,6 +1,6 @@
 # ADR-009: Setting up a new unit, and her settings on the device
 
-**Status: Draft** (2026-12-12), not approved. Copies the Open Weapon Mount Computer firmware's settings pages and girls' skins (its ADR-008, ADR-026), its power button's menu and its Wi-Fi set-up (its ADR-013), on the same board.
+**Status: Open** (2026-12-12), approved by the owner with the three recommendations (Wi-Fi by the QR code and Espressif's app; her skin follows her face; `xiaoman-<n>` on the network). Copies the Open Weapon Mount Computer firmware's settings pages and girls' skins (its ADR-008, ADR-026), its power button's menu and its Wi-Fi set-up (its ADR-013), on the same board.
 
 ## What we want
 
@@ -68,7 +68,7 @@ Her face stays hers: a touch on her screen is still an event she answers (ADR-00
 - Holding the power button opens the menu over her face; touches, strokes and holds on her face still reach her as events, and none opens a page.
 - Internal RAM at start stays within 2 KB of today's with the pages closed.
 
-## Decisions for the owner
+## Decisions for the owner (taken 2026-12-12: each as recommended)
 
 - **How Wi-Fi is given** (step 4). Recommended: the Open Weapon Mount Computer's SoftAP provisioning with the QR code, one way for both products, its code proven on this board. Its cost: a phone needs Espressif's provisioning app. The other way, a captive portal (the phone joins `XIAOMAN_<n>` and a page asks for the network), needs no app but is new code to own (a DNS catch-all, the page, a scan), and some phones do not open the page by themselves.
 - **Her skin follows her face** (step 3). Recommended: the girl on the unit wears her own skin, no setting. Its cost: the Standard skin can't be put on Claude-chan or DeepSeek-chan. The other way, a Skin row as the Open Weapon Mount Computer has, is one more setting that can disagree with her face.
