@@ -20,13 +20,11 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw
 
-from render import Board, Design, difference, frame, pack_expressions
+from render import Board, Design, difference, frame, pack_animation
 
 HERE = pathlib.Path(__file__).parent
 REPO = HERE.parents[1]
 LAYOUTS = ("portrait", "face", "talk")
-TALKING = ("talk_a", "talk", "surprised")      # face_view.c's talking mouths
-LOOKS = {"left": (-.2, 0, -1, 0), "right": (.2, 0, 1, 0), "up": (0, -.15, 0, -1), "down": (0, .12, 0, 1)}
 CLEAR = 24                                      # of 255: a pixel this different is clearly different
 
 
@@ -39,19 +37,24 @@ def anchor(board, kind, seed, side):
 
 
 def frames(board):
-    ex = pack_expressions(board.pack)
+    """Every state her compiled animation (in the pack) can reach, and frames of every change."""
+    anim = pack_animation(board.pack)
+    ex = anim["expressions"]
+    lids = {lid for lid, _ in anim["blink"]["once"] + anim["blink"]["twice"]}
+    passing = anim["change"]["pass"][0]
+    talking = {m for m in anim["talk"]["mouths"] if m}
     out = []
     for name, e in ex.items():
         own = (e["eyeL"], e["eyeR"])
-        for eyes in {own, ("sleepy", "sleepy"), ("closed", "closed"), ("sleepy", own[1]), (own[0], "sleepy")}:
-            for mouth in {e["mouth"], *TALKING}:
+        for eyes in {own, *((lid, lid) for lid in lids), (passing, own[1]), (own[0], passing)}:
+            for mouth in {e["mouth"], *talking}:
                 for blush in ({1.0, 0.5} if e["face"] != "calm" else {0.0}):
-                    lids = eyes != own
                     out.append(("rest", f"{name} eyes {'/'.join(eyes)} mouth {mouth} blush {blush}",
                                 frame(e, eyeL=eyes[0], eyeR=eyes[1], mouth=mouth, face_opa=blush,
-                                      dip=1 if lids and eyes[0] in ("sleepy", "closed") else 0)))
-    for name, (gx, gy, tx, ty) in LOOKS.items():
-        out.append(("look", f"look {name}", frame(ex["neutral"], gaze=[gx, gy], turn=[tx, ty])))
+                                      dip=1 if eyes[0] == eyes[1] and eyes[0] in lids else 0)))
+    glancing = next((e for e in ex.values() if e.get("glances")), ex[next(iter(ex))])
+    for name, look in anim["looks"].items():
+        out.append(("look", f"look {name}", frame(glancing, gaze=look["gaze"], turn=look["turn"])))
     for a, ea in ex.items():
         for b, eb in ex.items():
             if a == b:

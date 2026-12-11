@@ -22,3 +22,19 @@
   - **Each layer is up to a pixel off its place, and stretched.** The bake puts each layer at a whole pixel and stretches it to the next. Her face, 125.9 px wide on the portrait panel, is stored 127 px wide. Every edge differs a little, which is most of the baseline.
   - **Her body turns with her head.** Everything behind her face is one picture, moved by her back hair's depth, so in a look her shoulders, clothes and the hair down her back shift 2 px with her head. In the design her body stays still. Her looks are the worst frames for this reason.
 - Both are the optimizing stage's to fix (step 3), each measured against this baseline.
+
+## 2026-12-11: step 2, her animation as data
+
+- `tools/face_bake/animation.json` holds how a face of layers moves, for every character (a character's own `characters/<name>/animation.json` may change part of it; none does yet):
+  - her expressions and their head poses, moved from `make_layers.py`, so `layers.json` no longer carries them;
+  - the moments;
+  - the blink, the double blink, how often, and its dip;
+  - her looks and her glances' timing;
+  - her talking mouths and their timing;
+  - the ease of the glides, the half-shut pass, the blush's fade.
+- `tools/face_bake/animation.py` checks it against her layer set (both characters have every drawing it names), compiles it into two texts in her pack (`expressions`, as before, and `animation`), and parses them back. `bake_board.py` refuses to bake a set that lacks a drawing her animation uses.
+- `face_view.c` reads `animation` from a face of layers' pack (`load_animation`); its own defaults are the values it had, for the sprite face and a pack without the section. `face_layers.c` takes the blink's dip from the state. Changing how she moves is now a new pack, not new firmware.
+- `render.py` and `compare.py` take the dip, the looks, the blink's lids, the pass and the talking mouths from the pack's animation, so the check covers what the board does. DeepSeek-chan's comparison is the baseline's, frame for frame (the half-shut pass had been drawn with the blink's dip; the board has none there).
+- Her pack differs from step 1's only by the `animation` text.
+- **On the unit** (firmware ab6d32d4c4242fdd, her new pack): it logs her animation read from the pack (blinks of 3 and 5 lids, 4 looks, 6 talking mouths, 5 moments). All 12 expressions match `Board` to the pixel, and one grab that caught a blink matched `Board`'s half-shut lids with the dip, also to the pixel. Recorded before and after with the same script (`logs/anim_step2.gif`): her look, her talking (17 and 19 mouth changes in 2.5 s, chosen at random both times), the wink settling into a smile, thinking.
+- `check_board.py` grabbed the screen a second time 200 ms later to tell a settled face from a blink; a wink turns into a smile by then, so every try failed and the last one caught a blink. It now grabs again 80 ms later: longer than a blink holds any lids, sooner than the wink's 700 ms.

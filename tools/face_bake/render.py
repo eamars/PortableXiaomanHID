@@ -22,7 +22,6 @@ from PIL import Image
 HERE = pathlib.Path(__file__).parent
 CHARACTERS = HERE / "characters"
 TURN_Y_SHARE = 0.6          # face_layers.c
-DIP_DOWN, DIP_IN = .10, .04  # face_layers.c
 OPAQUE = 250                # face_layers.c: a pixel this opaque is copied, not blended
 SIDES = "LR"
 
@@ -72,14 +71,14 @@ def read_pack(path):
     return out
 
 
+def pack_animation(pack):
+    """Her compiled animation, as the board reads it from the pack."""
+    import animation
+    return animation.parse({k: pack[k]["text"] for k in ("expressions", "animation") if k in pack})
+
+
 def pack_expressions(pack):
-    ex = {}
-    for line in pack["expressions"]["text"].split("\n"):
-        f = line.split()
-        if len(f) >= 7:
-            ex[f[0]] = {"eyeL": f[1], "eyeR": f[2], "brows": f[3], "mouth": f[4], "face": f[5],
-                        "turn": [float(f[7]), float(f[8])] if len(f) >= 9 else [0, 0]}
-    return ex
+    return pack_animation(pack)["expressions"]
 
 
 def blend(fg, bg, a):
@@ -99,6 +98,8 @@ class Board:
         meta = dict(l.split(" ", 1) for l in self.pack[f"{layout}/meta"]["text"].strip().split("\n"))
         self.turn = float(meta["turn"])
         self.size = (456, 280) if layout in ("face", "talk") else (280, 456)
+        dip = pack_animation(self.pack)["blink"]["dip"]
+        self.dip_down, self.dip_in = dip.get("down", 0), dip.get("in", 0)
 
     def layer(self, key):
         return self.pack.get(f"{self.layout}/{key}")
@@ -135,8 +136,8 @@ class Board:
             if white is not None and iris is not None:
                 it = add(iris)
                 inward = 1 if i == 0 else -1
-                it[1] += lround((f["gaze"][0] + f["dip"] * DIP_IN * inward) * white["w"] + f["iris"][i][0])
-                it[2] += lround(f["gaze"][1] * white["h"] + f["dip"] * DIP_DOWN * white["w"] + f["iris"][i][1])
+                it[1] += lround((f["gaze"][0] + f["dip"] * self.dip_in * inward) * white["w"] + f["iris"][i][0])
+                it[2] += lround(f["gaze"][1] * white["h"] + f["dip"] * self.dip_down * white["w"] + f["iris"][i][1])
                 it[4], it[5], it[6] = white, w[1], w[2]
         for side in SIDES:
             add(self.layer(f"eyelash_{f['eye' + side]}_{side}"))
@@ -190,7 +191,10 @@ class Board:
 # ------------------------------------------------------------------------------------------------ the design's way
 class Design:
     def __init__(self, name, layout):
+        import animation
         import bake_board                                # here: it reads the reference character's files
+        dip = animation.load(name)["blink"]["dip"]
+        self.dip_down, self.dip_in = dip["down"], dip["in"]
         self.folder = CHARACTERS / name / "layers"
         self.spec = json.loads((self.folder / "layers.json").read_text(encoding="utf-8"))
         place = bake_board.placements(name, self.spec)[layout]
@@ -269,8 +273,8 @@ class Design:
                         continue
                     ww, wh = L[wkey][2], L[wkey][3]
                     inward = 1 if i == 0 else -1
-                    dx = (f["gaze"][0] + f["dip"] * DIP_IN * inward) * ww + f["iris"][i][0] / k
-                    dy = f["gaze"][1] * wh + f["dip"] * DIP_DOWN * ww + f["iris"][i][1] / k
+                    dx = (f["gaze"][0] + f["dip"] * self.dip_in * inward) * ww + f["iris"][i][0] / k
+                    dy = f["gaze"][1] * wh + f["dip"] * self.dip_down * ww + f["iris"][i][1] / k
                     put(f"iris_{seed}_{s}", dx, dy, clip=(wkey, *self.whites[i]))
             elif part == "eyelash":
                 for s in SIDES:

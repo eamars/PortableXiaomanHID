@@ -14,8 +14,6 @@
 #define ITEMS_MAX 24
 #define LINE_PX 480                // the screen's longer side, and then some
 #define TURN_Y_SHARE 0.6f           // a nod moves the layers less than a turn: the face is longer than it is wide
-#define DIP_DOWN .10f               // of the eye white's width: how far a blink turns an iris down, and toward her nose
-#define DIP_IN .04f
 
 // One layer as drawn: its picture, where it is moved to, and the layer whose alpha clips it (an iris by its eye white)
 // A layer can bend: each row moves across by `bend` times its share, which grows from 0 at the layer's top to 1 at
@@ -165,8 +163,8 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
             add(items, &n, iris, s);
             item_t *it = &items[n - 1];
             const float in = i == 0 ? 1.f : -1.f;   // her nose is right of the left eye, left of the right one
-            it->dx += (int16_t) lroundf((s->gaze_x + s->dip * DIP_IN * in) * white->dsc.header.w + s->iris_dx[i]);
-            it->dy += (int16_t) lroundf(s->gaze_y * white->dsc.header.h + s->dip * DIP_DOWN * white->dsc.header.w +
+            it->dx += (int16_t) lroundf((s->gaze_x + s->dip_in * in) * white->dsc.header.w + s->iris_dx[i]);
+            it->dy += (int16_t) lroundf(s->gaze_y * white->dsc.header.h + s->dip_down * white->dsc.header.w +
                                         s->iris_dy[i]);
             it->clip = white;
             it->clip_dx = w->dx;

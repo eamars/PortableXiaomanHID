@@ -24,6 +24,7 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+import animation
 from bake import CHARACTERS, FEATHER, REFERENCE, SCALE, STATES, eyes, part_mask, picture
 
 HERE = pathlib.Path(__file__).parent
@@ -313,12 +314,13 @@ def bake_layers(name, preview):
         images.append((f"{layout}/meta", 0, 0, 0, 0, FORMAT_TEXT, 0, meta))
         if sheet is not None:
             sheet.convert("RGB").save(OUT / f"{name}_{layout}.png")
-    lines = []
-    for ename, e in spec["expressions"].items():
-        tx, ty = e.get("turn", [0, 0])
-        lines.append(f"{ename} {e['eyeL']} {e['eyeR']} {e['brows']} {e['mouth']} {e['face']} {1 if ename == 'neutral' else 0}"
-                     f" {tx:g} {ty:g}")
-    images.append(("expressions", 0, 0, 0, 0, FORMAT_TEXT, 0, ("\n".join(lines) + "\n").encode()))
+    # Her animation, compiled (ADR-007): her expressions, and how she blinks, looks, talks and changes
+    anim = animation.load(name)
+    missing = animation.check(anim, spec["layers"])
+    if missing:
+        raise SystemExit("Her layer set lacks what her animation uses:\n  " + "\n  ".join(missing))
+    for key, text in animation.compile_pack(anim).items():
+        images.append((key, 0, 0, 0, 0, FORMAT_TEXT, 0, text.encode()))
 
     head = struct.pack("<4sII", b"XFAC", 3, len(images))
     entry = struct.Struct("<32shhHHHhII")

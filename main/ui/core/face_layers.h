@@ -18,7 +18,7 @@ typedef struct {
     float turn_x, turn_y;           // a full turn moves each layer by its depth times the layout's turn
     int16_t sway_x;                 // px her bangs swing across: nothing at their roots, all of it from her eyes down
     float iris_dx[2], iris_dy[2];   // px each iris (left, right) is moved by besides her gaze: its glide to a new seed's
-    float dip;                      // 0 to 1: her eyes turned down and toward her nose, as eyes do in a blink
+    float dip_down, dip_in;         // her irises turned down and toward her nose (a blink): shares of the eye white's width
     float brow_dx[2], brow_dy[2];   // px each brow (left, right) is moved by: its glide to a new seed's place
     uint8_t face_opa;               // how much of `face`'s skin shows over her calm skin, 0 to 255: her blush fading
 } face_layers_state_t;

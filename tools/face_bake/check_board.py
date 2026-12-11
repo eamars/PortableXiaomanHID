@@ -20,6 +20,7 @@ import xh                                                    # noqa: E402
 from render import Board, difference, frame, pack_expressions  # noqa: E402
 
 SETTLE_MS, STEP_MS = 600, 20     # her glides settle in about 200 ms, her head in 400; a wink turns to a smile at 700
+AGAIN_MS = 80                    # a second grab this much later: longer than a blink holds any lids (70), before 700
 
 
 def grab(unit, expression):
@@ -30,7 +31,7 @@ def grab(unit, expression):
         for _ in range(SETTLE_MS // STEP_MS):
             unit.post(f"/clock?step={STEP_MS}")
         shot = Image.open(io.BytesIO(unit.request("/screen")[0])).convert("RGB")
-        unit.post(f"/clock?step={STEP_MS * 10}")
+        unit.post(f"/clock?step={AGAIN_MS}")
         again = Image.open(io.BytesIO(unit.request("/screen")[0])).convert("RGB")
         if difference(shot, again).max() == 0:              # settled, and no blink under way
             return shot

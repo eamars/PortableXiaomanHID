@@ -77,10 +77,6 @@ typedef struct {
     const char *name, *settle;
     uint16_t ms;
 } moment_t;
-static const moment_t MOMENTS[] = {
-    {"happy", "smile", 2500}, {"laugh", "smile", 2000}, {"wink", "smile", 700},
-    {"surprised", NULL, 1500}, {"dizzy", NULL, 2500},
-};
 
 typedef struct {
     const char *name;
@@ -115,13 +111,49 @@ typedef struct {
     float gaze_x, gaze_y, turn_x, turn_y;
 } look_t;
 
-static const look_t LOOKS[] = {
-    {"left", -.2f, 0, -1, 0}, {"right", .2f, 0, 1, 0}, {"up", 0, -.15f, 0, -1}, {"down", 0, .12f, 0, 1},
-};
-#define LOOK_EASE .12f              // of the way left, each tick: her eyes and head settle in about 200 ms
-#define PASS_MS 50                  // an eye opening or shutting with her expression shows half-shut this long
-#define BLUSH_S .3f                 // her blush comes and goes over this long
 #define LAYERS_STATS_MS 10000
+
+// Her animation (ADR-007): how she blinks, looks, talks and changes, made on the computer (tools/face_bake/animation.json)
+// and read from a face of layers' pack ("animation"). These are its defaults, for a face without one
+typedef struct {
+    const char *lid;
+    uint16_t ms;
+} lid_step_t;
+#define ANIM_STEPS_MAX 8
+#define ANIM_LOOKS_MAX 8
+#define ANIM_TALK_MAX 12
+#define ANIM_MOMENTS_MAX 12
+typedef struct {
+    lid_step_t once[ANIM_STEPS_MAX], twice[ANIM_STEPS_MAX];   // a blink and a double blink: her lids, each so long
+    uint8_t once_n, twice_n, double_in;                       // one blink in double_in is double
+    uint16_t blink_every[2];                                  // ms between blinks, from and to
+    float dip_down, dip_in;                                   // her irises under her lids: shares of the eye white's width
+    look_t looks[ANIM_LOOKS_MAX];
+    uint8_t looks_n;
+    uint16_t glance_look[2], glance_rest[2], glance_after[2]; // ms aside, at you, and first after a look she was told
+    uint16_t talk_every[2];                                   // ms between her talking mouths
+    const char *talk[ANIM_TALK_MAX];                          // NULL: her expression's own mouth
+    uint8_t talk_n;
+    moment_t moments[ANIM_MOMENTS_MAX];
+    uint8_t moments_n;
+    float ease;                                               // of the way left each tick: glides, gaze, head
+    const char *pass_lid;                                     // an eye opening or shutting shows these lids
+    uint16_t pass_ms;
+    float blush_s;                                            // her blush comes and goes over this long
+} animation_t;
+static const animation_t ANIMATION = {
+    .once = {{"sleepy", 40}, {"closed", 70}, {"sleepy", 50}}, .once_n = 3,
+    .twice = {{"sleepy", 40}, {"closed", 70}, {"sleepy", 50}, {"closed", 60}, {"sleepy", 40}}, .twice_n = 5,
+    .double_in = 7, .blink_every = {2500, 6000}, .dip_down = .10f, .dip_in = .04f,
+    .looks = {{"left", -.2f, 0, -1, 0}, {"right", .2f, 0, 1, 0}, {"up", 0, -.15f, 0, -1}, {"down", 0, .12f, 0, 1}},
+    .looks_n = 4, .glance_look = {700, 1800}, .glance_rest = {2500, 7000}, .glance_after = {1500, 4000},
+    .talk_every = {90, 150}, .talk = {"talk_a", "talk", "surprised", "talk", "talk_a", NULL}, .talk_n = 6,
+    .moments = {{"happy", "smile", 2500}, {"laugh", "smile", 2000}, {"wink", "smile", 700}, {"surprised", NULL, 1500},
+                {"dizzy", NULL, 2500}},
+    .moments_n = 5, .ease = .12f, .pass_lid = "sleepy", .pass_ms = 50, .blush_s = .3f,
+};
+static animation_t anim;
+static char anim_text[1536];
 
 static uint16_t *layers_frame;      // the frame her layers are composed into, kept across turns of the screen
 static lv_image_dsc_t layers_dsc;
@@ -177,6 +209,7 @@ static struct {
     int16_t sway_px;                // as last drawn, rounded
     uint32_t spring_ms;
     uint8_t blink_step, blink_steps;
+    const lid_step_t *blink_seq;    // layers: the blink under way
     uint32_t blink_until, next_layers_stats;
 
     const expression_t *mood;       // what her face rests on: her mood's expression
@@ -257,10 +290,85 @@ static size_t load_layered_expressions(void) {
 }
 
 
-// The blink on a face of layers: her lids half down (the sleepy seed's), closed, half down, then back
-// The first three steps are a blink; all five, a double blink
-static const char *const BLINK_LIDS[] = {"sleepy", "closed", "sleepy", "closed", "sleepy"};
-static const uint16_t BLINK_MS[] = {40, 70, 50, 60, 40};
+// Her animation from the pack: a line each, its first word saying what it is (tools/face_bake/animation.py). What a
+// line does not say keeps its default
+static void load_animation(void) {
+    anim = ANIMATION;
+    const face_image_t *t = face_pack_find("animation");
+    if (t == NULL) {
+        return;
+    }
+    const size_t len = t->dsc.data_size < sizeof(anim_text) - 1 ? t->dsc.data_size : sizeof(anim_text) - 1;
+    memcpy(anim_text, t->dsc.data, len);
+    anim_text[len] = '\0';
+    char *save = NULL;
+    for (char *line = strtok_r(anim_text, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save)) {
+        char *w[2 + 2 * ANIM_STEPS_MAX], *s2 = NULL;
+        int n = 0;
+        for (char *x = strtok_r(line, " ", &s2); x != NULL && n < (int) (sizeof(w) / sizeof(w[0]));
+             x = strtok_r(NULL, " ", &s2)) {
+            w[n++] = x;
+        }
+        if (n == 0) {
+            continue;
+        }
+        const char *k = w[0];
+        const char *none = "-";
+        if ((strcmp(k, "blink") == 0 || strcmp(k, "blink2") == 0) && n >= 3) {
+            lid_step_t *steps = k[5] ? anim.twice : anim.once;
+            uint8_t m = 0;
+            for (int i = 1; i + 1 < n && m < ANIM_STEPS_MAX; i += 2) {
+                steps[m++] = (lid_step_t) {w[i], (uint16_t) atoi(w[i + 1])};
+            }
+            *(k[5] ? &anim.twice_n : &anim.once_n) = m;
+        } else if (strcmp(k, "blink_every") == 0 && n >= 4) {
+            anim.blink_every[0] = atoi(w[1]);
+            anim.blink_every[1] = atoi(w[2]);
+            anim.double_in = atoi(w[3]);
+        } else if (strcmp(k, "dip") == 0 && n >= 3) {
+            anim.dip_down = strtof(w[1], NULL);
+            anim.dip_in = strtof(w[2], NULL);
+        } else if (strcmp(k, "look") == 0 && n >= 6) {
+            if (anim.looks_n == ANIMATION.looks_n && anim.looks[0].name == ANIMATION.looks[0].name) {
+                anim.looks_n = 0;                                 // the pack's looks replace the defaults
+            }
+            if (anim.looks_n < ANIM_LOOKS_MAX) {
+                anim.looks[anim.looks_n++] = (look_t) {w[1], strtof(w[2], NULL), strtof(w[3], NULL), strtof(w[4], NULL),
+                                                       strtof(w[5], NULL)};
+            }
+        } else if (strcmp(k, "glance") == 0 && n >= 7) {
+            uint16_t *g[] = {&anim.glance_look[0], &anim.glance_look[1], &anim.glance_rest[0], &anim.glance_rest[1],
+                             &anim.glance_after[0], &anim.glance_after[1]};
+            for (int i = 0; i < 6; i++) {
+                *g[i] = atoi(w[i + 1]);
+            }
+        } else if (strcmp(k, "talk") == 0 && n >= 4) {
+            anim.talk_every[0] = atoi(w[1]);
+            anim.talk_every[1] = atoi(w[2]);
+            anim.talk_n = 0;
+            for (int i = 3; i < n && anim.talk_n < ANIM_TALK_MAX; i++) {
+                anim.talk[anim.talk_n++] = strcmp(w[i], none) == 0 ? NULL : w[i];
+            }
+        } else if (strcmp(k, "moment") == 0 && n >= 4) {
+            if (anim.moments_n == ANIMATION.moments_n && anim.moments[0].name == ANIMATION.moments[0].name) {
+                anim.moments_n = 0;                               // the pack's moments replace the defaults
+            }
+            if (anim.moments_n < ANIM_MOMENTS_MAX) {
+                anim.moments[anim.moments_n++] = (moment_t) {w[1], strcmp(w[2], none) == 0 ? NULL : w[2],
+                                                             (uint16_t) atoi(w[3])};
+            }
+        } else if (strcmp(k, "ease") == 0 && n >= 2) {
+            anim.ease = strtof(w[1], NULL);
+        } else if (strcmp(k, "pass") == 0 && n >= 3) {
+            anim.pass_lid = w[1];
+            anim.pass_ms = atoi(w[2]);
+        } else if (strcmp(k, "blush") == 0 && n >= 2) {
+            anim.blush_s = atoi(w[1]) / 1000.f;
+        }
+    }
+    ESP_LOGI(TAG, "Animation from the pack: blinks of %u and %u lids, %u looks, %u talking mouths, %u moments",
+             anim.once_n, anim.twice_n, anim.looks_n, anim.talk_n, anim.moments_n);
+}
 
 
 // Compose what changed and have LVGL redraw it
@@ -269,16 +377,16 @@ static void layers_show(bool all) {
         return;
     }
     const expression_t *e = fv.shown;
-    const char *lid = fv.blink_step < fv.blink_steps ? BLINK_LIDS[fv.blink_step] : NULL;
+    const char *lid = fv.blink_step < fv.blink_steps ? fv.blink_seq[fv.blink_step].lid : NULL;
     const face_layers_state_t st = {
-        .eyeL = lid ? lid : fv.pass[0] ? "sleepy" : e->eyeL, .eyeR = lid ? lid : fv.pass[1] ? "sleepy" : e->eyeR,
+        .eyeL = lid ? lid : fv.pass[0] ? anim.pass_lid : e->eyeL, .eyeR = lid ? lid : fv.pass[1] ? anim.pass_lid : e->eyeR,
         .brows = e->brows, .mouth = fv.mouth_now ? fv.mouth_now : e->mouth,
         .face = fv.blush_face ? fv.blush_face : "calm", .face_opa = (uint8_t) lroundf(fv.blush * 255.f),
         .brow_dx = {fv.brow_off[0][0], fv.brow_off[1][0]}, .brow_dy = {fv.brow_off[0][1], fv.brow_off[1][1]},
         .gaze_x = fv.look[0], .gaze_y = fv.look[1], .turn_x = fv.look[2], .turn_y = fv.look[3],
         .sway_x = fv.sway_px,
         .iris_dx = {fv.iris_off[0][0], fv.iris_off[1][0]}, .iris_dy = {fv.iris_off[0][1], fv.iris_off[1][1]},
-        .dip = lid ? 1.f : 0.f,     // her eyes turn down and in under her lids, and are back when they open
+        .dip_down = lid ? anim.dip_down : 0, .dip_in = lid ? anim.dip_in : 0,   // under her lids, back when they open
     };
     lv_area_t d;
     face_layers_show(&st, all, &d);
@@ -291,9 +399,9 @@ static void layers_show(bool all) {
 static void layers_rest(void) {
     const expression_t *e = fv.shown;
     const look_t *look = NULL;
-    for (size_t i = 0; e->gaze && fv.gaze != NULL && i < sizeof(LOOKS) / sizeof(LOOKS[0]); i++) {
-        if (strcmp(LOOKS[i].name, fv.gaze) == 0) {
-            look = &LOOKS[i];
+    for (size_t i = 0; e->gaze && fv.gaze != NULL && i < anim.looks_n; i++) {
+        if (strcmp(anim.looks[i].name, fv.gaze) == 0) {
+            look = &anim.looks[i];
         }
     }
     fv.look_to[0] = look ? look->gaze_x : 0;
@@ -337,13 +445,13 @@ static void layers_tick(uint32_t now) {
     }
     if (fv.blink_step < fv.blink_steps && (int32_t) (now - fv.blink_until) >= 0) {
         fv.blink_step++;
-        fv.blink_until = now + (fv.blink_step < fv.blink_steps ? BLINK_MS[fv.blink_step] : 0);
+        fv.blink_until = now + (fv.blink_step < fv.blink_steps ? fv.blink_seq[fv.blink_step].ms : 0);
         changed = true;
     }
     for (int i = 0; i < 4; i++) {
         const float d = fv.look_to[i] - fv.look[i];
         if (d != 0) {
-            fv.look[i] = fabsf(d) < .01f ? fv.look_to[i] : fv.look[i] + d * LOOK_EASE;
+            fv.look[i] = fabsf(d) < .01f ? fv.look_to[i] : fv.look[i] + d * anim.ease;
             changed = true;
         }
     }
@@ -358,7 +466,7 @@ static void layers_tick(uint32_t now) {
     }
     const float blush_to = blushing ? 1.f : 0.f;
     if (fv.blush != blush_to && dt > 0) {
-        const float step = dt / BLUSH_S;
+        const float step = dt / anim.blush_s;
         fv.blush = fabsf(blush_to - fv.blush) <= step ? blush_to : fv.blush + (blush_to > fv.blush ? step : -step);
         changed = true;
     }
@@ -367,7 +475,7 @@ static void layers_tick(uint32_t now) {
         for (int j = 0; j < 2; j++) {
             float *o = &offsets[i][j];
             if (*o != 0) {
-                *o = fabsf(*o) < .3f ? 0 : *o * (1.f - LOOK_EASE);
+                *o = fabsf(*o) < .3f ? 0 : *o * (1.f - anim.ease);
                 changed = true;
             }
         }
@@ -506,9 +614,9 @@ static void move_parts(const expression_t *from, const expression_t *to) {
             fv.iris_off[i][0] = fv.iris_off[i][1] = 0;
         }
         float hx, hy;
-        if (was_open != open && face_layers_iris("sleepy", i, &hx, &hy)) {
+        if (was_open != open && face_layers_iris(anim.pass_lid, i, &hx, &hy)) {
             fv.pass[i] = true;
-            fv.pass_until = lv_tick_get() + PASS_MS;
+            fv.pass_until = lv_tick_get() + anim.pass_ms;
         }
     }
 }
@@ -680,14 +788,13 @@ static void speech_tick(uint32_t now) {
         }
         if ((int32_t) (now - fv.next_mouth_ms) >= 0) {
             static const char *const SYLLABLES[] = {"a", "talk", "o", "talk", "a", "smile"};
-            static const char *const LAYERED[] = {"talk_a", "talk", "surprised", "talk", "talk_a", NULL};
             if (fv.layered) {
-                fv.mouth_now = LAYERED[esp_random() % 6];   // NULL: her expression's own mouth
+                fv.mouth_now = anim.talk[esp_random() % anim.talk_n];   // NULL: her expression's own mouth
                 layers_show(false);
             } else {
                 face_part_set(&fv.mouth, SYLLABLES[esp_random() % 6], 0);   // cuts, as drawn lip flaps
             }
-            fv.next_mouth_ms = now + rand_between(90, 150);
+            fv.next_mouth_ms = now + rand_between(anim.talk_every[0], anim.talk_every[1]);
         }
         if (fv.typed >= fv.text_len) {
             fv.typing = false;
@@ -828,10 +935,11 @@ static void screen_event_cb(lv_event_t *e) {
 
 static void blink(void) {
     if (fv.layered) {
-        const bool twice = esp_random() % 7 == 0;
+        const bool twice = anim.double_in > 0 && esp_random() % anim.double_in == 0 && anim.twice_n > 0;
+        fv.blink_seq = twice ? anim.twice : anim.once;
         fv.blink_step = 0;
-        fv.blink_steps = twice ? 5 : 3;
-        fv.blink_until = lv_tick_get() + BLINK_MS[fv.blink_step];
+        fv.blink_steps = twice ? anim.twice_n : anim.once_n;
+        fv.blink_until = lv_tick_get() + fv.blink_seq[0].ms;
         layers_show(false);
         return;
     }
@@ -865,9 +973,9 @@ static void demo_tick(uint32_t now) {
 
 
 static const moment_t *moment_of(const expression_t *e) {
-    for (size_t i = 0; i < sizeof(MOMENTS) / sizeof(MOMENTS[0]); i++) {
-        if (strcmp(MOMENTS[i].name, e->name) == 0) {
-            return &MOMENTS[i];
+    for (size_t i = 0; i < anim.moments_n; i++) {
+        if (strcmp(anim.moments[i].name, e->name) == 0) {
+            return &anim.moments[i];
         }
     }
     return NULL;
@@ -932,18 +1040,18 @@ static void tick_cb(lv_timer_t *t) {
     if (fv.gaze_held && (int32_t) (now - fv.gaze_until) >= 0) {
         fv.gaze_held = false;
         fv.gaze = NULL;
-        fv.next_glance = now + rand_between(1500, 4000);
+        fv.next_glance = now + rand_between(anim.glance_after[0], anim.glance_after[1]);
         apply_rest();
     } else if (!fv.gaze_held && (int32_t) (now - fv.next_glance) >= 0) {
-        static const char *const AROUND[] = {NULL, NULL, "left", "right", "up", "down"};
-        fv.gaze = fv.gaze == NULL ? AROUND[2 + esp_random() % 4] : NULL;
-        fv.next_glance = now + (fv.gaze ? rand_between(700, 1800) : rand_between(2500, 7000));
+        fv.gaze = fv.gaze == NULL && anim.looks_n > 0 ? anim.looks[esp_random() % anim.looks_n].name : NULL;
+        fv.next_glance = now + (fv.gaze ? rand_between(anim.glance_look[0], anim.glance_look[1])
+                                        : rand_between(anim.glance_rest[0], anim.glance_rest[1]));
         apply_rest();
     }
 
     // Blinking, unless her eyes are closed already
     if ((int32_t) (now - fv.next_blink) >= 0) {
-        fv.next_blink = now + rand_between(2500, 6000);
+        fv.next_blink = now + rand_between(anim.blink_every[0], anim.blink_every[1]);
         const char *rest = fv.layered ? fv.shown->eyeL : fv.eyeL.rest;
         if (!fv.moving && strcmp(rest, "happy") != 0 && strcmp(rest, "closed") != 0 && strcmp(rest, "laugh") != 0 &&
             strcmp(rest, "dizzy") != 0) {
@@ -1055,8 +1163,10 @@ static void build(lv_obj_t *screen, int deg) {
     }
     fv.exprs = EXPRESSIONS;
     fv.expr_count = EXPRESSION_COUNT;
+    anim = ANIMATION;
     if (fv.layered) {
         fv.expr_count = load_layered_expressions();
+        load_animation();
         fv.exprs = layered_expressions;
         if (fv.expr_count == 0) {
             show_message("The face in flash has no expressions.");
@@ -1244,11 +1354,16 @@ bool face_view_look(const char *direction, uint32_t hold_ms) {
     const char *gaze;
     if (strcmp(direction, "centre") == 0 || strcmp(direction, "center") == 0) {
         gaze = NULL;
-    } else if (strcmp(direction, "left") == 0 || strcmp(direction, "right") == 0 ||
-               strcmp(direction, "up") == 0 || strcmp(direction, "down") == 0) {
-        gaze = direction[0] == 'l' ? "left" : direction[0] == 'r' ? "right" : direction[0] == 'u' ? "up" : "down";
     } else {
-        return false;
+        gaze = NULL;
+        for (size_t i = 0; i < anim.looks_n && gaze == NULL; i++) {
+            if (strcmp(direction, anim.looks[i].name) == 0) {
+                gaze = anim.looks[i].name;
+            }
+        }
+        if (gaze == NULL) {
+            return false;
+        }
     }
     if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
         return false;

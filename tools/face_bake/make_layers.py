@@ -4,7 +4,8 @@ Her seeds (characters/<name>/seeds/, made by make_seeds.py) are one picture of h
 cut to her head and shoulders (`crop` in characters/<name>/seeds/seeds.json), so see-through draws her hair at the
 size of her face, and split into layers: hair, face skin, eye whites, irises, lashes, brows, mouth, clothes. Her layer
 set takes from each seed what that state changes (TAKES): her body, skin and nose from the calm one; the eyes, brows or
-mouth from the others. Expressions are then settings of the layers (EXPRESSIONS), and the irises move under any lids.
+mouth from the others. Her expressions are settings of the layers (her animation, animation.json), and the irises move
+under any lids.
 The calm seed is split once more uncut (`whole`; her wide seed, if make_seeds.py made one), for her picture beyond the
 crop (the `rest` layer: her body below her shoulders, her hair and headdress past the seed's edges), so the board can
 fill the screen with her where the crop would end her.
@@ -28,6 +29,8 @@ import urllib.request
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+import animation
 
 HERE = pathlib.Path(__file__).parent
 REPO = HERE.parents[1]
@@ -76,36 +79,16 @@ WHOLE = "whole"      # the calm seed split whole, not cut to her head: her pictu
 OVERLAP = 8          # px of the rest kept inside the crop at its sides and top, so no seam shows
 BAND, FADE = 160, 48 # px at the crop's bottom the rest draws over the layers behind her face, and over which it fades in
 
-# Each of her expressions as the state of each part. "gaze" moves the irises, as a share of the eye's width and height.
-# "turn" is her head's small turn with the expression, [across, up-down] as a share of a full turn (see TURN_SHARE; + is
-# to the right and down on the screen): up and toward where her eyes look while she thinks (both characters look
-# right), down when sad or shy, back when surprised.
-EXPRESSIONS = {
-    "neutral": {"eyeL": "calm", "eyeR": "calm", "brows": "calm", "mouth": "calm", "face": "calm"},
-    "happy": {"eyeL": "happy", "eyeR": "happy", "brows": "happy", "mouth": "happy", "face": "calm", "turn": [0, -0.3]},
-    "laugh": {"eyeL": "laugh", "eyeR": "laugh", "brows": "laugh", "mouth": "laugh", "face": "calm", "turn": [0, -0.3]},
-    "wink": {"eyeL": "calm", "eyeR": "happy", "brows": "calm", "mouth": "happy", "face": "calm"},
-    "shy": {"eyeL": "shy", "eyeR": "shy", "brows": "shy", "mouth": "shy", "face": "shy", "turn": [-0.4, 0.7]},
-    "surprised": {"eyeL": "surprised", "eyeR": "surprised", "brows": "surprised", "mouth": "surprised", "face": "calm",
-                  "turn": [0, -0.5]},
-    "thinking": {"eyeL": "thinking", "eyeR": "thinking", "brows": "thinking", "mouth": "thinking", "face": "calm",
-                 "turn": [0.6, -0.7]},
-    "sad": {"eyeL": "sad", "eyeR": "sad", "brows": "sad", "mouth": "sad", "face": "calm", "turn": [0, 0.8]},
-    "pout": {"eyeL": "pout", "eyeR": "pout", "brows": "pout", "mouth": "pout", "face": "calm", "turn": [0.4, 0]},
-    "sleepy": {"eyeL": "sleepy", "eyeR": "sleepy", "brows": "calm", "mouth": "calm", "face": "calm", "turn": [0, 0.5]},
-    "dizzy": {"eyeL": "dizzy", "eyeR": "dizzy", "brows": "dizzy", "mouth": "dizzy", "face": "calm"},
-    "smile": {"eyeL": "smile", "eyeR": "smile", "brows": "smile", "mouth": "smile", "face": "calm"},
-}
-# More states for the sheet: a blink, gaze, the mouths of speech.
-SHEET = {
-    "blink": {**EXPRESSIONS["neutral"], "eyeL": "closed", "eyeR": "closed", "brows": "closed"},
-    "look left": {**EXPRESSIONS["neutral"], "gaze": [-0.2, 0], "turn": [-1, 0]},
-    "look right": {**EXPRESSIONS["neutral"], "gaze": [0.2, 0], "turn": [1, 0]},
-    "look up": {**EXPRESSIONS["neutral"], "gaze": [0, -0.15], "turn": [0, -1]},
-    "look down": {**EXPRESSIONS["neutral"], "gaze": [0, 0.12], "turn": [0, 1]},
-    "talk": {**EXPRESSIONS["neutral"], "mouth": "talk"},
-    "talk a": {**EXPRESSIONS["neutral"], "mouth": "talk_a"},
-}
+def sheet_states(name):
+    """Her expressions (her animation's, animation.json), and more for the sheet: a blink, her looks, the mouths of
+    speech."""
+    anim = animation.load(name)
+    ex = anim["expressions"]
+    calm = ex["neutral"]
+    more = {"blink": {**calm, "eyeL": anim["blink"]["once"][1][0], "eyeR": anim["blink"]["once"][1][0]}}
+    more.update({f"look {n}": {**calm, "gaze": l["gaze"], "turn": l["turn"]} for n, l in anim["looks"].items()})
+    more.update({f"talk {m}": {**calm, "mouth": m} for m in dict.fromkeys(anim["talk"]["mouths"]) if m})
+    return {**ex, **more}
 
 
 def required(take):
@@ -454,7 +437,7 @@ def build(name, out=None):
               "eyewhite", "iris", "eyelash", "brow", "mouth", "front_hair", "headwear"])
     turn_px = round(TURN_SHARE * layers["face"][2]) if "face" in layers else 16
     spec = {"size": [int(box[2] - box[0]), int(box[3] - box[1])], "order": order, "turn_px": turn_px, "depth": DEPTH,
-            "layers": layers, "expressions": EXPRESSIONS}
+            "layers": layers}
     (out / "layers.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
     print(f"{len(layers)} layers in {out}")
     return spec, moves
@@ -518,7 +501,7 @@ def compose(folder, spec, state, background=(255, 255, 255)):
 
 def sheet(name, spec, folder=None):
     folder = folder or CHARACTERS / name / "layers"
-    states = {**spec["expressions"], **SHEET}
+    states = sheet_states(name)
     face = spec["layers"]["face"]
     x, y, w, h = face
     box = (max(0, x - w // 3), max(0, y - h // 6), min(spec["size"][0], x + w + w // 3), min(spec["size"][1], y + h + h // 8))
