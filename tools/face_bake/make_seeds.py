@@ -6,7 +6,9 @@ her head and shoulders, is the top square of the picture unless seeds.json says 
 starts from pictures drawn by her LoRA route: each is cut to her head and shoulders, square, and doubled by the anime
 upscaler first, so her face fills the seed (a LoRA picture of her whole upper body leaves her face too small for the
 board's largest layout). With no pictures, `calm` starts from her base picture (make_base.py): a character with no LoRA
-(Xiaoman, whose look comes only from her own pictures). Each state here is one edit of it that
+(Xiaoman, whose look comes only from her own pictures). Take one that shows her whole head with room above it: a
+headdress or hair cut by the picture's top edge shows on the screen as her picture cut off (make_layers.py stops on
+one). Each state here is one edit of it that
 changes only her face. make_layers.py splits every seed into layers, and her layer set takes from each seed the parts
 that state changes, so the seeds must line up: each edit is moved back onto the calm picture (make_parts.align), and
 one that changed more than her face is asked again.

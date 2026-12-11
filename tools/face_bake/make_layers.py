@@ -613,6 +613,21 @@ def anchor_eyes(folder, layers):
     return moves
 
 
+HEAD_TOP = ("headwear", "front hair", "back hair")   # what the top of her picture must not cut
+CUT_PX = 8                                          # solid pixels on the top row that make a cut
+
+
+def head_cut(work):
+    """The parts of her head the top edge of her calm seed's crop cuts: her headdress or hair ends there in a straight
+    line, which shows on the screen as her picture cut off, whatever room the board leaves above her."""
+    cut = []
+    for part in HEAD_TOP:
+        p = work / "calm" / f"{part}.png"
+        if p.exists() and (np.asarray(Image.open(p))[0, :, 3] > 128).sum() >= CUT_PX:
+            cut.append(part)
+    return cut
+
+
 def main():
     draft = "--draft" in sys.argv
     name, named = sys.argv[1], [a for a in sys.argv[2:] if a != "--draft"]
@@ -628,6 +643,10 @@ def main():
     todo = named or [s for s in [*TAKES, WHOLE] if (seeds / f"{'calm' if s == WHOLE else s}.png").exists() and stale(s)]
     if todo:
         split(name, todo)
+    cut = head_cut(work)
+    if cut:
+        sys.exit(f"{name}: her calm picture cuts the top of her head ({', '.join(cut)}): draw it again with room above "
+                 f"her head (make_seeds.py {name} calm --from PICTURE ...), then her seeds")
     out = REPO / "logs" / "layers" / name / "draft" if draft else None
     spec, moves = build(name, out)
     sheet(name, spec, out)
