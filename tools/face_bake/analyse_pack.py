@@ -58,7 +58,7 @@ def expressions(pack):
 def items(pack, layout, eyes, brows, mouth, face):
     """The layers of one state, back to front, as face_layers.c's items_of draws them."""
     get = lambda k: f"{layout}/{k}" if f"{layout}/{k}" in pack else None
-    out = [get("back"), get("face")]
+    out = [get("back"), get("body"), get("face")]
     if face != "calm":
         out += [get(f"face_{face}"), get("nose")]
         out.append(get(f"nose_{face}"))

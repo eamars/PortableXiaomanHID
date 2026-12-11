@@ -130,6 +130,7 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
     char key[32];
     int n = 0;
     add(items, &n, layer("back"), s);
+    add(items, &n, layer("body"), s);       // still, over what turns behind her face (a pack may have none)
     add(items, &n, layer("face"), s);
     // Another skin (her blush) over the calm one, with its own nose (a blush runs over it), shown by face_opa
     const bool calm = strcmp(s->face, "calm") == 0 || s->face_opa == 0;

@@ -117,6 +117,7 @@ class Board:
             return it
 
         add(self.layer("back"))
+        add(self.layer("body"))
         add(self.layer("face"))
         opa = lround(f["face_opa"] * 255)
         if f["face"] == "calm" or opa == 0:

@@ -128,7 +128,8 @@ def bake(name, preview):
 # ---- A character with a layer set (make_layers.py): her layers, which the board composes -------------------------
 
 FORMAT_TEXT = 2
-BACK = {"rest", "back_hair", "neck", "topwear", "neckwear", "objects", "ears", "earwear"}
+BACK = {"back_hair", "ears", "earwear"}       # behind her face, turning with her head
+BODY = {"rest", "neck", "topwear", "neckwear", "objects"}   # behind her face, still
 HEAD = ("ears", "earwear", "headwear")       # what makes her head's width: kept on the panel where it can be
 
 
@@ -249,16 +250,24 @@ def bake_layers(name, preview):
             if cx1 > cx0 and cy1 > cy0:
                 scaled[key] = (cx0, cy0, a[cy0 - py:cy1 - py, cx0 - px:cx1 - px])
 
-        # Everything behind her face as one opaque picture: at the panel's scale a turn moves these parts by under
-        # 2 px, so they move together, by the back hair's depth
+        # What turns with her head behind her face (her back hair, her ears) as one opaque picture, on black over all
+        # she covers: at the panel's scale a turn moves these parts by under 2 px, so they move together, by the back
+        # hair's depth. Her body, which does not turn, is one picture over it (none of her ears lies on her body)
         back = [k_ for k_ in spec["order"] if k_ in BACK and k_ in scaled]
-        x0 = min(scaled[k_][0] for k_ in back); y0 = min(scaled[k_][1] for k_ in back)
-        x1 = max(scaled[k_][0] + scaled[k_][2].shape[1] for k_ in back)
-        y1 = max(scaled[k_][1] + scaled[k_][2].shape[0] for k_ in back)
+        body = [k_ for k_ in spec["order"] if k_ in BODY and k_ in scaled]
+        x0 = min(scaled[k_][0] for k_ in back + body); y0 = min(scaled[k_][1] for k_ in back + body)
+        x1 = max(scaled[k_][0] + scaled[k_][2].shape[1] for k_ in back + body)
+        y1 = max(scaled[k_][1] + scaled[k_][2].shape[0] for k_ in back + body)
         canvas = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 255))
         for k_ in back:
             bx, by, a = scaled.pop(k_)
             canvas.alpha_composite(Image.fromarray(a), (bx - x0, by - y0))
+        still = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
+        for k_ in body:
+            bx, by, a = scaled.pop(k_)
+            still.alpha_composite(Image.fromarray(a), (bx - x0, by - y0))
+        if body:
+            scaled["body"] = (x0, y0, np.asarray(still))
         images.append((f"{layout}/back", x0, y0, x1 - x0, y1 - y0, FORMAT_RGB565, int(spec["depth"]["back_hair"] * 1000),
                        rgb565(np.asarray(canvas)[..., :3]).astype("<u2").tobytes()))
 
@@ -295,7 +304,7 @@ def bake_layers(name, preview):
             images.append((f"{layout}/{key}", int(cx0), int(cy0), a.shape[1], a.shape[0], FORMAT_RGB565A8,
                            int(round(depth_of(key) * 1000)),
                            rgb565(a[..., :3]).astype("<u2").tobytes() + alpha.tobytes()))
-            if sheet is not None and (key in order or key.endswith(("_calm", "_calm_L", "_calm_R"))):
+            if sheet is not None and (key in order or key == "body" or key.endswith(("_calm", "_calm_L", "_calm_R"))):
                 if key.startswith("iris_"):              # an iris shows only on its eye white
                     white = scaled.get(key.replace("iris_", "eyewhite_"))
                     if white is None:
