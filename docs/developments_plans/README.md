@@ -14,7 +14,8 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-004](ADR-004-her-body/README.md) | Her body and her moods: motion, knocks, sleep, and feelings that fade | Built | |
 | [ADR-005](ADR-005-body-events/README.md) | What happens to her body reaches her as it happens | Built | |
 | [ADR-006](ADR-006-expression-transitions/README.md) | Her face moves from one expression to the next | Built | |
-| [ADR-007](ADR-007-face-pipeline/README.md) | Her face, from her pictures to the board, in stages | Open | All of it: DeepSeek-chan first, then Claude-chan |
+| [ADR-007](ADR-007-face-pipeline/README.md) | Her face, from her pictures to the board, in stages | Open | The owner's judging of the three girls on the unit; then closing |
+| [ADR-008](ADR-008-more-emotions/README.md) | More emotions, for every girl | Draft | All of it, once ADR-007 is closed |
 
 ## Parked
 
@@ -25,4 +26,4 @@ Ideas set aside, each with what brings it back. Pick one up as an ADR.
 | Chinese line breaks: LVGL can start a line with a closing mark (。，！) | ADR-001 | The harness writes Chinese into the bubble on the unit (ADR-002's device stage) |
 | Burn-in: sleep when nobody is around, dim when idle, shift her picture by a pixel or two | ADR-001 | Before the unit runs for hours at a time (step 3, on the turret) |
 | A gentle idle sway or breathing, through the layout move (about 27 frames a second) | ADR-001 | After the harness runs on the unit, if she looks too still |
-| Layer sets for Xiaoman and DeepSeek-chan (make_seeds.py, make_layers.py); then the sprite engine (`face_part.c`) and the version 2 pack go | ADR-001 | When either of them is wanted on the board again |
+| The sprite engine (`face_part.c`) and the version 2 pack go: every girl now has a layer set (ADR-007) | ADR-001 | When the firmware is next trimmed, or a change to the face engine would have to keep both |
