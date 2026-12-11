@@ -60,6 +60,14 @@ Our own drivers go in `components/`.
 - **On the unit** (ADR-003) the same core runs as the `her` service (`main/services/her.c`, built through `components/harness/`), with her storage on the `harness` partition at `/h`. Give her settings and character with `venv\Scripts\python.exe tools/remote/xh.py harness-setup --tz <POSIX time zone>` (it puts this computer's address in for the engine; neither goes into the repository). Talk to her at `http://xiaoman.local/chat`, or `xh.py chat "text"`; `xh.py file <path>` reads her files (`claude_chan/conv/000001.jsonl`, ...). Each character keeps her own data folder, named by her character file; `xh.py harness-setup harness/settings/deepseek.json` switches the unit to DeepSeek-chan (and her face must be uploaded with her).
 - **Her data folder** holds the transcripts (`conv/`, one message per line, exactly as sent: never edit them, or the cache and her thinking no longer match), her memory files (`memories/`) and `state.json`.
 
+## The board and the agent
+
+The owner's rule (ADR-008): what happens without a thought is the board's; whatever needs a thought is the agent's.
+
+- **The board's:** what a body does by itself: her blinks and glances, her bangs swinging with the motion, the screen staying upright, the screen dark while she lies face down.
+- **The agent's:** every answer to what happens to her. A touch, a knock, a shake, being picked up or waking never changes her face by itself: each reaches the agent as an event in words (for a touch, where on her and how), and her face shows what the agent chooses.
+- **One interface, for any agent:** the controls her own agent uses (her expression, where she looks, what she says) and the events she is told of are offered over the network too, so another agent can drive the unit the same way when hers is not running, or use the unit as its face and senses.
+
 ## Decisions and ADRs
 
 Work is planned and recorded as architecture decision records in [docs/developments_plans](docs/developments_plans/README.md), in the Open Weapon Mount Computer firmware's form: plain words; what we want, the owner's direction, what we know (measured or checked), what we do, how the unit shows it works. An ADR is approved by the owner before work starts, and one is open at a time.
