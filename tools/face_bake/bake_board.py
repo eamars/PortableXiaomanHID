@@ -416,7 +416,9 @@ def bake_layers(name, preview):
             sheet = Image.new("RGBA", size, (0, 0, 0, 255))
             sheet.alpha_composite(canvas, (max(back_at[0], 0), max(back_at[1], 0)),
                                   (max(-back_at[0], 0), max(-back_at[1], 0)))
-        for key, (cx0, cy0, a) in sorted(scaled.items(), key=lambda kv: order.get(kv[0].split("_")[0], 99)):
+        # In the layer set's order; her body (made from her body's layers and her rest) where her rest is, behind her face
+        for key, (cx0, cy0, a) in sorted(scaled.items(),
+                                         key=lambda kv: order.get("rest" if kv[0] == "body" else kv[0].split("_")[0], 99)):
             ys, xs = np.nonzero(a[..., 3] > 2)
             if not len(xs):
                 continue
