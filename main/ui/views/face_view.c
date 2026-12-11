@@ -118,7 +118,6 @@ static const look_t LOOKS[] = {
     {"left", -.2f, 0, -1, 0}, {"right", .2f, 0, 1, 0}, {"up", 0, -.15f, 0, -1}, {"down", 0, .12f, 0, 1},
 };
 #define LOOK_EASE .12f              // of the way left, each tick: her eyes and head settle in about 200 ms
-#define DIP_EASE .4f                // as LOOK_EASE, for her eyes turning down in a blink: as fast as her lids close
 #define LAYERS_STATS_MS 10000
 
 static uint16_t *layers_frame;      // the frame her layers are composed into, kept across turns of the screen
@@ -166,7 +165,6 @@ static struct {
     const char *mouth_now;          // layers: her mouth while she talks, else NULL
     float look[4], look_to[4];      // layers: gaze x, y and turn x, y, now and where they are going
     float iris_off[2][2];           // layers: px each iris (left, right) is still off its own place, across and down
-    float dip;                      // layers: how far her eyes are turned down and in for a blink, 0 to 1
     float hair, hair_v;             // layers: her bangs' swing, px and px/s
     int16_t sway_px;                // as last drawn, rounded
     uint32_t spring_ms;
@@ -269,7 +267,7 @@ static void layers_show(bool all) {
         .gaze_x = fv.look[0], .gaze_y = fv.look[1], .turn_x = fv.look[2], .turn_y = fv.look[3],
         .sway_x = fv.sway_px,
         .iris_dx = {fv.iris_off[0][0], fv.iris_off[1][0]}, .iris_dy = {fv.iris_off[0][1], fv.iris_off[1][1]},
-        .dip = fv.dip,
+        .dip = lid ? 1.f : 0.f,     // her eyes turn down and in under her lids, and are back when they open
     };
     lv_area_t d;
     face_layers_show(&st, all, &d);
@@ -337,13 +335,6 @@ static void layers_tick(uint32_t now) {
             fv.look[i] = fabsf(d) < .01f ? fv.look_to[i] : fv.look[i] + d * LOOK_EASE;
             changed = true;
         }
-    }
-    // In a blink her eyes turn down and in as her lids close, and come back as they open
-    const float dip_to = fv.blink_step < fv.blink_steps ? 1.f : 0.f;
-    if (fv.dip != dip_to) {
-        const float d = dip_to - fv.dip;
-        fv.dip = fabsf(d) < .05f ? dip_to : fv.dip + d * (d > 0 ? DIP_EASE : LOOK_EASE);
-        changed = true;
     }
     for (int i = 0; i < 2; i++) {
         for (int j = 0; j < 2; j++) {
