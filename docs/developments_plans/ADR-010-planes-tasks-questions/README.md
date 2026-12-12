@@ -1,6 +1,6 @@
 # ADR-010: Her face and the pages over it as two planes; one owner of the screen; tasks by how soon they must answer; questions she can ask
 
-**Status: Open** (2026-12-12), approved by the owner with the four recommendations (one compositor; fixed priorities; a question as an event; she is told when someone opens her settings).
+**Status: Built** (2026-12-12), closed by the owner after its checks (`progress.md`, "Closing checks"): a tap on a page answered on the panel within 21 ms every time over 5 minutes; the screen's longest stretch without reading a touch 39 ms on the pages and 83 ms on her face, over the 20 ms first written (see the closing checks); her questions asked, answered and timed out on the unit; power off during her turn with her files whole; the audit of what a user cannot set, its fixes for ADR-011. Approved by the owner with the four recommendations (one compositor; fixed priorities; a question as an event; she is told when someone opens her settings).
 
 ## What we want
 

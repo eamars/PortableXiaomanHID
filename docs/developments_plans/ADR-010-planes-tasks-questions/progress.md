@@ -118,3 +118,19 @@ Searched: the settings table (`main/app/settings.c`), her harness's settings (`h
 Rightly fixed, not proposed: her engine's tuning (`max_tokens`, `budget`, `compact_ratio`, `quiet_s`, `tool_steps`, her memory and storage caps: per model, for whoever tunes her, in her settings file); her built-in characters (a new one is a file uploaded to her storage); the unit's network name and its set-up code (made from the chip and new at each set-up); the power and screen-turning choices (already settings).
 
 Not a string but fixed, for the owner to know: the remote control has no password. Anyone on the network can read her memory and transcripts, change her settings and upload firmware.
+
+## 2026-12-12: Closing checks
+
+Against "How the unit shows it works", on the unit with her agent on and Claude-chan's face, portrait:
+
+| Mark | Measured | |
+|---|---|---|
+| A tap answered on the panel within 50 ms every time over 5 minutes | Pages: 340 taps, all answered, at most 20 ms (9 on average). Her face: a touch read within 69 ms at most (3 on average); a touch there changes nothing on the board (ADR-008), it reaches her agent as an event | Met |
+| The screen's task never more than 20 ms without reading input | 39 ms at most on the pages (341 stretches over 20 ms in 5 minutes, about one a page change); 83 ms on her face (1,809), her move to and from the talk layout and her composing | Not met |
+| With a page open, her agent's changes compose nothing; she is whole the moment it closes | Step 4: nothing composed with a page open; screenshots whole after it closes, the screen turned under it included | Met |
+| A card: she is composed only outside it | 3 % of the screen a frame with a four-answer card up, 5 % without (step 7) | Met |
+| No task but the screen's takes LVGL's lock | `screen_lock_takers` empty after every check, these runs included | Met |
+| Her questions: answered on the screen, in a browser, unanswered, asked behind the menu, a message answered meanwhile | Step 7, each on the unit | Met |
+| Power off during her compaction: she waits, then powers off; her files whole | Done during her turn rather than her compaction (step 6): her files whole after | Met (her turn) |
+
+What keeps the screen's task busy past 20 ms is LVGL drawing a whole page in one refresh (36–40 ms, the panel no longer the limit, step 5), the scaled picture of her each frame of her move to the talk layout (up to 34–60 ms), and her composing (up to 20 ms). Splitting a full-screen draw over several refreshes would show half a page for a frame; worth looking at again only if a tap is felt late.
