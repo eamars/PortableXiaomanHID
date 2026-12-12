@@ -7,6 +7,7 @@
 
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 
 #define TAG "Events"
@@ -16,6 +17,7 @@
 // In PSRAM: internal RAM is kept for the stacks that need it (her task's)
 typedef struct {
     time_t at;
+    int64_t us;                     // esp_timer's time, for her round trip (ADR-012)
     char what[WHAT];
 } event_t;
 EXT_RAM_BSS_ATTR static event_t ring[KEPT];
@@ -32,6 +34,7 @@ void events_add(const char *fmt, ...) {
     va_end(ap);
     taskENTER_CRITICAL(&lock);
     ring[added % KEPT].at = time(NULL);
+    ring[added % KEPT].us = esp_timer_get_time();
     memcpy(ring[added % KEPT].what, what, sizeof what);
     added++;
     taskEXIT_CRITICAL(&lock);
@@ -95,6 +98,18 @@ bool events_sentence(uint32_t from, char *out, size_t size, uint32_t *next) {
         snprintf(out + at, size - at, ".");
     }
     return true;
+}
+
+
+int64_t events_at_us(uint32_t pos) {
+    int64_t us = 0;
+    taskENTER_CRITICAL(&lock);
+    const uint32_t oldest = added > KEPT ? added - KEPT : 0;
+    if (pos >= oldest && pos < added) {
+        us = ring[pos % KEPT].us;
+    }
+    taskEXIT_CRITICAL(&lock);
+    return us;
 }
 
 

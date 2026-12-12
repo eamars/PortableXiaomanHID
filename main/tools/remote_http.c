@@ -29,6 +29,7 @@
 #include "freertos/task.h"
 #include "log_ring.h"
 #include "lvgl_display.h"
+#include "rtt.h"
 #include "screen.h"
 #include "display_flush.h"
 #include "her.h"
@@ -67,6 +68,10 @@ static const char HELP[] =
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
     "GET  /events?from=N             what happened to her from position N, in words, a line each \"HH:MM:SS what\"\n"
     "                                (header X-Events-Next: where the next read starts): touches, knocks, pickups...\n"
+    "GET  /rtt?from=N                her round trip, a JSON line per turn of hers: ms from what started it (an event,\n"
+    "                                a chat message) to her turn, her engine's first token, and each thing she showed\n"
+    "                                (think: the thinking face, face: her own, words: the bubble) asked, applied and\n"
+    "                                first drawn; dark: the screen was dark then (header X-Rtt-Next)\n"
     "POST /ask                       a question on her screen, body JSON {\"question\":\"Tea or coffee?\",\"answers\":\n"
     "                                [\"tea\",\"coffee\"],\"default\":\"tea\",\"seconds\":60}: up to 4 answers to tap\n"
     "                                (none: typed in the chat page), the default standing if nobody answers in time,\n"
@@ -345,6 +350,27 @@ static esp_err_t events_get(httpd_req_t *req) {
     snprintf(at, sizeof(at), "%lu", (unsigned long) next);
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "X-Events-Next", at);
+    const esp_err_t ret = httpd_resp_send(req, buf, n);
+    free(buf);
+    return ret;
+}
+
+
+// Her round trip, a record a line (ADR-012, rtt.h)
+#define RTT_CHUNK (24 * 1024)
+static esp_err_t rtt_get(httpd_req_t *req) {
+    char value[16];
+    const uint32_t from = query(req, "from", value, sizeof(value)) ? strtoul(value, NULL, 10) : 0;
+    char *buf = heap_caps_malloc(RTT_CHUNK, MALLOC_CAP_SPIRAM);
+    if (buf == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    uint32_t next;
+    const size_t n = rtt_read(from, buf, RTT_CHUNK, &next);
+    char at[16];
+    snprintf(at, sizeof(at), "%lu", (unsigned long) next);
+    httpd_resp_set_type(req, "application/x-ndjson; charset=utf-8");
+    httpd_resp_set_hdr(req, "X-Rtt-Next", at);
     const esp_err_t ret = httpd_resp_send(req, buf, n);
     free(buf);
     return ret;
@@ -1208,6 +1234,7 @@ esp_err_t remote_http_start(void) {
         {.uri = "/tasks", .method = HTTP_GET, .handler = tasks_get},
         {.uri = "/log", .method = HTTP_GET, .handler = log_get},
         {.uri = "/events", .method = HTTP_GET, .handler = events_get},
+        {.uri = "/rtt", .method = HTTP_GET, .handler = rtt_get},
         {.uri = "/ask", .method = HTTP_POST, .handler = ask_post},
         {.uri = "/questions", .method = HTTP_GET, .handler = questions_get},
         {.uri = "/answer", .method = HTTP_POST, .handler = answer_post},

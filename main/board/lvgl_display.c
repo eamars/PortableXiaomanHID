@@ -1,4 +1,5 @@
 #include "lvgl_display.h"
+#include "rtt.h"
 #include "app_cfg.h"
 #include "bsp.h"
 #include "display_flush.h"
@@ -153,6 +154,7 @@ static void stats_event_cb(lv_event_t *e) {
             break;
         case LV_EVENT_REFR_READY: {
             if (refresh_px == 0) break;     // a refresh with nothing to redraw
+            rtt_frame(refresh_start_us);
             uint32_t us = (uint32_t) (now - refresh_start_us);
             const bool answered = answer_in_refresh;
             const uint32_t answer_us = (uint32_t) (now - answer_from_us);

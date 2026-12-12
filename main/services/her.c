@@ -31,6 +31,7 @@
 #include "esp_system.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
+#include "rtt.h"
 #include "nvs.h"
 #include "wifi.h"
 
@@ -59,6 +60,21 @@ static uint32_t events_from;      // the first of her events she has not been to
 // seconds of it go in the same turn
 #define EVENT_GATHER_MS 3000
 static char event_mark;
+
+// When each message in her inbox came, in order, for her round trip (ADR-012)
+static int64_t sent_at[INBOX + 1];
+static uint32_t sent_in, sent_out;
+static portMUX_TYPE sent_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static int64_t sent_take(void) {
+    int64_t at = 0;
+    taskENTER_CRITICAL(&sent_lock);
+    if (sent_out != sent_in) {
+        at = sent_at[sent_out++ % (INBOX + 1)];
+    }
+    taskEXIT_CRITICAL(&sent_lock);
+    return at;
+}
 static volatile bool event_queued;
 
 static void event_arrived(void) {
@@ -210,6 +226,7 @@ static void show_mood(void) {
 
 
 static void ui_text(const char *s, size_t n) {
+    rtt_token();
     if (mode != 2) {
         chat_puts(mode ? "\n" : "");
         chat_puts(ag.set.name);
@@ -248,8 +265,10 @@ static bool thinking_line;   // the next character of her thinking starts a line
 
 // Every line of her thinking is marked, so the page never shows it as her words
 static void ui_thinking(const char *s, size_t n) {
+    rtt_token();
     if (mode != 1) {
         if (mode == 0) {
+            rtt_ask(RTT_THINK, NULL);
             face_view_express("thinking");
         }
         chat_puts(mode ? "\n" : "");
@@ -274,6 +293,7 @@ static bool face_this_turn;   // she showed an expression this turn: it stays th
 
 
 static void ui_face(const char *expression, const char *look) {
+    rtt_ask(RTT_FACE, expression);
     face_this_turn = true;
     face_view_express(expression);
     face_view_look(look, LOOK_HOLD_MS);
@@ -921,7 +941,9 @@ static void turn(const char *text) {
     if (!answered && words_n == 0 && ag.placeholder[0]) {
         chat_line("[in her place] %s", ag.placeholder);
         face_view_settle();
+        rtt_ask(RTT_WORDS, NULL);
         face_view_say(ag.placeholder);
+        rtt_end(false);
         return;
     }
     if (ag.silent) {
@@ -935,8 +957,10 @@ static void turn(const char *text) {
         face_view_settle();           // "thinking" ends: her mood's face
     }
     if (words_n) {
+        rtt_ask(RTT_WORDS, NULL);
         face_view_say(words);
     }
+    rtt_end(answered);
 }
 
 static void her_task(void *arg) {
@@ -969,15 +993,18 @@ static void her_task(void *arg) {
             if (!on) {
                 continue;               // another agent answers them: they wait in the feed
             }
+            const uint32_t first = events_from;
             if (events_sentence(events_from, happened, sizeof happened, &events_from) && ready) {
                 busy = true;
                 chat_line("\n%s", happened);
+                rtt_begin("event", happened, events_at_us(first));
                 turn(happened);
                 busy = false;
             }
             continue;
         }
         busy = true;
+        const int64_t msg_at = sent_take();
         chat_line("\nyou> %s", msg);
         if (!on && strcmp(msg, "/reload") != 0) {
             chat_line("[harness] Her agent is off: another agent drives the unit (POST /her?on=1 turns her on)");
@@ -989,6 +1016,7 @@ static void her_task(void *arg) {
         } else if (!ready) {
             open_her();   // settings may have arrived since
             if (ready && msg[0] != '/') {
+                rtt_begin("chat", msg, msg_at);
                 turn(msg);
             }
         } else if (!strcmp(msg, "/compact")) {
@@ -1002,6 +1030,7 @@ static void her_task(void *arg) {
         } else if (msg[0] == '/') {
             chat_line("[harness] commands: /compact, /status, /reload");
         } else {
+            rtt_begin("chat", msg, msg_at);
             turn(msg);
         }
         free(msg);
@@ -1016,6 +1045,7 @@ static void clock_set(struct timeval *tv) {
 }
 
 
+
 bool her_send(const char *text) {
     if (inbox == NULL) {
         return false;
@@ -1024,12 +1054,19 @@ bool her_send(const char *text) {
     if (copy == NULL) {
         return false;
     }
+    const int64_t now = esp_timer_get_time();
+    taskENTER_CRITICAL(&sent_lock);
     if (xQueueSend(inbox, &copy, 0) != pdTRUE) {
+        taskEXIT_CRITICAL(&sent_lock);
         free(copy);
         return false;
     }
+    sent_at[sent_in++ % (INBOX + 1)] = now;
+    taskEXIT_CRITICAL(&sent_lock);
     return true;
 }
+
+
 
 // The characters in this repository (harness/characters), in the firmware: each written to her storage when it is not
 // there, so a unit fresh from the flasher can be given her engine in a browser alone (ADR-009). One there already, an

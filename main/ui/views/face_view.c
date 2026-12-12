@@ -1,4 +1,5 @@
 #include "face_view.h"
+#include "rtt.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1268,6 +1269,7 @@ static void do_express(void *arg) {
     const expression_t *e = find_expression(arg);
     if (e != NULL && fv.ready) {
         begin_emotion(e, lv_tick_get());
+        rtt_applied(strcmp(arg, "thinking") == 0 ? RTT_THINK : RTT_FACE);
     }
 }
 
@@ -1366,6 +1368,10 @@ void face_view_brightness(uint8_t pct) {
     }
 }
 
+bool face_view_dark(void) {
+    return asleep;
+}
+
 void face_view_sleep(bool sleep) {
     screen_run(do_sleep, &sleep, sizeof sleep);
 }
@@ -1462,6 +1468,7 @@ static void do_say(void *arg) {
     char *text = *(char **) arg;
     if (fv.ready) {
         say(text);
+        rtt_applied(RTT_WORDS);
     }
     free(text);
 }
