@@ -170,12 +170,13 @@ static esp_err_t status_get(httpd_req_t *req) {
     screen_lock_takers(takers, sizeof takers);
     snprintf(buf, 2 * REPLY_SIZE,
              "{\"firmware\":\"%s\",\"firmware_check\":%s,\"screen_lock_takers\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"her\":%s,"
-             "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u}",
+             "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u,\"min_psram\":%u}",
              esp_app_get_description()->version, fw, takers, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), upload, net,
              face,
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+             (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
     esp_err_t ret = reply_json(req, buf);
     free(buf);
     return ret;

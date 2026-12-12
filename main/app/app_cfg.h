@@ -25,6 +25,8 @@
 // How the screen is turned until the remote control's /rotate sets it (kept in NVS): 0 and 180 are portrait, 90 and
 // 270 landscape. LVGL turns the picture (the panel's controller cannot)
 #define FACE_ROTATION_DEFAULT 90
+// PSRAM her face pack leaves to the rest of the firmware when it is copied there (face_pack.c): measured on the unit
+#define FACE_PSRAM_LEFT (768 * 1024)
 
 // Where the settings pages put their rows and pages (ADR-009, as the Open Weapon Mount Computer): PSRAM
 #define HEAPS_CAPS_ALLOC_DEFAULT_FLAGS MALLOC_CAP_SPIRAM

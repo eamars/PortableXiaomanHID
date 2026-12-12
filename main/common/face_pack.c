@@ -107,8 +107,9 @@ esp_err_t face_pack_init(void) {
 
     // Her face is copied into PSRAM and the flash let go: while any flash is mapped, every write to flash (her storage,
     // settings) switches the cache off, PSRAM with it, and the screen stops for each erase (ADR-010). Kept in flash only
-    // if it does not fit
-    uint8_t *copy = heap_caps_malloc(end, MALLOC_CAP_SPIRAM);
+    // if it would not leave the rest of the firmware its PSRAM (FACE_PSRAM_LEFT): without it nothing else starts
+    size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    uint8_t *copy = free_psram >= end + FACE_PSRAM_LEFT ? heap_caps_malloc(end, MALLOC_CAP_SPIRAM) : NULL;
     if (copy != NULL) {
         memcpy(copy, map, end);
         for (uint32_t i = 0; i < image_count; i++) {
@@ -117,8 +118,9 @@ esp_err_t face_pack_init(void) {
         esp_partition_munmap(handle);
         ESP_LOGI(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, in PSRAM", image_count, bytes / 1024);
     } else {
-        ESP_LOGW(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, read from flash (no room in PSRAM): each flash erase "
-                 "stops the screen", image_count, bytes / 1024);
+        ESP_LOGW(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, read from flash (%u KB of PSRAM free, %u KB kept for the "
+                 "rest): each flash erase stops the screen", image_count, bytes / 1024, (unsigned) (free_psram / 1024),
+                 (unsigned) (FACE_PSRAM_LEFT / 1024));
     }
     return ESP_OK;
 }
