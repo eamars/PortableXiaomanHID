@@ -28,15 +28,22 @@ typedef struct {
     int (*choices)(char *out, size_t size);
     void (*get)(char *out, size_t size);
     bool (*set)(const char *value, char *err, size_t err_size);
-    const char *ask;      // a careful choice's question, %s its new value (otherwise "<label>: <value>?")
+    const char *ask;      // a careful change's question, %s its new value ("on"/"off" for a switch; otherwise
+                          // "<label>: <value>?")
 } setting_t;
 
 // Every setting, in page order
 const setting_t *settings_all(size_t *count);
 const setting_t *settings_find(const char *key);
 
-// Change a setting by its key (an action: do it). False, with why in err, if it is unknown or the value is not one
-// it takes
+// The task that makes every change (they are stored in flash: see settings.c)
+void settings_start(void);
+
+// Change a setting by its key (an action: do it), and wait for it to be made. False, with why in err, if it is
+// unknown, or the value is not one it takes
 bool settings_set(const char *key, const char *value, char *err, size_t err_size);
+
+// The same without waiting, for the screen's task: the page shows the change once it is made; a refusal is logged
+void settings_change(const char *key, const char *value);
 
 #endif  // SETTINGS_H

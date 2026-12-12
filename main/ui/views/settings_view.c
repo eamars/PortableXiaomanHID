@@ -48,8 +48,7 @@ static bool toggle_get(void *ctx) {
 }
 
 static void toggle_set(bool on, void *ctx) {
-    char err[80];
-    settings_set(((const setting_t *) ctx)->key, on ? "on" : "off", err, sizeof err);
+    settings_change(((const setting_t *) ctx)->key, on ? "on" : "off");
 }
 
 static int choice_get(void *ctx) {
@@ -66,9 +65,8 @@ static int choice_get(void *ctx) {
 
 static void choice_set(int index, void *ctx) {
     choice_t *c = ctx;
-    char err[80];
     if (index >= 0 && index < c->count) {
-        settings_set(c->s->key, c->options[index], err, sizeof err);
+        settings_change(c->s->key, c->options[index]);
     }
 }
 
@@ -125,8 +123,7 @@ static void typed_here(char *buf, size_t size, void *ctx) {
 }
 
 static void action_run(void *ctx) {
-    char err[80];
-    settings_set(((const setting_t *) ctx)->key, "1", err, sizeof err);
+    settings_change(((const setting_t *) ctx)->key, "1");
 }
 
 // A row's question, one store a setting, kept while its row is (the rows are built again each time they open)
@@ -148,6 +145,9 @@ static void add_row(settings_page_t *page, const setting_t *s, size_t index) {
     switch (s->kind) {
         case SETTING_SWITCH:
             settings_row_toggle(page, s->label, toggle_get, toggle_set, (void *) s);
+            if (s->careful) {
+                settings_row_asks(page, s->ask ? s->ask : question("%s %%s?", s->label, index), "Change");
+            }
             break;
         case SETTING_CHOICE: {
             choice_t *c = choice_for(s, index);

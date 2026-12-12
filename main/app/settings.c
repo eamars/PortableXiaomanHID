@@ -3,12 +3,16 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_cfg.h"
 #include "body.h"
 #include "esp_app_desc.h"
 #include "esp_system.h"
 #include "face_view.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "her.h"
 #include "power.h"
 #include "wifi.h"
@@ -254,7 +258,8 @@ static const setting_t SETTINGS[] = {
     {"wifi.address", "Wi-Fi", "Address", "Its address on the network", SETTING_STATUS, false, NULL, wifi_address_get,
      NULL, NULL},
     {"wifi.on", "Wi-Fi", "Wi-Fi", "Off: no agent and no remote control until it is on again (on the device)",
-     SETTING_SWITCH, true, NULL, wifi_on_get, wifi_on_set, NULL},
+     SETTING_SWITCH, true, NULL, wifi_on_get, wifi_on_set,
+     "Wi-Fi %s? Off, her agent and the remote control stop until it is turned on here again."},
     {"wifi.forget", "Wi-Fi", "Forget network", "Restarts waiting to be set up again with the QR code",
      SETTING_ACTION, true, NULL, NULL, forget_set, NULL},
     {"screen.turn", "Screen", "Turning", "With gravity, it stays upright as she is turned; or fixed one way",
@@ -292,11 +297,101 @@ const setting_t *settings_find(const char *key) {
     return NULL;
 }
 
-bool settings_set(const char *key, const char *value, char *err, size_t err_size) {
+// ------------------------------------------------------------------------------------------------ changing one
+// Every change, from the device's pages or the browser, is made by one task, the settings' own: changes are stored in
+// flash (NVS, her storage), and a task that writes flash must have its stack in internal RAM, which the screen's task
+// has not (its stack is in PSRAM: a change made there restarted the unit). One task also keeps two changes from
+// writing the same file at once
+#define CHANGES 4
+#define VALUE_BYTES 128
+#define WAIT_MS 10000
+#define TASK_STACK 4096   // about 2.5 KB used at most (a character change, measured with /tasks)
+
+typedef struct {
+    const setting_t *s;
+    char value[VALUE_BYTES];
+    TaskHandle_t waiter;          // NULL: nobody waits for the result
+    bool ok;
+    char err[96];
+    int refs;                     // the waiter and the task: whichever is last frees it
+} change_t;
+
+static QueueHandle_t changes;
+
+static void release(change_t *c) {
+    if (__atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        free(c);
+    }
+}
+
+static void settings_task(void *arg) {
+    (void) arg;
+    for (;;) {
+        change_t *c;
+        xQueueReceive(changes, &c, portMAX_DELAY);
+        c->ok = c->s->set(c->value, c->err, sizeof c->err);
+        if (!c->ok) {
+            ESP_LOGW("Settings", "%s = %s refused: %s", c->s->key, c->value, c->err);
+        }
+        if (c->waiter != NULL) {
+            xTaskNotifyGive(c->waiter);
+        }
+        release(c);
+    }
+}
+
+void settings_start(void) {
+    changes = xQueueCreate(CHANGES, sizeof(change_t *));
+    // Its stack in internal RAM (it writes flash); below the screen and the remote control (ADR-010)
+    xTaskCreatePinnedToCoreWithCaps(settings_task, "settings", TASK_STACK, NULL, 2, NULL, tskNO_AFFINITY,
+                                    MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+static bool queue_change(const char *key, const char *value, bool wait, char *err, size_t err_size) {
     const setting_t *s = settings_find(key);
     if (s == NULL || s->set == NULL) {
         snprintf(err, err_size, s ? "%s is read only" : "no setting %s", key);
         return false;
     }
-    return s->set(value, err, err_size);
+    if (strlen(value) >= VALUE_BYTES) {
+        snprintf(err, err_size, "too long");
+        return false;
+    }
+    change_t *c = heap_caps_calloc(1, sizeof *c, HEAPS_CAPS_ALLOC_DEFAULT_FLAGS);
+    if (c == NULL || changes == NULL) {
+        free(c);
+        snprintf(err, err_size, "not ready");
+        return false;
+    }
+    c->s = s;
+    snprintf(c->value, sizeof c->value, "%s", value);
+    c->waiter = wait ? xTaskGetCurrentTaskHandle() : NULL;
+    c->refs = wait ? 2 : 1;
+    if (wait) {
+        ulTaskNotifyTake(pdTRUE, 0);   // no stale notification counts as this answer
+    }
+    if (xQueueSend(changes, &c, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        free(c);
+        snprintf(err, err_size, "busy");
+        return false;
+    }
+    if (!wait) {
+        return true;
+    }
+    const bool done = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WAIT_MS)) != 0;
+    const bool ok = done && c->ok;
+    snprintf(err, err_size, "%s", done ? c->err : "no answer in time");
+    release(c);
+    return ok;
+}
+
+bool settings_set(const char *key, const char *value, char *err, size_t err_size) {
+    return queue_change(key, value, true, err, err_size);
+}
+
+void settings_change(const char *key, const char *value) {
+    char err[96];
+    if (!queue_change(key, value, false, err, sizeof err)) {
+        ESP_LOGW("Settings", "%s = %s not changed: %s", key, value, err);
+    }
 }

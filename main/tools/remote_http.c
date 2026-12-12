@@ -82,7 +82,8 @@ static const char HELP[] =
     "POST /restart\n"
     "POST /her?on=0                  her own agent off: nothing on the unit answers her events or the chat, for\n"
     "                                another agent to drive her (on=1: on again; kept across restarts). GET: on or off\n"
-    "POST /ui?show=menu              what is over her face, to look at it (GET /screen): menu (the power button's),\n"
+    "POST /press?x=&y=[&to_x=&to_y=][&ms=80]  a finger on the screen as it is turned now, through LVGL's touch\n"
+    "                                input (a press, a hold, a swipe): pages used as a person uses them\n"    "POST /ui?show=menu              what is over her face, to look at it (GET /screen): menu (the power button's),\n"
     "                                settings (page=Her opens a page; row=N opens its row N), setup (the Wi-Fi set-up's QR\n"
     "                                code), or face (all closed).\n"
     "                                It changes no setting\n"
@@ -537,6 +538,60 @@ static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx);
 #define CHAT_MAX 2048
 #define FILE_PUT_MAX (256 * 1024)
 
+// A finger for the remote control, through LVGL's own touch input as a real one goes: a press at x, y (the screen as
+// it is turned now) held ms, optionally moved to to_x, to_y (a swipe), so a page can be used as a person uses it
+static struct {
+    lv_indev_t *indev;
+    lv_point_t from, to;
+    int64_t start_us, end_us;   // pressed from start to end
+} finger;
+
+static void finger_read(lv_indev_t *indev, lv_indev_data_t *data) {
+    (void) indev;
+    const int64_t now = esp_timer_get_time();
+    const bool down = now >= finger.start_us && now < finger.end_us;
+    const float f = down && finger.end_us > finger.start_us ?
+                    (float) (now - finger.start_us) / (float) (finger.end_us - finger.start_us) : 1.f;
+    // LVGL turns a pointer's point by the display's rotation (lv_display_rotate_point): give it the panel's own point
+    const lv_point_t l = {finger.from.x + (int32_t) ((finger.to.x - finger.from.x) * f),
+                          finger.from.y + (int32_t) ((finger.to.y - finger.from.y) * f)};
+    const int32_t pw = DISP_H_RES_PIXEL, ph = DISP_V_RES_PIXEL;
+    lv_point_t p = l;
+    switch (lv_display_get_rotation(lv_display_get_default())) {
+        case LV_DISPLAY_ROTATION_90: p = (lv_point_t) {l.y, ph - 1 - l.x}; break;
+        case LV_DISPLAY_ROTATION_180: p = (lv_point_t) {pw - 1 - l.x, ph - 1 - l.y}; break;
+        case LV_DISPLAY_ROTATION_270: p = (lv_point_t) {pw - 1 - l.y, l.x}; break;
+        default: break;
+    }
+    data->point = p;
+    data->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+static esp_err_t press_post(httpd_req_t *req) {
+    char x[8], y[8], tx[8], ty[8], ms[8];
+    if (!query(req, "x", x, sizeof(x)) || !query(req, "y", y, sizeof(y))) {
+        return reply(req, "400 Bad Request", "text/plain", "press?x=&y=[&to_x=&to_y=][&ms=]\n");
+    }
+    const bool to = query(req, "to_x", tx, sizeof(tx)) && query(req, "to_y", ty, sizeof(ty));
+    const uint32_t hold = query(req, "ms", ms, sizeof(ms)) ? LV_CLAMP(20, strtoul(ms, NULL, 10), 5000) : 80;
+    if (!lvgl_port_lock(1000)) {
+        return reply(req, "503 Service Unavailable", "text/plain", "busy\n");
+    }
+    if (finger.indev == NULL) {
+        finger.indev = lv_indev_create();
+        lv_indev_set_type(finger.indev, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_read_cb(finger.indev, finger_read);
+    }
+    finger.from = (lv_point_t) {atoi(x), atoi(y)};
+    finger.to = to ? (lv_point_t) {atoi(tx), atoi(ty)} : finger.from;
+    finger.start_us = esp_timer_get_time() + 30000;   // released first, so a press starts cleanly
+    finger.end_us = finger.start_us + hold * 1000LL;
+    lvgl_port_unlock();
+    vTaskDelay(pdMS_TO_TICKS(hold + 120));            // answered once it is lifted
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
 static esp_err_t ui_post(httpd_req_t *req) {
     char show[16], page[24], row[8];
     if (!query(req, "show", show, sizeof show)) {
@@ -932,6 +987,7 @@ esp_err_t remote_http_start(void) {
         {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
         {.uri = "/face", .method = HTTP_POST, .handler = face_post},
         {.uri = "/ui", .method = HTTP_POST, .handler = ui_post},
+        {.uri = "/press", .method = HTTP_POST, .handler = press_post},
         {.uri = "/settings", .method = HTTP_GET, .handler = settings_page_get},
         {.uri = "/settings/list", .method = HTTP_GET, .handler = settings_list_get},
         {.uri = "/settings", .method = HTTP_POST, .handler = settings_post},

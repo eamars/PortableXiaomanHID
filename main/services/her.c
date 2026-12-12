@@ -1,4 +1,5 @@
 #include "her.h"
+#include "app_cfg.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -309,15 +310,74 @@ static bool read_text(const char *path, char *text, size_t size, size_t *n) {
 }
 
 
-void her_setting(const char *key, char *out, size_t size) {
-    out[0] = '\0';
-    char text[2048];
-    size_t n;
-    if (!read_text(SETTINGS, text, sizeof text, &n)) {
+// What the pages show of her (her settings, her characters by name), kept in memory: the screen's task reads them,
+// and it must not touch flash (its stack is in PSRAM, which a flash access switches off). Read from her storage by the
+// tasks that change it: at start, when she is opened or reloaded (an upload from the computer ends in a reload), and
+// when a setting is written
+#define KNOWN_TEXT 2048
+#define KNOWN_CHARACTERS 8
+static SemaphoreHandle_t known_lock;
+typedef struct {
+    char file[64], name[48];
+} known_char_t;
+static HEAPS_CAPS_ATTR char known_text[KNOWN_TEXT];          // her settings file
+static size_t known_n;
+static HEAPS_CAPS_ATTR known_char_t known_chars[KNOWN_CHARACTERS];
+static int known_count;
+
+static void character_name(const char *file, char *name, size_t size);
+static void each_character(bool (*visit)(const char *file, const char *name, void *ctx), void *ctx);
+
+typedef struct {
+    known_char_t list[KNOWN_CHARACTERS];
+    int count;
+} found_t;
+
+static bool know_character(const char *file, const char *name, void *ctx) {
+    found_t *f = ctx;
+    if (f->count < KNOWN_CHARACTERS) {
+        snprintf(f->list[f->count].file, sizeof f->list[f->count].file, "%s", file);
+        snprintf(f->list[f->count].name, sizeof f->list[f->count].name, "%s", name);
+        f->count++;
+    }
+    return false;
+}
+
+static void know_text(const char *text, size_t n) {
+    xSemaphoreTake(known_lock, portMAX_DELAY);
+    known_n = n < KNOWN_TEXT ? n : KNOWN_TEXT - 1;
+    memcpy(known_text, text, known_n);
+    known_text[known_n] = '\0';
+    xSemaphoreGive(known_lock);
+}
+
+static void know(void) {
+    char *text = malloc(KNOWN_TEXT);
+    size_t n = 0;
+    if (text != NULL && read_text(SETTINGS, text, KNOWN_TEXT, &n)) {
+        know_text(text, n);
+    }
+    free(text);
+    found_t *f = calloc(1, sizeof *f);   // read from flash first, then swapped in: the lock is never held over flash
+    if (f == NULL) {
         return;
     }
+    each_character(know_character, f);
+    xSemaphoreTake(known_lock, portMAX_DELAY);
+    memcpy(known_chars, f->list, sizeof known_chars);
+    known_count = f->count;
+    xSemaphoreGive(known_lock);
+    free(f);
+}
+
+void her_setting(const char *key, char *out, size_t size) {
+    out[0] = '\0';
+    if (known_lock == NULL) {
+        return;
+    }
+    xSemaphoreTake(known_lock, portMAX_DELAY);
     jarena_t a = {0};
-    const jv_t *v = jget(json_parse(&a, text, n), key);
+    const jv_t *v = jget(json_parse(&a, known_text, known_n), key);
     if (v != NULL && v->t == J_STR) {
         snprintf(out, size, "%s", v->s);
     } else if (v != NULL && v->t == J_NUM) {
@@ -326,6 +386,7 @@ void her_setting(const char *key, char *out, size_t size) {
         snprintf(out, size, "%s", v->b ? "true" : "false");
     }
     jarena_free(&a);
+    xSemaphoreGive(known_lock);
 }
 
 
@@ -348,9 +409,14 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
         snprintf(err, err_size, "the port is a number from 1 to 65535");
         return false;
     }
-    char text[2048];
+    enum { TEXT_BYTES = 2048 };
+    char *text = malloc(TEXT_BYTES);   // off the stack: it is called from the settings' task (settings.c)
+    if (text == NULL) {
+        snprintf(err, err_size, "no memory");
+        return false;
+    }
     size_t n = 0;
-    if (!read_text(SETTINGS, text, sizeof text, &n)) {
+    if (!read_text(SETTINGS, text, TEXT_BYTES, &n)) {
         n = 0;
         text[0] = '\0';
     }
@@ -358,6 +424,7 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
     const jv_t *s = n ? json_parse(&a, text, n) : NULL;
     if (n && (s == NULL || s->t != J_OBJ)) {
         jarena_free(&a);
+        free(text);
         snprintf(err, err_size, "her settings file is not a JSON object");
         return false;
     }
@@ -383,11 +450,15 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
     }
     buf_puts(&b, "\n}\n");
     jarena_free(&a);
+    free(text);
     bool ok = !b.oom;
     FILE *f = ok ? fopen(SETTINGS, "wb") : NULL;
     ok = f != NULL && fwrite(b.p, 1, b.n, f) == b.n;
     if (f != NULL) {
         ok = fclose(f) == 0 && ok;
+    }
+    if (ok) {
+        know_text(b.p, b.n);
     }
     buf_free(&b);
     if (!ok) {
@@ -459,7 +530,13 @@ static bool add_name(const char *file, const char *name, void *ctx) {
 
 int her_characters(char *out, size_t size) {
     names_t l = {out, size, 0, 0};
-    each_character(add_name, &l);
+    if (known_lock != NULL) {
+        xSemaphoreTake(known_lock, portMAX_DELAY);
+        for (int i = 0; i < known_count; i++) {
+            add_name(known_chars[i].file, known_chars[i].name, &l);
+        }
+        xSemaphoreGive(known_lock);
+    }
     if (size) {
         out[l.at < size ? l.at : size - 1] = '\0';
     }
@@ -471,8 +548,18 @@ void her_character(char *out, size_t size) {
     char file[64];
     her_setting("character", file, sizeof file);
     out[0] = '\0';
-    if (file[0]) {
-        character_name(file, out, size);
+    if (!file[0] || known_lock == NULL) {
+        return;
+    }
+    xSemaphoreTake(known_lock, portMAX_DELAY);
+    for (int i = 0; i < known_count && !out[0]; i++) {
+        if (!strcmp(known_chars[i].file, file)) {
+            snprintf(out, size, "%s", known_chars[i].name);
+        }
+    }
+    xSemaphoreGive(known_lock);
+    if (!out[0]) {
+        snprintf(out, size, "%s", file);   // a file not on her storage (yet): its own name
     }
 }
 
@@ -508,6 +595,7 @@ static void open_her(void) {
         agent_close(&ag);
         ready = false;
     }
+    know();   // her settings and characters as her storage has them now
     char data[64];
     read_settings(data, sizeof data);
     const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors, ui_faces};
@@ -672,6 +760,7 @@ static void write_builtin_characters(void) {
 
 
 void her_start(void) {
+    known_lock = xSemaphoreCreateMutex();
     chat = heap_caps_malloc(CHAT_BYTES, MALLOC_CAP_SPIRAM);
     chat_lock = xSemaphoreCreateMutex();
     inbox = xQueueCreate(INBOX, sizeof(char *));
@@ -714,6 +803,7 @@ void her_start(void) {
         return;
     }
     write_builtin_characters();
+    know();
     // Her stack is in internal RAM: tasks that write to flash can't have theirs in PSRAM
     if (xTaskCreatePinnedToCore(her_task, "her", TASK_STACK, NULL, 3, NULL, 0) != pdPASS) {
         ESP_LOGE(TAG, "Can't start her task");

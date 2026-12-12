@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_netif.h"
+#include "esp_system.h"
 #include "nvs_flash.h"
 
 #include "app_cfg.h"
@@ -18,6 +19,7 @@
 #include "face_view.h"
 #include "her.h"
 #include "power_menu.h"
+#include "settings.h"
 #include "settings_view.h"
 #include "ui_theme.h"
 #include <string.h>
@@ -63,7 +65,13 @@ static void wear_her_skin(void) {
 
 void app_main(void) {
     log_ring_init();
-    ESP_LOGI(TAG, "XiaomanHID %s", esp_app_get_description()->version);
+    // Why it last stopped: a crash shows here, without a cable on the serial port
+    static const char *const REASONS[] = {"unknown", "power on", "external pin", "restarted", "crashed", "interrupt watchdog",
+                                          "task watchdog", "other watchdog", "woke from deep sleep", "brownout", "SDIO",
+                                          "USB", "JTAG", "eFuse error", "power glitch", "CPU lock-up"};
+    const esp_reset_reason_t why = esp_reset_reason();
+    ESP_LOGI(TAG, "XiaomanHID %s (last stop: %s)", esp_app_get_description()->version,
+             why < sizeof REASONS / sizeof REASONS[0] ? REASONS[why] : "unknown");
 
     // NVS holds the Wi-Fi network the unit was given; it is erased only when it cannot be read at all
     esp_err_t ret = nvs_flash_init();
@@ -87,6 +95,7 @@ void app_main(void) {
     // Each changed area is sent at once, not after the panel's scan has passed it: the face changes a few small areas
     // a refresh, and waiting for the scan before each one cost more than half of the refresh (ADR-001)
     display_flush_set_tear_free(DISPLAY_TEAR_FREE);
+    settings_start();   // the task that makes every change of a setting
     if (lvgl_port_lock(0)) {
         face_view_create(lv_screen_active());   // turns the screen as it was set
         settings_view_create(lv_screen_active());
