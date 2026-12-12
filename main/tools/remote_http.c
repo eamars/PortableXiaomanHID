@@ -946,7 +946,7 @@ static esp_err_t face_post(httpd_req_t *req) {
 static httpd_handle_t server = NULL;
 
 void *remote_http_server(void) {
-    return server;
+    return &server;
 }
 
 
