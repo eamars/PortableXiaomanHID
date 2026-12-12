@@ -132,6 +132,7 @@ static esp_err_t start_setup(void) {
     }
     pop[sizeof(pop) - 1] = '\0';
     setting_up = true;
+    esp_netif_create_default_wifi_ap();   // its access point, only while it is set up
     network_prov_scheme_softap_set_httpd_handle(remote_http_server());   // its pages on the remote control's server
     return network_prov_mgr_start_provisioning(NETWORK_PROV_SECURITY_1, pop, setup_name, NULL);
 }
@@ -141,7 +142,6 @@ esp_err_t wifi_init(void) {
     snprintf(setup_name, sizeof(setup_name), WIFI_SETUP_AP_PREFIX "%s", wifi_unit_number());
     load_on();
     sta_netif = esp_netif_create_default_wifi_sta();
-    esp_netif_create_default_wifi_ap();   // for set-up
     ESP_RETURN_ON_ERROR(esp_netif_set_hostname(sta_netif, wifi_name()), TAG, "hostname");
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();

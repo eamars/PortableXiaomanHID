@@ -10,6 +10,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 
 static const char *TAG = "Power";
 #define AXP2101_ADDRESS 0x34
@@ -106,7 +108,8 @@ bool power_start(i2c_master_bus_handle_t bus) {
     gpio_config(&io);
     read_level();
     ready = true;
-    xTaskCreate(power_task, "power", 3072, NULL, 4, NULL);
+    // Its stack in PSRAM: internal RAM is the scarce one (ADR-009)
+    xTaskCreatePinnedToCoreWithCaps(power_task, "power", 3072, NULL, 4, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "Started");
     return true;
 }

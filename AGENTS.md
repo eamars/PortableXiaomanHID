@@ -8,7 +8,7 @@ The project copies the layout, rules and process of the [Open Weapon Mount Compu
 
 - **Build:** ESP-IDF v6.1.1, as the Open Weapon Mount Computer firmware uses. `idf.py build`. Run it from PowerShell or cmd: ESP-IDF refuses Git Bash (MSys).
 - **Flash over Wi-Fi first** (the owner's direction, ADR-001): `venv\Scripts\python.exe tools/remote/xh.py ota` uploads `build/XiaomanHID.bin` and checks that the unit restarted into it; `xh.py face` uploads her face. USB (`idf.py -p <port> flash`, which writes her face too) is for a new partition table, a unit without Wi-Fi, or one that does not start.
-- **The unit's Wi-Fi network** is the one the Open Weapon Mount Computer's firmware set up on it (the Wi-Fi driver keeps it in NVS). It answers at `xiaoman.local`.
+- **The unit on the network** (ADR-009): with no network stored it waits to be set up by the QR code on its screen, read by Espressif's ESP SoftAP Prov app; the Wi-Fi driver then keeps the network. It answers at `xiaoman-<n>.local`, `<n>` its 7-digit number, shown on its Wi-Fi page; `xh.py find` lists the units, and without `--host` the tools use the one found. Setting up a unit from the flasher to talking: [docs/setting_up_a_unit.md](docs/setting_up_a_unit.md).
   - `sdkconfig` is generated and not tracked. Change `sdkconfig.defaults` (the target) or `sdkconfig.defaults.esp32s3` (everything else), then delete `sdkconfig` and run `idf.py reconfigure`.
   - `main/` is built by a recursive glob: after adding or removing a source file, run `idf.py reconfigure`.
 - **Host tools:** Python from the venv at the repo root (`venv/`, built from `requirements.txt`). Never a second venv.
@@ -37,12 +37,15 @@ Her look comes from her own pictures (`references/xiaoman/`), changed only with 
 | `board/` | Bring-up of the board: panel and touch, the LVGL port, the panel flush; the pins |
 | `common/` | Helpers with no UI: settings in NVS, small data structures |
 | `services/` | Each owns its state and one task, and starts at boot without the UI: Wi-Fi, the power manager, the link to Xiaoman |
-| `ui/core/` | The face's engine: the parts, the springs, the expressions |
-| `ui/views/` | What is on screen: the face, and any page besides it |
+| `ui/core/` | The face's engine: the parts, the springs, the expressions; the settings pages, value editor, confirmation and theme, from the Open Weapon Mount Computer |
+| `ui/views/` | What is on screen: the face; the power button's menu and her settings over it |
+| `skins/` | The Claude and DeepSeek skins' button trims, copied from the Open Weapon Mount Computer |
 | `tools/` | Device tests and diagnostics: the remote control over Wi-Fi |
 | `fonts/` | Generated fonts: the bubble's, by `tools/fonts/make_bubble_font.py` (Node.js; once, `npm install --prefix tools\fonts lv_font_conv`) |
 
-On the computer, `tools/remote/xh.py` drives the unit over Wi-Fi: her commands, the display's numbers (`measure`), the screen as LVGL draws it (`screen`), a recording of her frame by frame into a GIF (`record`, from a script such as `tools/remote/interaction.json`), the log, uploads; what happens to her in words (`events`), as her agent is told; her own agent on or off (`her`), for another agent to drive her. `GET http://xiaoman.local/` lists the unit's own commands.
+On the computer, `tools/remote/xh.py` drives the unit over Wi-Fi: her commands, the display's numbers (`measure`), the screen as LVGL draws it (`screen`), a recording of her frame by frame into a GIF (`record`, from a script such as `tools/remote/interaction.json`), the log, uploads; what happens to her in words (`events`), as her agent is told; her own agent on or off (`her`), for another agent to drive her; the units on the network (`find`). `GET http://xiaoman-<n>.local/` lists the unit's own commands.
+
+Her settings (ADR-009) are described once, in `main/app/settings.c`: the pages on the device (the power button held, then Settings) and the page in a browser (`http://xiaoman-<n>.local/settings`) are both built from that table, and each setting stays stored where its module keeps it. A new setting is a line there. Her pages wear the skin of the girl whose face is on the unit (her pack's `name`).
 
 Our own drivers go in `components/`.
 
@@ -53,7 +56,7 @@ Our own drivers go in `components/`.
 - **Build on the computer:** `powershell harness\build.ps1` (MSVC Build Tools, with ESP-IDF's CMake and Ninja) makes `harness\build\harness.exe`.
 - **Talk to her:** `harness\build\harness.exe chat --settings harness\settings\local.json --data logs\harness\<name> --stats logs\harness\<name>_stats.jsonl`. Type a message, or pipe a file of them; `/status`, `/compact`, `/wait SECONDS` and `/quit` go to the harness. `--quiet SECONDS` and `--budget TOKENS` change those settings for one run, to test compaction.
 - **The engine** in `harness/settings/local.json` is the local one on port 1919 (Anthropic's Messages API). Her character is in `harness/characters/`.
-- **On the unit** (ADR-003) the same core runs as the `her` service (`main/services/her.c`, built through `components/harness/`), with her storage on the `harness` partition at `/h`. Give her settings and character with `venv\Scripts\python.exe tools/remote/xh.py harness-setup --tz <POSIX time zone>` (it puts this computer's address in for the engine; neither goes into the repository). Talk to her at `http://xiaoman.local/chat`, or `xh.py chat "text"`; `xh.py file <path>` reads her files (`claude_chan/conv/000001.jsonl`, ...). Each character keeps her own data folder, named by her character file; `xh.py harness-setup harness/settings/deepseek.json` switches the unit to DeepSeek-chan (and her face must be uploaded with her).
+- **On the unit** (ADR-003) the same core runs as the `her` service (`main/services/her.c`, built through `components/harness/`), with her storage on the `harness` partition at `/h`. Give her settings and character with `venv\Scripts\python.exe tools/remote/xh.py harness-setup --tz <POSIX time zone>` (it puts this computer's address in for the engine; neither goes into the repository). Talk to her at `http://xiaoman-<n>.local/chat`, or `xh.py chat "text"`; `xh.py file <path>` reads her files (`claude_chan/conv/000001.jsonl`, ...). Each character keeps her own data folder, named by her character file; `xh.py harness-setup harness/settings/deepseek.json` switches the unit to DeepSeek-chan (and her face must be uploaded with her).
 - **Her data folder** holds the transcripts (`conv/`, one message per line, exactly as sent: never edit them, or the cache and her thinking no longer match), her memory files (`memories/`) and `state.json`.
 
 ## The board and the agent

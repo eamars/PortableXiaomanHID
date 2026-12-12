@@ -498,7 +498,8 @@ bool her_set_character(const char *name, char *err, size_t err_size) {
         snprintf(err, err_size, "no character %s on her storage", name);
         return false;
     }
-    return her_set_setting("character", f.file, err, err_size);
+    // Her name in the chat follows her character
+    return her_set_setting("name", name, err, err_size) && her_set_setting("character", f.file, err, err_size);
 }
 
 
@@ -639,6 +640,37 @@ bool her_send(const char *text) {
     return true;
 }
 
+// The characters in this repository (harness/characters), in the firmware: each written to her storage when it is not
+// there, so a unit fresh from the flasher can be given her engine in a browser alone (ADR-009). One there already, an
+// upload from harness-setup, is kept
+extern const char claude_chan_start[] asm("_binary_claude_chan_md_start");
+extern const char claude_chan_end[] asm("_binary_claude_chan_md_end");
+extern const char deepseek_chan_start[] asm("_binary_deepseek_chan_md_start");
+extern const char deepseek_chan_end[] asm("_binary_deepseek_chan_md_end");
+
+static void write_builtin_characters(void) {
+    const struct {
+        const char *file, *start, *end;
+    } builtin[] = {
+        {HER_ROOT "/claude_chan.md", claude_chan_start, claude_chan_end},
+        {HER_ROOT "/deepseek_chan.md", deepseek_chan_start, deepseek_chan_end},
+    };
+    for (size_t i = 0; i < sizeof builtin / sizeof builtin[0]; i++) {
+        struct stat st;
+        if (stat(builtin[i].file, &st) == 0) {
+            continue;
+        }
+        FILE *f = fopen(builtin[i].file, "wb");
+        const size_t n = builtin[i].end - builtin[i].start - 1;   // without the NUL EMBED_TXTFILES adds
+        const bool ok = f != NULL && fwrite(builtin[i].start, 1, n, f) == n;
+        if (f != NULL) {
+            fclose(f);
+        }
+        ESP_LOGI(TAG, "%s %s", ok ? "Wrote" : "Could not write", builtin[i].file);
+    }
+}
+
+
 void her_start(void) {
     chat = heap_caps_malloc(CHAT_BYTES, MALLOC_CAP_SPIRAM);
     chat_lock = xSemaphoreCreateMutex();
@@ -681,6 +713,7 @@ void her_start(void) {
         inbox = NULL;
         return;
     }
+    write_builtin_characters();
     // Her stack is in internal RAM: tasks that write to flash can't have theirs in PSRAM
     if (xTaskCreatePinnedToCore(her_task, "her", TASK_STACK, NULL, 3, NULL, 0) != pdPASS) {
         ESP_LOGE(TAG, "Can't start her task");

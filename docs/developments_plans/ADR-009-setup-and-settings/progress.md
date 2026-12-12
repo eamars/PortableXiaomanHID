@@ -1,1 +1,24 @@
 # ADR-009: progress
+
+## 2026-12-12: Names, the settings table, the browser page (steps 1, 5)
+
+- **One number per unit:** 7 digits from the Bluetooth MAC, as the Open Weapon Mount Computer's. The unit answers at `xiaoman-<n>.local` and offers `_xiaoman._tcp`; `xh.py find` lists the units, and without `--host` the tools use the one found.
+- **One table of her settings** (`main/app/settings.c`): each a key, its page, label, a line on what it does, its kind (switch, choice, text, number, action, status), whether it asks first, and how it is read and set. Each stays stored where its module keeps it (see the README, step 3).
+- **`/settings` in a browser:** the same table, grouped by page; careful changes ask first; a refused value says why (a port out of range, a time zone not offered, an unknown key).
+- **On the unit:** her agent off and on, the screen to portrait and back to gravity, the time zone to UTC and back, her character to DeepSeek-chan and back, each through the page's endpoint; `/her` and her `settings.json` agree after each, and the file keeps its other keys.
+
+## 2026-12-12: The power button's menu, her pages on the device (steps 2, 3)
+
+- **The button:** held a second, the chip raises its long-press line; her power service (still the only code talking to the chip) opens the menu: Settings, Restart, Power off, Cancel. Power off cuts the battery's path and shuts the chip down; a press starts it again. A 10 s hold restarts a unit that does not answer, as the chip does by itself.
+- **Her pages:** the Open Weapon Mount Computer's settings pages, value editor, confirmation and theme, copied into `ui/core/` with its button trims (`skins/`). Pages: Her, Wi-Fi, Screen, Unit, built from the table each time they open (her storage is mounted after the pages are made). Her skin follows her pack's `name`: Claude-chan's and DeepSeek-chan's as the Open Weapon Mount Computer's, Xiaoman's the Standard.
+- **A fault found on the way:** turning the screen cleared the whole screen, which would have taken the menu and pages with it; her face now lives on its own object.
+- **On the unit:** screens through `/ui` in portrait and landscape: the menu, the hub, Her, the character list, Unit and Screen in Claude-chan's skin. The button's hold and the power off are not yet proven by a hand.
+
+## 2026-12-12: Wi-Fi set-up by the QR code (step 4), the steps for a new unit (step 6)
+
+- **Set-up:** with no network stored, the unit runs Espressif's SoftAP provisioning (security 1, access point `XIAOMAN_<n>`, a new proof each start, its pages on the remote control's own server), and at that start opens the Set up page: the QR code and one line on what it is for. The page closes by itself once she is on a network. The remote control and her agent start whether or not there is a network.
+- **Wi-Fi page:** status in words, name, address, the QR code while setting up, Wi-Fi on or off (kept), Forget network (asks first; restarts into set-up). The same rows in the browser.
+- **Her characters in the firmware:** `harness/characters/*.md` are built in and written to her storage when missing, so a fresh unit can be given her engine from the browser alone; an uploaded one is kept. Choosing her character now changes her name in the chat too.
+- **Internal RAM:** free at start 84.6 KB, 49.9 KB at the least (86.0 and 47.9 before this ADR): the power task's stack moved to PSRAM, and the set-up's access point is made only while setting up.
+- **On the unit** (firmware c1adfd9f305aeec2, with a network stored): it joins as before; the Set up page's QR code, read back from the unit's own screen in portrait and landscape, decodes to the provisioning app's text with its access point. Not proven: the start with no network and the phone app giving it one (the unit's network would be erased, and the phone is the owner's).
+- **`docs/setting_up_a_unit.md`:** from the flasher to talking, each step with what the unit shows. AGENTS.md now names `xiaoman-<n>.local`, `xh.py find`, the settings table and pages.
