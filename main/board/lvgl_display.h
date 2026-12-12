@@ -23,9 +23,24 @@ typedef struct {
     uint64_t flushed_px;        // pixels sent to the panel
     uint32_t flushed_max_px;    // the most pixels one refresh sent
     uint32_t full_flushes;      // refreshes that sent the whole screen
+    // How soon the screen answers a finger (ADR-010), from the moment the finger came (the touch chip's interrupt)
+    uint32_t touch_reads;       // touches read
+    uint32_t touch_wait_avg_us; // until the screen's task read it
+    uint32_t touch_wait_max_us;
+    uint32_t answers;           // presses followed by a refresh that drew
+    uint32_t answer_avg_us;     // the press to the end of that refresh
+    uint32_t answer_max_us;
+    uint32_t unanswered;        // presses with no refresh that drew within 500 ms
+    uint32_t stretch_max_us;    // the longest the screen's task was kept from its 10 ms heartbeat, beyond it
+    uint32_t long_stretches;    // stretches over 20 ms
 } display_stats_t;
 
 void display_stats_take(display_stats_t *stats);
+
+// An input whose reads are timed (the remote control's finger; the touch screen's is already); under LVGL's lock
+void display_probe_indev(lv_indev_t *indev);
+// A finger came or moved on that input now (safe in an interrupt)
+void display_probe_touched(lv_indev_t *indev);
 
 extern esp_lcd_panel_io_handle_t io_handle;
 

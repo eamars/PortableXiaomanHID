@@ -1,6 +1,6 @@
 # ADR-010: Her face and the pages over it as two planes; one owner of the screen; tasks by how soon they must answer; questions she can ask
 
-**Status: Approved** (2026-12-12), by the owner with the four recommendations (one compositor; fixed priorities; a question as an event; she is told when someone opens her settings). It opens once ADR-009 closes (one ADR open at a time).
+**Status: Open** (2026-12-12), approved by the owner with the four recommendations (one compositor; fixed priorities; a question as an event; she is told when someone opens her settings).
 
 ## What we want
 

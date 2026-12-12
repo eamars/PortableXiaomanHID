@@ -18,6 +18,7 @@ set(ALL_DEPS
     esp_lvgl_port
     nvs_flash
     esp_partition
+    spi_flash
     esp_netif
     esp_event
     esp_wifi

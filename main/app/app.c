@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_netif.h"
+#include "esp_flash.h"
 #include "esp_system.h"
 #include "nvs_flash.h"
 
@@ -73,6 +74,9 @@ void app_main(void) {
     const esp_reset_reason_t why = esp_reset_reason();
     ESP_LOGI(TAG, "XiaomanHID %s (last stop: %s)", esp_app_get_description()->version,
              why < sizeof REASONS / sizeof REASONS[0] ? REASONS[why] : "unknown");
+    uint32_t flash_id = 0;
+    esp_flash_read_id(NULL, &flash_id);
+    ESP_LOGI(TAG, "Flash chip %06lx", (unsigned long) flash_id);   // which can suspend an erase (ADR-010)
 
     // NVS holds the Wi-Fi network the unit was given; it is erased only when it cannot be read at all
     esp_err_t ret = nvs_flash_init();

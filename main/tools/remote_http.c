@@ -53,7 +53,8 @@ RTC_NOINIT_ATTR static uint32_t upload_magic, upload_bytes, upload_total;
 static const char HELP[] =
     "XiaomanHID remote control\n"
     "GET  /status                    the firmware, Wi-Fi, memory and her state\n"
-    "GET  /stats                     what the display did since the previous /stats (refreshes, time, pixels)\n"
+    "GET  /stats                     what the display did since the previous /stats (refreshes, time, pixels; how soon\n"
+    "                                it answered a finger: touch_wait, answer, stretch)\n"
     "GET  /tasks?ms=2000             every task over a window: its share of both cores, priority, core, stack left\n"
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
     "GET  /events?from=N             what happened to her from position N, in words, a line each \"HH:MM:SS what\"\n"
@@ -174,12 +175,17 @@ static esp_err_t stats_get(httpd_req_t *req) {
              "{\"window_ms\":%lu,\"refreshes\":%lu,\"refresh_avg_us\":%lu,\"refresh_max_us\":%lu,"
              "\"render_avg_us\":%lu,\"render_max_us\":%lu,\"flushed_px\":%llu,\"flushed_max_px\":%lu,"
              "\"full_flushes\":%lu,\"screen_px\":%lu,\"flushes\":%lu,\"write_avg_us\":%lu,\"write_max_us\":%lu,"
-             "\"te_wait_avg_us\":%lu,\"te_wait_max_us\":%lu}",
+             "\"te_wait_avg_us\":%lu,\"te_wait_max_us\":%lu,\"touch_reads\":%lu,\"touch_wait_avg_us\":%lu,"
+             "\"touch_wait_max_us\":%lu,\"answers\":%lu,\"answer_avg_us\":%lu,\"answer_max_us\":%lu,\"unanswered\":%lu,"
+             "\"stretch_max_us\":%lu,\"long_stretches\":%lu}",
              (unsigned long) s.window_ms, (unsigned long) s.refreshes, (unsigned long) s.refresh_avg_us,
              (unsigned long) s.refresh_max_us, (unsigned long) s.render_avg_us, (unsigned long) s.render_max_us,
              (unsigned long long) s.flushed_px, (unsigned long) s.flushed_max_px, (unsigned long) s.full_flushes,
              (unsigned long) screen, (unsigned long) t.frames, (unsigned long) t.write_avg_us,
-             (unsigned long) t.write_max_us, (unsigned long) t.te_wait_avg_us, (unsigned long) t.te_wait_max_us);
+             (unsigned long) t.write_max_us, (unsigned long) t.te_wait_avg_us, (unsigned long) t.te_wait_max_us,
+             (unsigned long) s.touch_reads, (unsigned long) s.touch_wait_avg_us, (unsigned long) s.touch_wait_max_us,
+             (unsigned long) s.answers, (unsigned long) s.answer_avg_us, (unsigned long) s.answer_max_us,
+             (unsigned long) s.unanswered, (unsigned long) s.stretch_max_us, (unsigned long) s.long_stretches);
     return reply_json(req, buf);
 }
 
@@ -542,11 +548,29 @@ static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx);
 
 // A finger for the remote control, through LVGL's own touch input as a real one goes: a press at x, y (the screen as
 // it is turned now) held ms, optionally moved to to_x, to_y (a swipe), so a page can be used as a person uses it
+// It wakes the screen's task as the touch chip's interrupt does, every FINGER_REPORT_MS while down and once when
+// lifted, so the probe times it as a real finger (lvgl_display.c)
+#define FINGER_REPORT_MS 10
+
 static struct {
     lv_indev_t *indev;
+    esp_timer_handle_t reports;
     lv_point_t from, to;
     int64_t start_us, end_us;   // pressed from start to end
 } finger;
+
+static void finger_report(void *arg) {
+    (void) arg;
+    const int64_t now = esp_timer_get_time();
+    if (now < finger.start_us) {
+        return;
+    }
+    display_probe_touched(finger.indev);
+    lvgl_port_task_wake(LVGL_PORT_EVENT_TOUCH, finger.indev);
+    if (now >= finger.end_us) {
+        esp_timer_stop(finger.reports);     // lifted: that was its last report
+    }
+}
 
 static void finger_read(lv_indev_t *indev, lv_indev_data_t *data) {
     (void) indev;
@@ -582,12 +606,18 @@ static esp_err_t press_post(httpd_req_t *req) {
     if (finger.indev == NULL) {
         finger.indev = lv_indev_create();
         lv_indev_set_type(finger.indev, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_mode(finger.indev, LV_INDEV_MODE_EVENT);
         lv_indev_set_read_cb(finger.indev, finger_read);
+        display_probe_indev(finger.indev);
+        const esp_timer_create_args_t args = {.callback = finger_report, .name = "finger"};
+        esp_timer_create(&args, &finger.reports);
     }
+    esp_timer_stop(finger.reports);
     finger.from = (lv_point_t) {atoi(x), atoi(y)};
     finger.to = to ? (lv_point_t) {atoi(tx), atoi(ty)} : finger.from;
     finger.start_us = esp_timer_get_time() + 30000;   // released first, so a press starts cleanly
     finger.end_us = finger.start_us + hold * 1000LL;
+    esp_timer_start_periodic(finger.reports, FINGER_REPORT_MS * 1000);
     lvgl_port_unlock();
     vTaskDelay(pdMS_TO_TICKS(hold + 120));            // answered once it is lifted
     return reply(req, "200 OK", "text/plain", "ok\n");

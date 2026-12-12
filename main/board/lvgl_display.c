@@ -7,6 +7,7 @@
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "src/indev/lv_indev_private.h"   // an input's own read (lv_indev_t.read_cb), which the probe wraps
 
 #define TAG "LVGLDisplay"
 
@@ -28,12 +29,42 @@ typedef struct {
     uint64_t flushed_px;
     uint32_t flushed_max_px;
     uint32_t full_flushes;
+    uint32_t touch_reads;
+    uint64_t touch_wait_us_total;
+    uint32_t touch_wait_us_max;
+    uint32_t answers;
+    uint64_t answer_us_total;
+    uint32_t answer_us_max;
+    uint32_t unanswered;
+    uint32_t stretch_us_max;
+    uint32_t long_stretches;
 } stats_acc_t;
 
 static stats_acc_t acc;
 static portMUX_TYPE acc_lock = portMUX_INITIALIZER_UNLOCKED;
 static int64_t refresh_start_us, render_start_us;
 static uint32_t refresh_px;
+
+// ---- How soon the screen answers a finger (ADR-010) -----------------------------------------------------------
+// A touch is timed from the moment the finger came (the touch chip's interrupt, or the remote control's finger): how
+// long it waited before the screen's task read it, and, for a press, until the end of the first refresh after that
+// read which drew something (on a page, the pressed button; on her face, whatever drew next). A heartbeat on the
+// screen's task every HEARTBEAT_MS says how long it went without being free to read a touch.
+#define HEARTBEAT_MS 10
+#define LONG_STRETCH_US 20000
+#define ANSWER_LIMIT_US 500000      // no refresh drew by then: unanswered
+
+typedef struct {
+    lv_indev_t *indev;
+    lv_indev_read_cb_t read;
+    volatile int64_t touched_us;    // a finger came or moved, not yet read
+    bool pressed;
+} probe_input_t;
+
+static probe_input_t probes[2];
+static int64_t answer_from_us, answer_read_us;  // a press read, waiting for a refresh that draws
+static bool answer_in_refresh;                  // the refresh running started after that read
+static int64_t beat_us;
 
 
 static void stats_event_cb(lv_event_t *e) {
@@ -44,6 +75,14 @@ static void stats_event_cb(lv_event_t *e) {
         case LV_EVENT_REFR_START:
             refresh_start_us = now;
             refresh_px = 0;
+            answer_in_refresh = answer_from_us != 0 && now >= answer_read_us;
+            if (answer_from_us != 0 && now - answer_from_us > ANSWER_LIMIT_US) {
+                portENTER_CRITICAL(&acc_lock);
+                acc.unanswered++;
+                portEXIT_CRITICAL(&acc_lock);
+                answer_from_us = 0;
+                answer_in_refresh = false;
+            }
             break;
         case LV_EVENT_RENDER_START:
             render_start_us = now;
@@ -63,7 +102,18 @@ static void stats_event_cb(lv_event_t *e) {
         case LV_EVENT_REFR_READY: {
             if (refresh_px == 0) break;     // a refresh with nothing to redraw
             uint32_t us = (uint32_t) (now - refresh_start_us);
+            const bool answered = answer_in_refresh;
+            const uint32_t answer_us = (uint32_t) (now - answer_from_us);
+            if (answered) {
+                answer_from_us = 0;
+                answer_in_refresh = false;
+            }
             portENTER_CRITICAL(&acc_lock);
+            if (answered) {
+                acc.answers++;
+                acc.answer_us_total += answer_us;
+                if (answer_us > acc.answer_us_max) acc.answer_us_max = answer_us;
+            }
             acc.refreshes++;
             acc.refresh_us_total += us;
             if (us > acc.refresh_us_max) acc.refresh_us_max = us;
@@ -76,6 +126,84 @@ static void stats_event_cb(lv_event_t *e) {
         default:
             break;
     }
+}
+
+
+static void probe_read(lv_indev_t *indev, lv_indev_data_t *data) {
+    probe_input_t *p = NULL;
+    for (int i = 0; i < 2; i++) {
+        if (probes[i].indev == indev) {
+            p = &probes[i];
+        }
+    }
+    if (p == NULL) {
+        return;
+    }
+    p->read(indev, data);
+    const int64_t touched = p->touched_us;
+    if (touched == 0) {
+        p->pressed = data->state == LV_INDEV_STATE_PRESSED;
+        return;
+    }
+    p->touched_us = 0;
+    const int64_t now = esp_timer_get_time();
+    const uint32_t wait = (uint32_t) (now - touched);
+    const bool pressed = data->state == LV_INDEV_STATE_PRESSED;
+    if (pressed && !p->pressed) {
+        answer_from_us = touched;
+        answer_read_us = now;
+    }
+    p->pressed = pressed;
+    portENTER_CRITICAL(&acc_lock);
+    acc.touch_reads++;
+    acc.touch_wait_us_total += wait;
+    if (wait > acc.touch_wait_us_max) acc.touch_wait_us_max = wait;
+    portEXIT_CRITICAL(&acc_lock);
+}
+
+
+void display_probe_indev(lv_indev_t *indev) {
+    for (int i = 0; i < 2; i++) {
+        if (probes[i].indev == NULL) {
+            probes[i] = (probe_input_t) {.indev = indev, .read = indev->read_cb};
+            lv_indev_set_read_cb(indev, probe_read);
+            return;
+        }
+    }
+}
+
+
+void IRAM_ATTR display_probe_touched(lv_indev_t *indev) {
+    for (int i = 0; i < 2; i++) {
+        if (probes[i].indev == indev && probes[i].touched_us == 0) {
+            probes[i].touched_us = esp_timer_get_time();
+        }
+    }
+}
+
+
+static void heartbeat_cb(lv_timer_t *t) {
+    (void) t;
+    const int64_t now = esp_timer_get_time();
+    if (beat_us != 0) {
+        const int64_t late = now - beat_us - HEARTBEAT_MS * 1000;
+        const uint32_t stretch = late > 0 ? (uint32_t) late : 0;
+        portENTER_CRITICAL(&acc_lock);
+        if (stretch > acc.stretch_us_max) acc.stretch_us_max = stretch;
+        if (stretch > LONG_STRETCH_US) acc.long_stretches++;
+        portEXIT_CRITICAL(&acc_lock);
+    }
+    beat_us = now;
+}
+
+
+static lv_indev_t *touch_indev;
+
+// The touch chip's interrupt, as esp_lvgl_port's own (it wakes the screen's task to read it), timed
+static void IRAM_ATTR touch_interrupt(esp_lcd_touch_handle_t tp) {
+    (void) tp;
+    display_probe_touched(touch_indev);
+    lvgl_port_task_wake(LVGL_PORT_EVENT_TOUCH, touch_indev);
 }
 
 
@@ -96,6 +224,15 @@ void display_stats_take(display_stats_t *stats) {
         .flushed_px = a.flushed_px,
         .flushed_max_px = a.flushed_max_px,
         .full_flushes = a.full_flushes,
+        .touch_reads = a.touch_reads,
+        .touch_wait_avg_us = a.touch_reads ? (uint32_t) (a.touch_wait_us_total / a.touch_reads) : 0,
+        .touch_wait_max_us = a.touch_wait_us_max,
+        .answers = a.answers,
+        .answer_avg_us = a.answers ? (uint32_t) (a.answer_us_total / a.answers) : 0,
+        .answer_max_us = a.answer_us_max,
+        .unanswered = a.unanswered,
+        .stretch_max_us = a.stretch_us_max,
+        .long_stretches = a.long_stretches,
     };
 }
 
@@ -122,7 +259,13 @@ esp_err_t lvgl_display_init(i2c_master_bus_handle_t tp_i2c_handle, lv_display_t 
     ESP_RETURN_ON_FALSE(d != NULL, ESP_ERR_NO_MEM, TAG, "display buffers");
 
     const lvgl_port_touch_cfg_t touch_cfg = {.disp = d, .handle = touch_handle};
-    lvgl_port_add_touch(&touch_cfg);
+    touch_indev = lvgl_port_add_touch(&touch_cfg);
+    if (touch_indev != NULL && lvgl_port_lock(0)) {
+        display_probe_indev(touch_indev);
+        esp_lcd_touch_register_interrupt_callback(touch_handle, touch_interrupt);
+        lv_timer_create(heartbeat_cb, HEARTBEAT_MS, NULL);
+        lvgl_port_unlock();
+    }
 
     *disp = d;
     ESP_LOGI(TAG, "Display ready");
