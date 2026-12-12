@@ -1,6 +1,6 @@
 # ADR-011: Her engine anywhere, and the settings a user is missing
 
-**Status: Open** (2026-12-12), approved by the owner with the four recommendations (her key in NVS; Anthropic's and DeepSeek's engines checked with the owner's keys; the remote control's password left out; a conversation her engine keeps declining starts again by itself). From ADR-010's audit of what is fixed that a user should be able to set (its `progress.md`).
+**Status: Built** (2026-12-12), closed by the owner after its checks (`progress.md`): her engine reached by URL over HTTPS with a key per engine; Anthropic's (Haiku 5.5, Sonnet 5.5) and DeepSeek's engines on the unit; a switch from the local engine to Anthropic's summed up by the local one; every failure of summing up through a stand-in engine on the computer and the unit, a restart part way included; real refusals declined and not kept; an answer when her engine gives none; her window, quiet time, thinking effort, brightness, time zone and time server set. Found on the way and changed from what this page first said: her `[device]` lines go as user messages on every engine. Covered by the stand-in only: a switch with the old engine turned off. Approved by the owner with the four recommendations (her key in NVS; Anthropic's and DeepSeek's engines checked with the owner's keys; the remote control's password left out; a conversation her engine keeps declining starts again by itself). From ADR-010's audit of what is fixed that a user should be able to set (its `progress.md`).
 
 ## What we want
 
