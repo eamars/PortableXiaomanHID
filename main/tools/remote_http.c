@@ -12,6 +12,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_spi_flash_counters.h"
 #include "firmware.h"
 #include "esp_partition.h"
 #include "esp_system.h"
@@ -54,7 +55,7 @@ static const char HELP[] =
     "XiaomanHID remote control\n"
     "GET  /status                    the firmware, Wi-Fi, memory and her state\n"
     "GET  /stats                     what the display did since the previous /stats (refreshes, time, pixels; how soon\n"
-    "                                it answered a finger: touch_wait, answer, stretch)\n"
+    "                                it answered a finger: touch_wait, answer, stretch; flash erased and written)\n"
     "GET  /tasks?ms=2000             every task over a window: its share of both cores, priority, core, stack left\n"
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
     "GET  /events?from=N             what happened to her from position N, in words, a line each \"HH:MM:SS what\"\n"
@@ -169,6 +170,8 @@ static esp_err_t stats_get(httpd_req_t *req) {
     display_stats_take(&s);
     display_flush_timing_t t;
     display_flush_take_timing(&t);
+    const esp_flash_counters_t f = *esp_flash_get_counters();     // what was written to flash, and how long it held
+    esp_flash_reset_counters();
     const uint32_t screen = DISP_H_RES_PIXEL * DISP_V_RES_PIXEL;
     char buf[REPLY_SIZE];
     snprintf(buf, sizeof(buf),
@@ -177,7 +180,8 @@ static esp_err_t stats_get(httpd_req_t *req) {
              "\"full_flushes\":%lu,\"screen_px\":%lu,\"flushes\":%lu,\"write_avg_us\":%lu,\"write_max_us\":%lu,"
              "\"te_wait_avg_us\":%lu,\"te_wait_max_us\":%lu,\"touch_reads\":%lu,\"touch_wait_avg_us\":%lu,"
              "\"touch_wait_max_us\":%lu,\"answers\":%lu,\"answer_avg_us\":%lu,\"answer_max_us\":%lu,\"unanswered\":%lu,"
-             "\"stretch_max_us\":%lu,\"long_stretches\":%lu}",
+             "\"stretch_max_us\":%lu,\"long_stretches\":%lu,\"flash_erases\":%lu,\"flash_erase_us\":%lu,"
+             "\"flash_writes\":%lu,\"flash_write_bytes\":%lu,\"flash_write_us\":%lu}",
              (unsigned long) s.window_ms, (unsigned long) s.refreshes, (unsigned long) s.refresh_avg_us,
              (unsigned long) s.refresh_max_us, (unsigned long) s.render_avg_us, (unsigned long) s.render_max_us,
              (unsigned long long) s.flushed_px, (unsigned long) s.flushed_max_px, (unsigned long) s.full_flushes,
@@ -185,7 +189,9 @@ static esp_err_t stats_get(httpd_req_t *req) {
              (unsigned long) t.write_max_us, (unsigned long) t.te_wait_avg_us, (unsigned long) t.te_wait_max_us,
              (unsigned long) s.touch_reads, (unsigned long) s.touch_wait_avg_us, (unsigned long) s.touch_wait_max_us,
              (unsigned long) s.answers, (unsigned long) s.answer_avg_us, (unsigned long) s.answer_max_us,
-             (unsigned long) s.unanswered, (unsigned long) s.stretch_max_us, (unsigned long) s.long_stretches);
+             (unsigned long) s.unanswered, (unsigned long) s.stretch_max_us, (unsigned long) s.long_stretches,
+             (unsigned long) f.erase.count, (unsigned long) f.erase.time, (unsigned long) f.write.count,
+             (unsigned long) f.write.bytes, (unsigned long) f.write.time);
     return reply_json(req, buf);
 }
 
