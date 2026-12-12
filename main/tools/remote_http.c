@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "app_cfg.h"
 #include "esp_app_desc.h"
@@ -103,6 +104,7 @@ static const char HELP[] =
     "GET  /chat/log?from=N           the chat from position N (headers X-Chat-Next, X-Busy)\n"
     "GET  /file?path=settings.json   a file of her storage (/h): her settings, data/conv/000001.jsonl, ...\n"
     "PUT  /file?path=settings.json   the body replaces that file (up to 2 MB; its folders are made)\n"
+    "DELETE /file?path=...           removes that file\n"
     "GET  /files                     every file of her storage, with its size, as JSON\n";
 
 
@@ -920,6 +922,22 @@ static esp_err_t file_sink(void *ctx, const void *data, size_t len) {
 }
 
 
+static esp_err_t file_delete(httpd_req_t *req) {
+    char path[128];
+    if (!her_path(req, path, sizeof(path))) {
+        return reply(req, "400 Bad Request", "text/plain", "path=a file under her storage\n");
+    }
+    plat_writing(true);     // a restart waits for it (ADR-010)
+    const bool ok = unlink(path) == 0;
+    plat_writing(false);
+    if (!ok) {
+        return reply(req, "404 Not Found", "text/plain", "no such file\n");
+    }
+    ESP_LOGI(TAG, "File deleted: %s", path);
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
 static esp_err_t file_put(httpd_req_t *req) {
     char path[128], tmp[136];
     if (!her_path(req, path, sizeof(path)) || req->content_len > FILE_PUT_MAX) {
@@ -1137,6 +1155,7 @@ esp_err_t remote_http_start(void) {
         {.uri = "/file", .method = HTTP_GET, .handler = file_get},
         {.uri = "/files", .method = HTTP_GET, .handler = files_get},
         {.uri = "/file", .method = HTTP_PUT, .handler = file_put},
+        {.uri = "/file", .method = HTTP_DELETE, .handler = file_delete},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "%s", uris[i].uri);
