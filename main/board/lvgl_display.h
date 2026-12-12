@@ -33,6 +33,9 @@ typedef struct {
     uint32_t unanswered;        // presses with no refresh that drew within 500 ms
     uint32_t stretch_max_us;    // the longest the screen's task was kept from its 10 ms heartbeat, beyond it
     uint32_t long_stretches;    // stretches over 20 ms
+    uint32_t flush_calls;       // LVGL's flush callbacks (a refresh sends its areas in pieces of the draw buffer)
+    uint32_t flush_call_us;     // in all of them, together
+    uint32_t flush_wait_us;     // LVGL waiting for a piece to be sent before it reuses its buffer, together
 } display_stats_t;
 
 void display_stats_take(display_stats_t *stats);

@@ -76,6 +76,8 @@ The other way, a plane drawn by its own task into its own buffer and merged at t
 
 ### 3. No long stretch on the screen's task
 
+*Changed with the owner (2026-12-12, from the measures in `progress.md`): her composing came down to 20 ms at most once flash stopped stalling the screen, and splitting it would save about 10 ms. A full-screen change was the long stretch, and its time went to drawing and sending taking turns, not to a busy core (both cores mostly idle). Step 5 became: the flush on its own task, so LVGL draws the next piece while the panel takes the last; a page change at most about 30 ms. The text below is the plan as first written.*
+
 - Her composing is split between two workers, one pinned to each core (LVGL's draw units, or two of our own at their priority): a changed area is shared between them. The screen's task only decides what changed.
 - A refresh is kept short enough that a tap is read within one panel frame (17 ms): a large change is drawn over several refreshes, not in one.
 - **The measure:** the time from a touch to the panel showing its answer, logged by the unit (new: a probe on the touch read and the flush that follows it), and the screen's longest stretch without reading input.

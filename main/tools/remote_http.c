@@ -187,7 +187,8 @@ static esp_err_t stats_get(httpd_req_t *req) {
              "\"te_wait_avg_us\":%lu,\"te_wait_max_us\":%lu,\"touch_reads\":%lu,\"touch_wait_avg_us\":%lu,"
              "\"touch_wait_max_us\":%lu,\"answers\":%lu,\"answer_avg_us\":%lu,\"answer_max_us\":%lu,\"unanswered\":%lu,"
              "\"stretch_max_us\":%lu,\"long_stretches\":%lu,\"flash_erases\":%lu,\"flash_erase_us\":%lu,"
-             "\"flash_writes\":%lu,\"flash_write_bytes\":%lu,\"flash_write_us\":%lu}",
+             "\"flash_writes\":%lu,\"flash_write_bytes\":%lu,\"flash_write_us\":%lu,\"flush_calls\":%lu,"
+             "\"flush_call_us\":%lu,\"flush_wait_us\":%lu}",
              (unsigned long) s.window_ms, (unsigned long) s.refreshes, (unsigned long) s.refresh_avg_us,
              (unsigned long) s.refresh_max_us, (unsigned long) s.render_avg_us, (unsigned long) s.render_max_us,
              (unsigned long long) s.flushed_px, (unsigned long) s.flushed_max_px, (unsigned long) s.full_flushes,
@@ -197,7 +198,8 @@ static esp_err_t stats_get(httpd_req_t *req) {
              (unsigned long) s.answers, (unsigned long) s.answer_avg_us, (unsigned long) s.answer_max_us,
              (unsigned long) s.unanswered, (unsigned long) s.stretch_max_us, (unsigned long) s.long_stretches,
              (unsigned long) f.erase.count, (unsigned long) f.erase.time, (unsigned long) f.write.count,
-             (unsigned long) f.write.bytes, (unsigned long) f.write.time);
+             (unsigned long) f.write.bytes, (unsigned long) f.write.time, (unsigned long) s.flush_calls,
+             (unsigned long) s.flush_call_us, (unsigned long) s.flush_wait_us);
     return reply_json(req, buf);
 }
 

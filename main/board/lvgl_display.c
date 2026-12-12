@@ -38,11 +38,14 @@ typedef struct {
     uint32_t unanswered;
     uint32_t stretch_us_max;
     uint32_t long_stretches;
+    uint64_t flush_call_us;         // inside the flush callback (copies into the staging buffers, queuing the bus)
+    uint64_t flush_wait_us;         // LVGL waiting for a flush to end before it reuses its buffer
+    uint32_t flush_calls;
 } stats_acc_t;
 
 static stats_acc_t acc;
 static portMUX_TYPE acc_lock = portMUX_INITIALIZER_UNLOCKED;
-static int64_t refresh_start_us, render_start_us;
+static int64_t refresh_start_us, render_start_us, flush_call_start_us, flush_wait_start_us;
 static uint32_t refresh_px;
 
 // ---- How soon the screen answers a finger (ADR-010) -----------------------------------------------------------
@@ -98,6 +101,21 @@ static void stats_event_cb(lv_event_t *e) {
         }
         case LV_EVENT_FLUSH_START:
             if (area != NULL) refresh_px += (uint32_t) lv_area_get_size(area);
+            flush_call_start_us = now;
+            break;
+        case LV_EVENT_FLUSH_FINISH:
+            portENTER_CRITICAL(&acc_lock);
+            acc.flush_call_us += (uint64_t) (now - flush_call_start_us);
+            acc.flush_calls++;
+            portEXIT_CRITICAL(&acc_lock);
+            break;
+        case LV_EVENT_FLUSH_WAIT_START:
+            flush_wait_start_us = now;
+            break;
+        case LV_EVENT_FLUSH_WAIT_FINISH:
+            portENTER_CRITICAL(&acc_lock);
+            acc.flush_wait_us += (uint64_t) (now - flush_wait_start_us);
+            portEXIT_CRITICAL(&acc_lock);
             break;
         case LV_EVENT_REFR_READY: {
             if (refresh_px == 0) break;     // a refresh with nothing to redraw
@@ -233,6 +251,9 @@ void display_stats_take(display_stats_t *stats) {
         .unanswered = a.unanswered,
         .stretch_max_us = a.stretch_us_max,
         .long_stretches = a.long_stretches,
+        .flush_calls = a.flush_calls,
+        .flush_call_us = (uint32_t) a.flush_call_us,
+        .flush_wait_us = (uint32_t) a.flush_wait_us,
     };
 }
 

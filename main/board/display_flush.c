@@ -13,6 +13,9 @@
 #include "hal/gpio_ll.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "src/display/lv_display_private.h"   // flushing: whether a piece is still being sent
 
 #include <inttypes.h>
 #include <stdbool.h>
@@ -88,6 +91,7 @@ typedef struct {
 } display_flush_timing_acc_t;
 
 static display_flush_ctx_t display_flush_ctx;
+static SemaphoreHandle_t flush_done;    // given when a piece has left the bus (the flush on its own task, below)
 
 // Anti-tearing (ADR-002): each write starts where the panel's scan cannot cross it. Off (ADR-010 step 2, RAM only,
 // for the owner's trial): writes start at once, for more frames a second and a possible tear line
@@ -284,6 +288,9 @@ static bool IRAM_ATTR display_flush_trans_done_cb(esp_lcd_panel_io_handle_t pane
         }
 
         lv_display_flush_ready(disp);
+        BaseType_t woken = pdFALSE;
+        xSemaphoreGiveFromISR(flush_done, &woken);
+        return woken == pdTRUE;
     }
 
     return false;
@@ -500,7 +507,50 @@ static esp_err_t display_flush_te_init() {
 }
 
 
+// ---- The flush on its own task (ADR-010): LVGL hands it a piece of its draw buffer and goes on drawing the next
+// piece into its other buffer while this one is copied and sent; before it reuses a buffer it waits, blocked, for the
+// panel to have it (display_flush_wait_cb). It ran on the screen's task before, and drawing and sending took turns ----
+
+#define FLUSH_TASK_STACK 3072    // about 1.3 KB used (measured with /tasks)
+#define FLUSH_TASK_CORE 0       // the core the screen's task is not on
+#define FLUSH_TASK_PRIO 4       // with the screen and its drawing tasks (app_cfg.h, PRIO_SCREEN)
+
+typedef struct {
+    lv_display_t *disp;
+    lv_area_t area;
+    uint8_t *px_map;
+} flush_job_t;
+
+static QueueHandle_t flush_jobs;
+
+
+static void display_flush_job(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
+
+static void flush_task(void *arg) {
+    (void) arg;
+    flush_job_t job;
+    for (;;) {
+        if (xQueueReceive(flush_jobs, &job, portMAX_DELAY) == pdTRUE) {
+            display_flush_job(job.disp, &job.area, job.px_map);
+        }
+    }
+}
+
+
 static void display_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+    const flush_job_t job = {.disp = disp, .area = *area, .px_map = px_map};
+    xQueueSend(flush_jobs, &job, portMAX_DELAY);     // empty: LVGL waits for each piece before it sends the next
+}
+
+
+static void display_flush_wait_cb(lv_display_t *disp) {
+    while (disp->flushing) {
+        xSemaphoreTake(flush_done, pdMS_TO_TICKS(5));
+    }
+}
+
+
+static void display_flush_job(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
     const uint16_t *src = (const uint16_t *) px_map;
     const lv_display_rotation_t rotation = lv_display_get_rotation(disp);
 
@@ -610,6 +660,7 @@ static void display_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
 
         if (frame_done) {
             lv_display_flush_ready(disp);
+            xSemaphoreGive(flush_done);
         }
     }
 }
@@ -659,7 +710,16 @@ lv_display_t *display_flush_create(esp_lcd_panel_io_handle_t io_handle,
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(disp, draw_buf[0], draw_buf[1], DISPLAY_FLUSH_DRAW_BUF_BYTES,
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
+    flush_jobs = xQueueCreate(1, sizeof(flush_job_t));
+    flush_done = xSemaphoreCreateBinary();
+    if (flush_jobs == NULL || flush_done == NULL ||
+        xTaskCreatePinnedToCore(flush_task, "flush", FLUSH_TASK_STACK, NULL, FLUSH_TASK_PRIO, NULL, FLUSH_TASK_CORE) !=
+            pdPASS) {
+        ESP_LOGE(TAG, "Failed to start the flush task");
+        goto err;
+    }
     lv_display_set_flush_cb(disp, display_flush_cb);
+    lv_display_set_flush_wait_cb(disp, display_flush_wait_cb);
 
     if (lv_display_add_event_cb(disp, display_flush_event_cb, LV_EVENT_INVALIDATE_AREA, NULL) == NULL ||
         lv_display_add_event_cb(disp, display_flush_event_cb, LV_EVENT_REFR_REQUEST, NULL) == NULL) {
