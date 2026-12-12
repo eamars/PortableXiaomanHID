@@ -5,7 +5,7 @@
 
 #include "app_cfg.h"
 #include "esp_heap_caps.h"
-#include "face_view.h"
+#include "planes.h"
 #include "settings.h"
 #include "settings_ui.h"
 #include "ui_theme.h"
@@ -314,8 +314,6 @@ void settings_view_show(bool show) {
         build_rows();
         lv_obj_move_foreground(root);
     }
-    if (show == lv_obj_is_hidden(root)) {
-        face_view_cover(show);
-    }
+    planes_cover_screen(PLANE_SETTINGS, show);     // over all of her face: she composes nothing under it
     lv_obj_set_hidden(root, !show);
 }

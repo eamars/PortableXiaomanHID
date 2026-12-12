@@ -16,6 +16,7 @@
 #include "bsp.h"
 #include "lvgl_display.h"
 #include "nvs.h"
+#include "planes.h"
 #include "screen.h"
 
 #define TAG "FaceView"
@@ -148,11 +149,6 @@ static lv_image_dsc_t layers_dsc;
 // (across, m/s² without gravity; hang: gravity's share across), whether she sleeps, the last touch, the turn
 static volatile float motion_ax, motion_hang;
 static volatile bool asleep;
-// Pages over her face (the power button's menu, her settings): while one covers her, nobody sees her, so she draws
-// nothing: her clock stops, composing her and asking LVGL to redraw her do nothing (whoever asks: her clock, her agent,
-// a turn of the screen), and a move goes straight to its end. Her state keeps up; she is drawn whole when the last goes
-static int covers;
-static bool uncovered;
 static volatile uint32_t last_touch_ms;
 static volatile int rotation_deg;
 
@@ -377,9 +373,12 @@ static void load_animation(void) {
 
 
 // Compose what changed and have LVGL redraw it
+// What is over her (planes.h) is not composed, nor redrawn: it is composed when it is uncovered
+#define DONE_MAX 16
+
 static void layers_show(bool all) {
-    if (fv.moving || covers > 0) {
-        return;                             // the move draws itself; covered, she is drawn whole once uncovered
+    if (fv.moving) {
+        return;                             // the move draws itself
     }
     const expression_t *e = fv.shown;
     const char *lid = fv.blink_step < fv.blink_steps ? fv.blink_seq[fv.blink_step].lid : NULL;
@@ -403,11 +402,50 @@ static void layers_show(bool all) {
         .iris_dx = {fv.iris_off[0][0], fv.iris_off[1][0]}, .iris_dy = {fv.iris_off[0][1], fv.iris_off[1][1]},
         .dip_down = lid ? anim.dip_down : 0, .dip_in = lid ? anim.dip_in : 0,   // under her lids, back when they open
     };
-    lv_area_t d;
-    face_layers_show(&st, all, &d);
-    if (d.x2 >= d.x1 && d.y2 >= d.y1) {
-        lv_obj_invalidate_area(fv.base, &d);
+    lv_area_t skip[PLANE_COUNT], done[DONE_MAX];
+    const int n = face_layers_show(&st, all, skip, planes_covered(skip), done, DONE_MAX);
+    for (int i = 0; i < n; i++) {
+        lv_obj_invalidate_area(fv.base, &done[i]);
     }
+}
+
+
+// A plane over her has gone from an area: she is composed there, at the next pass of the screen's task, when what
+// replaces it (a page after the menu) covers what it covers
+static lv_area_t to_reveal = {0, 0, -1, -1};
+
+static void reveal(void *arg) {
+    (void) arg;
+    const lv_area_t area = to_reveal;
+    to_reveal = (lv_area_t) {0, 0, -1, -1};
+    if (!fv.ready || fv.moving) {
+        return;                             // the move composes her whole when it ends
+    }
+    lv_area_t skip[PLANE_COUNT], done[DONE_MAX];
+    const int n = face_layers_reveal(&area, skip, planes_covered(skip), done, DONE_MAX);
+    for (int i = 0; i < n; i++) {
+        lv_obj_invalidate_area(fv.base, &done[i]);
+    }
+}
+
+static void uncovered(const lv_area_t *area) {
+    const bool scheduled = to_reveal.x2 >= to_reveal.x1;
+    if (scheduled) {
+        to_reveal = (lv_area_t) {LV_MIN(to_reveal.x1, area->x1), LV_MIN(to_reveal.y1, area->y1),
+                                 LV_MAX(to_reveal.x2, area->x2), LV_MAX(to_reveal.y2, area->y2)};
+    } else {
+        to_reveal = *area;
+        lv_async_call(reveal, NULL);
+    }
+}
+
+
+// Her bubble covers her but for its rounded corners
+static void bubble_covers(bool shown) {
+    const orientation_t *o = fv.orient;
+    const lv_area_t inner = {o->bubble_x + 6, o->bubble_y + 6, o->bubble_x + o->bubble_w - 7,
+                             o->bubble_y + o->bubble_h - 7};
+    planes_cover(PLANE_BUBBLE, shown ? &inner : NULL);
 }
 
 
@@ -606,9 +644,6 @@ static void set_layout(const layout_t *layout) {
     lv_obj_set_hidden(fv.base, false);
     lv_obj_set_hidden(fv.move, true);
     layers_show(true);
-    if (covers == 0) {
-        lv_obj_invalidate(fv.base);
-    }
 }
 
 
@@ -616,6 +651,7 @@ static void start_typing(void) {
     lv_label_set_text(fv.label, "");
     lv_obj_set_y(fv.label, 0);
     lv_obj_set_hidden(fv.bubble, false);
+    bubble_covers(true);
     fv.bubble_shown = true;
     fv.typing = true;
     fv.next_char_ms = lv_tick_get();
@@ -638,7 +674,7 @@ static void start_move(const layout_t *to) {
     }
     fv.move_from = fv.layout;
     fv.move_to = to;
-    if (covers > 0) {
+    if (planes_cover_all()) {
         move_done(NULL);                    // nobody sees it: straight to where it ends
         return;
     }
@@ -650,6 +686,7 @@ static void start_move(const layout_t *to) {
     fv.moving = true;
     lv_obj_set_hidden(fv.base, true);
     lv_obj_set_hidden(fv.bubble, true);
+    bubble_covers(false);
     fv.bubble_shown = false;
     lv_obj_set_hidden(fv.move, false);
     move_exec(NULL, 0);
@@ -696,6 +733,9 @@ static void say(const char *text) {
 
 
 static void speech_tick(uint32_t now) {
+    if (planes_cover_all()) {
+        return;                             // what she says waits for the page over her to go
+    }
     if (fv.typing) {
         if ((int32_t) (now - fv.next_char_ms) >= 0) {
             const size_t start = fv.typed;
@@ -729,6 +769,7 @@ static void speech_tick(uint32_t now) {
             fv.emotion_until = now + EMOTION_MS;
         }
         lv_obj_set_hidden(fv.bubble, true);
+        bubble_covers(false);
         free(fv.text);
         fv.text = NULL;
         start_move(fv.orient->face);
@@ -1005,12 +1046,12 @@ static void tick_cb(lv_timer_t *t) {
     if (fv.taps.n > 0 && now - fv.taps.last >= TAPS_GAP_MS) {
         tell_taps();
     }
-    if (!fv.ready || asleep || covers > 0) {
+    if (!fv.ready || asleep) {
         return;
     }
-    if (uncovered) {
-        uncovered = false;
-        layers_show(true);
+    if (fv.moving && planes_cover_all()) {
+        lv_anim_delete(&fv.move_anim, move_exec);   // covered part way: the move ends now
+        move_done(NULL);
     }
 
     if (fv.react_until != 0 && (int32_t) (now - fv.react_until) >= 0) {
@@ -1177,6 +1218,7 @@ static void build(lv_obj_t *screen, int deg) {
     lv_obj_add_event_cb(fv.bubble, bubble_draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
     lv_obj_add_event_cb(fv.bubble, bubble_draw_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
     lv_obj_set_hidden(fv.bubble, true);
+    planes_cover(PLANE_BUBBLE, NULL);
     // The text's box holds whole lines and clips the text that has scrolled out of it
     const lv_font_t *font = &font_bubble_20;
     const int32_t line_h = lv_font_get_line_height(font);
@@ -1212,6 +1254,7 @@ void face_view_create(lv_obj_t *screen) {
     lv_obj_remove_style_all(host);
     lv_obj_set_size(host, lv_pct(100), lv_pct(100));
     lv_obj_set_clickable(host, true);   // her touches
+    planes_on_uncover(uncovered);
     build(host, load_rotation());
 }
 
@@ -1312,16 +1355,6 @@ static void do_sleep(void *arg) {
 
 void face_view_sleep(bool sleep) {
     screen_run(do_sleep, &sleep, sizeof sleep);
-}
-
-
-void face_view_cover(bool cover) {
-    covers = cover ? covers + 1 : covers > 0 ? covers - 1 : 0;
-    uncovered = covers == 0;
-    if (covers > 0 && fv.moving) {
-        lv_anim_delete(&fv.move_anim, move_exec);   // covered part way: the move ends now
-        move_done(NULL);
-    }
 }
 
 

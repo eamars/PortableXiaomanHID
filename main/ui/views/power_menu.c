@@ -3,7 +3,7 @@
 #include "display_shape.h"
 #include "esp_log.h"
 #include "esp_system.h"
-#include "face_view.h"
+#include "planes.h"
 #include "power.h"
 #include "settings_view.h"
 #include "ui_theme.h"
@@ -98,9 +98,7 @@ void power_menu_show(bool show) {
         layout();
         lv_obj_move_foreground(menu);
     }
-    if (show == lv_obj_is_hidden(menu)) {
-        face_view_cover(show);
-    }
+    planes_cover_screen(PLANE_MENU, show);     // over all of her face: she composes nothing under it
     lv_obj_set_hidden(menu, !show);
 }
 

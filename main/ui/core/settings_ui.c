@@ -149,7 +149,9 @@ static void update_status(void) {
     char text[40];
     settings_ui_format_status(text, sizeof(text));
     for (int i = 0; i < page_count; i++) {
-        lv_label_set_text(pages[i]->status, text);
+        if (strcmp(lv_label_get_text(pages[i]->status), text) != 0) {
+            lv_label_set_text(pages[i]->status, text);     // only when it changed: each set redraws it
+        }
     }
 }
 

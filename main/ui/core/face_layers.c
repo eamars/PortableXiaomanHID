@@ -36,6 +36,7 @@ static struct {
     item_t shown[ITEMS_MAX];
     int shown_count;
     bool composed;
+    lv_area_t stale;                // where the frame was left behind because a plane covered it (x2 < x1: nowhere)
     uint32_t frames, us_sum, us_max, area_sum;
 } fl;
 
@@ -56,6 +57,7 @@ bool face_layers_open(const char *layout, uint16_t *frame, int32_t w, int32_t h)
     fl.h = h;
     fl.composed = false;
     fl.shown_count = 0;
+    fl.stale = (lv_area_t) {0, 0, -1, -1};
     const face_image_t *meta = layer("meta");
     if (meta == NULL || w > LINE_PX) {
         return false;
@@ -358,7 +360,116 @@ static void compose(const item_t *items, int n, const lv_area_t *r) {
 }
 
 
-void face_layers_show(const face_layers_state_t *state, bool all, lv_area_t *dirty) {
+static bool empty(const lv_area_t *a) {
+    return a->x2 < a->x1 || a->y2 < a->y1;
+}
+
+
+// Where a and b overlap, into out; false if they do not
+static bool overlap(lv_area_t *out, const lv_area_t *a, const lv_area_t *b) {
+    *out = (lv_area_t) {LV_MAX(a->x1, b->x1), LV_MAX(a->y1, b->y1), LV_MIN(a->x2, b->x2), LV_MIN(a->y2, b->y2)};
+    return !empty(out);
+}
+
+
+// The rectangle holding both
+static void join(lv_area_t *out, const lv_area_t *a, const lv_area_t *b) {
+    *out = (lv_area_t) {LV_MIN(a->x1, b->x1), LV_MIN(a->y1, b->y1), LV_MAX(a->x2, b->x2), LV_MAX(a->y2, b->y2)};
+}
+
+
+// `r` less the rectangles in `skip`, into up to `max` rectangles; -1 if they do not fit
+static int subtract(const lv_area_t *r, const lv_area_t *skip, int skip_n, lv_area_t *out, int max) {
+    int n = 0;
+    out[n++] = *r;
+    for (int s = 0; s < skip_n; s++) {
+        const lv_area_t *k = &skip[s];
+        lv_area_t next[ITEMS_MAX];
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            const lv_area_t a = out[i];
+            lv_area_t c;
+            if (!overlap(&c, &a, k)) {
+                if (m >= max) return -1;
+                next[m++] = a;
+                continue;
+            }
+            const lv_area_t parts[4] = {
+                {a.x1, a.y1, a.x2, c.y1 - 1},           // above
+                {a.x1, c.y2 + 1, a.x2, a.y2},           // below
+                {a.x1, c.y1, c.x1 - 1, c.y2},           // left
+                {c.x2 + 1, c.y1, a.x2, c.y2},           // right
+            };
+            for (int p = 0; p < 4; p++) {
+                if (!empty(&parts[p])) {
+                    if (m >= max) return -1;
+                    next[m++] = parts[p];
+                }
+            }
+        }
+        memcpy(out, next, sizeof(lv_area_t) * m);
+        n = m;
+    }
+    return n;
+}
+
+
+// Compose `r` but where `skip` covers it; what was skipped is left behind (stale). Returns the rectangles composed
+static int compose_visible(const item_t *items, int n_items, const lv_area_t *r, const lv_area_t *skip, int skip_n,
+                           lv_area_t *done, int done_max) {
+    int n = subtract(r, skip, skip_n, done, done_max);
+    if (n < 0) {
+        done[0] = *r;               // too many pieces: all of it, which is only more work
+        n = 1;
+    } else {
+        for (int s = 0; s < skip_n; s++) {
+            lv_area_t c;
+            if (overlap(&c, r, &skip[s])) {
+                if (empty(&fl.stale)) {
+                    fl.stale = c;
+                } else {
+                    join(&fl.stale, &fl.stale, &c);
+                }
+            }
+        }
+    }
+    if (n == 0) {
+        return 0;
+    }
+    const int64_t t0 = esp_timer_get_time();
+    uint32_t px = 0;
+    for (int i = 0; i < n; i++) {
+        compose(items, n_items, &done[i]);
+        px += (uint32_t) lv_area_get_size(&done[i]);
+    }
+    const uint32_t us = (uint32_t) (esp_timer_get_time() - t0);
+    fl.composed = true;
+    fl.frames++;
+    fl.us_sum += us;
+    fl.us_max = LV_MAX(fl.us_max, us);
+    fl.area_sum += (uint32_t) ((int64_t) px * 100 / (fl.w * fl.h));
+    return n;
+}
+
+
+int face_layers_reveal(const lv_area_t *area, const lv_area_t *skip, int skip_n, lv_area_t *done, int done_max) {
+    lv_area_t r;
+    if (empty(&fl.stale) || fl.shown_count == 0 || !overlap(&r, &fl.stale, area)) {
+        return 0;
+    }
+    const lv_area_t was = fl.stale;
+    const bool all = r.x1 == was.x1 && r.y1 == was.y1 && r.x2 == was.x2 && r.y2 == was.y2;
+    fl.stale = (lv_area_t) {0, 0, -1, -1};
+    const int n = compose_visible(fl.shown, fl.shown_count, &r, skip, skip_n, done, done_max);
+    if (!all) {
+        join(&fl.stale, empty(&fl.stale) ? &was : &fl.stale, &was);   // part of it still behind: kept whole
+    }
+    return n;
+}
+
+
+int face_layers_show(const face_layers_state_t *state, bool all, const lv_area_t *skip, int skip_n, lv_area_t *done,
+                     int done_max) {
     item_t items[ITEMS_MAX];
     const int n = items_of(state, items);
     lv_area_t d = {0, 0, -1, -1};
@@ -394,18 +505,10 @@ void face_layers_show(const face_layers_state_t *state, bool all, lv_area_t *dir
     }
     memcpy(fl.shown, items, sizeof(item_t) * n);
     fl.shown_count = n;
-    *dirty = d;
-    if (d.x2 < d.x1 || d.y2 < d.y1) {
-        return;
+    if (empty(&d)) {
+        return 0;
     }
-    const int64_t t0 = esp_timer_get_time();
-    compose(items, n, &d);
-    const uint32_t us = (uint32_t) (esp_timer_get_time() - t0);
-    fl.composed = true;
-    fl.frames++;
-    fl.us_sum += us;
-    fl.us_max = LV_MAX(fl.us_max, us);
-    fl.area_sum += (uint32_t) ((int64_t) lv_area_get_size(&d) * 100 / (fl.w * fl.h));
+    return compose_visible(items, n, &d, skip, skip_n, done, done_max);
 }
 
 

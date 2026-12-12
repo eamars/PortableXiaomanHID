@@ -9,7 +9,7 @@
 // Her face on the whole screen: the base picture, the eyes and the mouth over it, and the speech bubble. She blinks
 // and looks around by herself, and changes expression and talks when told to. A touch changes nothing on her face: it
 // goes into her events in words (events.h), for whichever agent answers it (ADR-008).
-// Any task may call these: each but face_view_create and face_view_cover is a command the screen's task runs (screen.h).
+// Any task may call these: each but face_view_create is a command the screen's task runs (screen.h).
 
 // Build the view on the screen, turned as the remote control last set it. With no face in flash it says so
 void face_view_create(lv_obj_t *screen);
@@ -34,8 +34,6 @@ void face_view_nudge(float vx);
 
 // Asleep: the screen dark and her face still; awake: the screen lit, her face as it was
 void face_view_sleep(bool asleep);
-// A page goes over her face (true) or away (false), with the LVGL lock held: covered, she pauses
-void face_view_cover(bool cover);
 
 // How the screen is turned now: 0, 90, 180 or 270
 int face_view_rotation(void);
