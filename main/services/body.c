@@ -82,6 +82,9 @@ static void event(const char *fmt, ...) {
     vsnprintf(what, sizeof what, fmt, ap);
     va_end(ap);
     events_add("you were %s", what);
+    char cause[110];
+    snprintf(cause, sizeof cause, "you were %s", what);
+    standby_activity(cause);           // someone is with her: the screen lights, and stays on (ADR-012)
 }
 
 

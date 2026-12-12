@@ -2,6 +2,7 @@
 // Weapon Mount Computer's PMIC service)
 #include "board_cfg.h"   // XPOWERS_CHIP_AXP2101, before the library
 #include "power.h"
+#include "standby.h"
 #include "app_cfg.h"
 
 #include <math.h>
@@ -186,14 +187,19 @@ static void power_task(void *arg) {
             apply_charging();
             xSemaphoreGive(lock);
         }
-        bool long_press = false;
+        bool long_press = false, short_press = false;
         if (gpio_get_level(PMIC_AXP2101_INT_PIN) == 0 && xSemaphoreTake(lock, pdMS_TO_TICKS(500)) == pdTRUE) {
             pmu.getIrqStatus();
             long_press = pmu.isPekeyLongPressIrq();
+            short_press = pmu.isPekeyShortPressIrq();
             pmu.clearIrqStatus();
             xSemaphoreGive(lock);
         }
+        if (short_press) {
+            standby_activity("the power button was pressed");   // lights the screen (ADR-012)
+        }
         if (long_press) {
+            standby_activity("the power button was held");
             ESP_LOGI(TAG, "Power button held");
             if (long_press_cb != NULL) {
                 long_press_cb();
@@ -287,7 +293,7 @@ bool power_start(i2c_master_bus_handle_t bus) {
              pmu.readRegister(0x63));
     pmu.disableIRQ(XPOWERS_AXP2101_ALL_IRQ);
     pmu.clearIrqStatus();
-    pmu.enableIRQ(XPOWERS_AXP2101_PKEY_LONG_IRQ);
+    pmu.enableIRQ(XPOWERS_AXP2101_PKEY_LONG_IRQ | XPOWERS_AXP2101_PKEY_SHORT_IRQ);
     const gpio_config_t io = {
         .pin_bit_mask = 1ULL << PMIC_AXP2101_INT_PIN,
         .mode = GPIO_MODE_INPUT,

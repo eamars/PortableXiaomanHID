@@ -30,6 +30,8 @@
 #include "log_ring.h"
 #include "lvgl_display.h"
 #include "rtt.h"
+#include "esp_pm.h"
+#include "speed.h"
 #include "standby.h"
 #include "screen.h"
 #include "display_flush.h"
@@ -76,6 +78,9 @@ static const char HELP[] =
     "GET  /standby?from=N            the screen's changes of state, a JSON line each: when (ms since start), to which\n"
     "                                state, why, and for lighting the ms to the panel lit and to its first frame\n"
     "POST /standby?face_down=1       as if she were laid face down (1) or lifted (0): her body's part, to test\n"
+    "GET  /pm                        ESP-IDF's power management: its locks, who holds them, the time at each speed\n"
+    "POST /speed?slow=0              the processor kept at full speed (1: allowed to slow when nothing needs it, the\n"
+    "                                default; until the next restart)\n"
     "POST /ask                       a question on her screen, body JSON {\"question\":\"Tea or coffee?\",\"answers\":\n"
     "                                [\"tea\",\"coffee\"],\"default\":\"tea\",\"seconds\":60}: up to 4 answers to tap\n"
     "                                (none: typed in the chat page), the default standing if nobody answers in time,\n"
@@ -175,14 +180,15 @@ static esp_err_t status_get(httpd_req_t *req) {
     face_view_status(face, sizeof(face));
     wifi_status(net, sizeof(net));
     firmware_status(fw, sizeof(fw));
-    char takers[160], screen[160];
+    char takers[160], screen[320], speed[160];
     screen_lock_takers(takers, sizeof takers);
     standby_describe(screen, sizeof screen);
+    speed_describe(speed, sizeof speed);
     snprintf(buf, 2 * REPLY_SIZE,
-             "{\"firmware\":\"%s\",\"firmware_check\":%s,\"screen_lock_takers\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"screen\":%s,\"her\":%s,"
+             "{\"firmware\":\"%s\",\"firmware_check\":%s,\"screen_lock_takers\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"screen\":%s,\"speed\":%s,\"her\":%s,"
              "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u,\"min_psram\":%u}",
              esp_app_get_description()->version, fw, takers, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), upload, net,
-             screen, face,
+             screen, speed, face,
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
@@ -414,6 +420,34 @@ static esp_err_t standby_post(httpd_req_t *req) {
 }
 
 
+// The processor allowed to slow when nothing needs it (slow=1, the default) or kept at full speed (slow=0)
+static esp_err_t speed_post(httpd_req_t *req) {
+    char value[8];
+    if (!query(req, "slow", value, sizeof(value))) {
+        return reply(req, "400 Bad Request", "text/plain", "slow=1 or 0\n");
+    }
+    speed_slow(value[0] == '1');
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+// ESP-IDF's power management locks: who holds the processor's speed (ADR-012)
+static esp_err_t pm_get(httpd_req_t *req) {
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    if (f == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    esp_pm_dump_locks(f);
+    fclose(f);
+    httpd_resp_set_type(req, "text/plain");
+    const esp_err_t ret = httpd_resp_send(req, buf, len);
+    free(buf);
+    return ret;
+}
+
+
 static esp_err_t faces_get(httpd_req_t *req) {
     const char *text = face_pack_text("faces");
     if (text == NULL) {
@@ -439,6 +473,7 @@ static esp_err_t her_post(httpd_req_t *req) {
 
 
 static esp_err_t express_post(httpd_req_t *req) {
+    standby_show("the remote control showed a face");      // something to show: the screen lights (ADR-012)
     char name[24];
     if (!query(req, "name", name, sizeof(name)) || !face_view_express(name)) {
         return reply(req, "400 Bad Request", "text/plain", "unknown expression\n");
@@ -448,6 +483,7 @@ static esp_err_t express_post(httpd_req_t *req) {
 
 
 static esp_err_t look_post(httpd_req_t *req) {
+    standby_show("the remote control turned her eyes");      // something to show: the screen lights (ADR-012)
     char dir[16], ms[16];
     const uint32_t hold = query(req, "ms", ms, sizeof(ms)) ? strtoul(ms, NULL, 10) : 2000;
     if (!query(req, "dir", dir, sizeof(dir)) || !face_view_look(dir, hold)) {
@@ -532,6 +568,7 @@ static esp_err_t answer_post(httpd_req_t *req) {
 
 
 static esp_err_t say_post(httpd_req_t *req) {
+    standby_show("the remote control put words in the bubble");      // something to show: the screen lights (ADR-012)
     if (req->content_len == 0 || req->content_len > SAY_MAX) {
         return reply(req, "400 Bad Request", "text/plain", "say 1 to 2048 bytes\n");
     }
@@ -556,6 +593,7 @@ static esp_err_t say_post(httpd_req_t *req) {
 
 
 static esp_err_t demo_post(httpd_req_t *req) {
+    standby_show("the remote control started her demo");      // something to show: the screen lights (ADR-012)
     char on[4] = "1";
     query(req, "on", on, sizeof(on));
     face_view_demo(on[0] != '0');
@@ -564,6 +602,7 @@ static esp_err_t demo_post(httpd_req_t *req) {
 
 
 static esp_err_t rotate_post(httpd_req_t *req) {
+    standby_show("the remote control turned the screen");      // something to show: the screen lights (ADR-012)
     char deg[8], on[4];
     if (query(req, "auto", on, sizeof(on))) {
         body_auto_rotate(on[0] != '0');
@@ -624,6 +663,7 @@ static esp_err_t event_post(httpd_req_t *req) {
 
 
 static esp_err_t nudge_post(httpd_req_t *req) {
+    standby_show("the remote control moved her hair");      // something to show: the screen lights (ADR-012)
     char x[12] = "0";
     query(req, "x", x, sizeof(x));
     face_view_nudge(strtof(x, NULL));
@@ -641,6 +681,7 @@ static esp_err_t tear_free_post(httpd_req_t *req) {
 
 // A touch, as a finger would make it: from x, y on the screen as she is drawn, to to_x, to_y, ms long
 static esp_err_t touch_post(httpd_req_t *req) {
+    standby_show("someone touched it");      // something to show: the screen lights (ADR-012)
     char x[8], y[8], tx[8], ty[8], ms[8];
     if (!query(req, "x", x, sizeof(x)) || !query(req, "y", y, sizeof(y))) {
         return reply(req, "400 Bad Request", "text/plain", "touch?x=&y=[&to_x=&to_y=][&ms=]\n");
@@ -659,6 +700,7 @@ static esp_err_t touch_post(httpd_req_t *req) {
 static bool clock_stopped;
 
 static esp_err_t clock_post(httpd_req_t *req) {
+    standby_show("the remote control is recording her");      // something to show: the screen lights (ADR-012)
     char v[12];
     screen_read_lock(true);     // it stands in for the screen's clock: what it asks of her runs here, now
     if (query(req, "run", v, sizeof(v))) {
@@ -769,6 +811,7 @@ static void finger_read(lv_indev_t *indev, lv_indev_data_t *data) {
 }
 
 static esp_err_t press_post(httpd_req_t *req) {
+    standby_show("someone touched it");      // something to show: the screen lights (ADR-012)
     char x[8], y[8], tx[8], ty[8], ms[8];
     if (!query(req, "x", x, sizeof(x)) || !query(req, "y", y, sizeof(y))) {
         return reply(req, "400 Bad Request", "text/plain", "press?x=&y=[&to_x=&to_y=][&ms=]\n");
@@ -828,6 +871,7 @@ static void ui_show(void *arg) {
 }
 
 static esp_err_t ui_post(httpd_req_t *req) {
+    standby_show("the remote control opened a page");      // something to show: the screen lights (ADR-012)
     ui_ask_t u = {.row = -1};
     char row[8];
     if (!query(req, "show", u.show, sizeof u.show)) {
@@ -1145,7 +1189,14 @@ static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx) {
 
 
 
+static volatile int64_t uploading_until_us;   // an upload's last piece came under 5 s ago
+
+bool remote_http_uploading(void) {
+    return esp_timer_get_time() < uploading_until_us;
+}
+
 static void upload_progress(size_t bytes, size_t total) {
+    uploading_until_us = esp_timer_get_time() + 5000000;
     if (bytes / (256 * 1024) != (bytes - CHUNK) / (256 * 1024)) {
         ESP_LOGI(TAG, "Upload: %u of %u bytes", (unsigned) bytes, (unsigned) total);
     }
@@ -1169,6 +1220,7 @@ static esp_err_t ota_sink(void *ctx, const void *data, size_t len) {
 
 
 static esp_err_t ota_post(httpd_req_t *req) {
+    standby_show("a firmware upload began");      // something to show: the screen lights (ADR-012)
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (part == NULL || req->content_len == 0 || req->content_len > part->size) {
         return reply(req, "400 Bad Request", "text/plain", "no room for this firmware\n");
@@ -1216,6 +1268,7 @@ static esp_err_t face_sink(void *ctx, const void *data, size_t len) {
 
 
 static esp_err_t face_post(httpd_req_t *req) {
+    standby_show("a face upload began");      // something to show: the screen lights (ADR-012)
     const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "face");
     if (part == NULL || req->content_len < 16 || req->content_len > part->size) {
         return reply(req, "400 Bad Request", "text/plain", "no room for this face\n");
@@ -1253,6 +1306,17 @@ void *remote_http_server(void) {
 }
 
 
+// Each request holds the processor at full speed while it is answered (ADR-012): every handler runs through this one,
+// the handler itself in user_ctx. Not the connections: a client may leave one open long after its last request
+static esp_err_t answered_fast(httpd_req_t *req) {
+    esp_err_t (*handler)(httpd_req_t *) = req->user_ctx;
+    speed_hold(SPEED_WEB, true);
+    const esp_err_t ret = handler(req);
+    speed_hold(SPEED_WEB, false);
+    return ret;
+}
+
+
 esp_err_t remote_http_start(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = REMOTE_HTTP_PORT;
@@ -1263,6 +1327,7 @@ esp_err_t remote_http_start(void) {
     cfg.send_wait_timeout = 10;
     cfg.lru_purge_enable = true;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &cfg), TAG, "start");
+    speed_hold(SPEED_WEB, false);    // speed_start held it until the server counts its own connections
 
     const httpd_uri_t uris[] = {
         {.uri = "/", .method = HTTP_GET, .handler = help_get},
@@ -1274,6 +1339,8 @@ esp_err_t remote_http_start(void) {
         {.uri = "/rtt", .method = HTTP_GET, .handler = rtt_get},
         {.uri = "/standby", .method = HTTP_GET, .handler = standby_get},
         {.uri = "/standby", .method = HTTP_POST, .handler = standby_post},
+        {.uri = "/pm", .method = HTTP_GET, .handler = pm_get},
+        {.uri = "/speed", .method = HTTP_POST, .handler = speed_post},
         {.uri = "/ask", .method = HTTP_POST, .handler = ask_post},
         {.uri = "/questions", .method = HTTP_GET, .handler = questions_get},
         {.uri = "/answer", .method = HTTP_POST, .handler = answer_post},
@@ -1310,7 +1377,10 @@ esp_err_t remote_http_start(void) {
         {.uri = "/file", .method = HTTP_DELETE, .handler = file_delete},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
-        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "%s", uris[i].uri);
+        httpd_uri_t u = uris[i];
+        u.user_ctx = (void *) u.handler;
+        u.handler = answered_fast;
+        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &u), TAG, "%s", uris[i].uri);
     }
     ESP_LOGI(TAG, "Remote control on port %d", REMOTE_HTTP_PORT);
     return ESP_OK;

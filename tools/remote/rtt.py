@@ -37,7 +37,8 @@ KINDS = {
     "pickup": ("POST", "/event?what=" + urllib.parse.quote("you were picked up"), None),
     "chat": ("POST", "/chat", "A quick test of how fast you react: answer in a few words."),
 }
-# Besides KINDS: "overlap", a tap and a second while her answer to the first is on its way
+# Besides KINDS: "overlap", a tap and a second while her answer to the first is on its way; "double", two taps 50 ms
+# apart (from dark: the second while the screen is still lighting)
 
 
 def request(host, method, path, body=None, timeout=30):
@@ -51,6 +52,24 @@ def records(host, frm):
     body, headers = request(host, "GET", f"/rtt?from={frm}")
     lines = [json.loads(l) for l in body.decode("utf-8").splitlines() if l.strip()]
     return lines, int(headers.get("X-Rtt-Next", frm))
+
+
+def screen(host):
+    body, _ = request(host, "GET", "/status")
+    return json.loads(body)["screen"]
+
+
+def wait_for(host, when):
+    """Until the screen is in the state asked: dimming, dark, or edge (the moment it goes dark, seen within 50 ms)"""
+    want = "dimming" if when == "edge" else when
+    deadline = time.time() + 3700
+    while screen(host)["state"] != want:
+        if time.time() > deadline:
+            sys.exit(f"the screen did not reach {want}")
+        time.sleep(0.5)
+    if when == "edge":
+        while screen(host)["state"] != "dark":
+            time.sleep(0.05)
 
 
 def first_frame(r):
@@ -68,22 +87,27 @@ def run(args):
         for kind in args.kinds.split(","):
             # "overlap": a tap, and a second one while her answer to the first is on its way (5 s later: past the 3 s
             # the events are gathered in, so it is a turn of its own)
-            sends = [("tap", 0), ("tap", 5)] if kind == "overlap" else [(kind, 0)]
+            sends = [("tap", 0), ("tap", 5)] if kind == "overlap" else [("tap", 0), ("tap", 0.05)] if kind == "double" \
+                else [(kind, 0)]
+            expect = 1 if kind == "double" else len(sends)      # two taps within the 3 s gathering: one turn
             for i in range(args.n):
+                if args.when != "any":
+                    wait_for(host, args.when)
                 for j, (k, after) in enumerate(sends):
                     time.sleep(after)
                     method, path, body = KINDS[k]
                     request(host, method, path, body)
                 recs, deadline = [], time.time() + 240
-                while time.time() < deadline and len(recs) < len(sends):
+                while time.time() < deadline and len(recs) < expect:
                     time.sleep(1)
                     lines, _ = records(host, nxt)
-                    for line in lines[:len(sends) - len(recs)]:
+                    for line in lines[:expect - len(recs)]:
                         recs.append(line)
                         nxt = line["n"] + 1
-                recs += [{"n": -1}] * (len(sends) - len(recs))
+                recs += [{"n": -1}] * (expect - len(recs))
                 for j, rec in enumerate(recs):
-                    rec.update({"kind": kind + (str(j + 1) if len(sends) > 1 else ""), "label": args.label})
+                    rec.update({"kind": kind + (str(j + 1) if expect > 1 else ""), "label": args.label,
+                                "when": args.when})
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     f.flush()
                     got.append(rec)
@@ -127,6 +151,8 @@ def main():
     r.add_argument("--n", type=int, default=5)
     r.add_argument("--gap", type=float, default=15)
     r.add_argument("--label", default="run")
+    r.add_argument("--when", default="any", choices=["any", "dimming", "dark", "edge"],
+                   help="send each event once the screen is dimming, dark, or the moment it goes dark")
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+")
     args = p.parse_args()

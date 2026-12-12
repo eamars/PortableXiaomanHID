@@ -8,6 +8,7 @@
 #include "esp_app_desc.h"
 #include "esp_system.h"
 #include "face_view.h"
+#include "standby.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -234,7 +235,48 @@ static bool bright_set(const char *value, char *err, size_t err_size) {
         return false;
     }
     face_view_brightness((uint8_t) pct);
+    standby_show("its brightness was changed");
     return true;
+}
+
+// The screen dark after this long with nobody with her (ADR-012)
+static const struct { const char *name; int32_t seconds; } OFFS[] = {
+    {"Never", 0}, {"1 minute", 60}, {"2 minutes", 120}, {"5 minutes", 300}, {"10 minutes", 600},
+    {"30 minutes", 1800}, {"1 hour", 3600},
+};
+#define N_OFFS (sizeof OFFS / sizeof OFFS[0])
+
+static int off_choices(char *out, size_t size) {
+    const char *names[N_OFFS];
+    for (size_t i = 0; i < N_OFFS; i++) {
+        names[i] = OFFS[i].name;
+    }
+    return put_list(names, N_OFFS, out, size);
+}
+
+static void off_get(char *out, size_t size) {
+    const int32_t s = standby_off_s();
+    for (size_t i = 0; i < N_OFFS; i++) {
+        if (OFFS[i].seconds == s) {
+            snprintf(out, size, "%s", OFFS[i].name);
+            return;
+        }
+    }
+    snprintf(out, size, "%ld seconds", (long) s);
+}
+
+static bool off_set(const char *v, char *err, size_t n) {
+    for (size_t i = 0; i < N_OFFS; i++) {
+        if (!strcmp(v, OFFS[i].name)) {
+            if (!standby_set_off_s(OFFS[i].seconds)) {
+                snprintf(err, n, "could not keep it");
+                return false;
+            }
+            return true;
+        }
+    }
+    snprintf(err, n, "one of the times offered");
+    return false;
 }
 
 static const char *const TURNS[] = {"With gravity", "Portrait", "Landscape", "Portrait, upside down",
@@ -269,6 +311,7 @@ static bool turn_set(const char *value, char *err, size_t err_size) {
                 body_auto_rotate(false);
                 face_view_rotate(TURN_DEG[i]);
             }
+            standby_show("its turning was changed");
             return true;
         }
     }
@@ -360,6 +403,7 @@ static bool reset_set(const char *value, char *err, size_t err_size) {
     (void) value, (void) err, (void) err_size;
     her_set_on(true);
     body_auto_rotate(true);
+    standby_set_off_s(300);
     return true;
 }
 
@@ -400,6 +444,9 @@ static const setting_t SETTINGS[] = {
      SETTING_CHOICE, false, turn_choices, turn_get, turn_set, NULL},
     {"screen.bright", "Screen", "Brightness", "How bright the screen is", SETTING_CHOICE, false, bright_choices,
      bright_get, bright_set, NULL},
+    {"screen.off", "Screen", "Screen off after", "With nobody touching or moving her this long, the screen dims, then "
+     "goes dark; she still hears messages, and a touch, the button or picking her up lights it", SETTING_CHOICE, false,
+     off_choices, off_get, off_set, NULL},
     {"power.readings", "Power", "", "The battery, USB and system supply, and the board's temperature",
      SETTING_STATUS, false, NULL, readings_get, NULL, NULL},
     {"power.usb_limit", "Power", "USB current limit", "What it takes from USB, for itself and the charge", SETTING_CHOICE,
@@ -415,7 +462,7 @@ static const setting_t SETTINGS[] = {
      SETTING_ACTION, true, NULL, NULL, power_reset_set, NULL},
     {"unit.version", "Unit", "Version", "The firmware running", SETTING_STATUS, false, NULL, version_get, NULL, NULL},
     {"unit.restart", "Unit", "Restart", "Starts the unit again", SETTING_ACTION, true, NULL, NULL, restart_set, NULL},
-    {"unit.reset", "Unit", "Reset settings", "Her agent on, the screen turning with gravity; her engine and "
+    {"unit.reset", "Unit", "Reset settings", "Her agent on, the screen turning with gravity and off after 5 minutes; her engine and "
      "character stay", SETTING_ACTION, true, NULL, NULL, reset_set, NULL},
 };
 

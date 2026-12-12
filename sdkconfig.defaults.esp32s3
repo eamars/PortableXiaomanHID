@@ -92,3 +92,7 @@ CONFIG_SPI_FLASH_ENABLE_COUNTERS=y
 # timer task, which carries a touch's interrupt to the screen, above it
 CONFIG_LV_DRAW_THREAD_PRIO=4
 CONFIG_FREERTOS_TIMER_TASK_PRIORITY=5
+
+# Power management, for the processor at 80 MHz while nothing needs it (ADR-012: speed.c); its profiling for GET /pm
+CONFIG_PM_ENABLE=y
+CONFIG_PM_PROFILING=y

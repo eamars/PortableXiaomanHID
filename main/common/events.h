@@ -24,8 +24,9 @@ size_t events_read(uint32_t from, char *out, size_t size, uint32_t *next);
 // The same events as one sentence for her turn: "at 14:02 you were knocked on; at 14:02 someone ...". False if none
 bool events_sentence(uint32_t from, char *out, size_t size, uint32_t *next);
 
-// When the event at position pos was added (esp_timer µs), or 0 if it is no longer kept
-int64_t events_at_us(uint32_t pos);
+// When the first event from position `from` that told someone was added (esp_timer µs): what started her turn, not
+// the quiet news before it. 0 if there is none
+int64_t events_told_at_us(uint32_t from);
 
 // Called (from the adding task) after each event
 void events_on_add(void (*fn)(void));

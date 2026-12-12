@@ -1,5 +1,6 @@
 #include "face_view.h"
 #include "rtt.h"
+#include "standby.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -915,6 +916,7 @@ static void tell_taps(void) {
 
 // A touch made: from `start` to `end`, the finger `travel` px at most from where it began, `ms` long
 static void touched(lv_point_t start, lv_point_t end, int32_t travel, uint32_t ms, uint32_t now) {
+    standby_activity("someone touched it");
     last_touch_ms = now;
     if (travel < STROKE_PX && ms < HOLD_MS) {
         const char *place = place_at(start);
@@ -948,6 +950,7 @@ static void screen_event_cb(lv_event_t *e) {
     last_touch_ms = now;
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
+        standby_activity("someone touched it");
         fv.finger.down = true;
         fv.finger.start = fv.finger.last = p;
         fv.finger.travel = 0;
@@ -1348,6 +1351,10 @@ void face_view_nudge(float vx) {
 
 void face_view_set_dark(bool dark) {
     asleep = dark;
+}
+
+bool face_view_showing(void) {
+    return fv.typing || fv.bubble_shown || fv.demo;
 }
 
 static void do_bright(void *arg) {

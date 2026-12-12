@@ -14,4 +14,7 @@ void *remote_http_server(void);
 // Whether it serves (the check of a new firmware asks)
 bool remote_http_running(void);
 
+// Whether a firmware or face upload is coming in (the screen stays on while it does, ADR-012)
+bool remote_http_uploading(void);
+
 #endif  // REMOTE_HTTP_H

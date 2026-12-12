@@ -32,6 +32,8 @@
 #include "esp_attr.h"
 #include "esp_timer.h"
 #include "rtt.h"
+#include "speed.h"
+#include "standby.h"
 #include "nvs.h"
 #include "wifi.h"
 
@@ -925,6 +927,20 @@ static void open_her(void) {
     show_mood();
 }
 
+// Her words go to the bubble as well as the chat page, and light the screen, unless what she answers came from the
+// chat page: whoever typed it reads her there (ADR-012). From the chat page with the screen dark, the bubble is left
+// as it is
+static bool turn_from_chat;
+
+static void say_words(const char *text) {
+    if (!turn_from_chat) {
+        standby_show("she spoke");
+    } else if (standby_state() == STANDBY_DARK) {
+        return;
+    }
+    face_view_say(text);
+}
+
 static void turn(const char *text) {
     words_n = 0;
     if (words) {
@@ -942,7 +958,7 @@ static void turn(const char *text) {
         chat_line("[in her place] %s", ag.placeholder);
         face_view_settle();
         rtt_ask(RTT_WORDS, NULL);
-        face_view_say(ag.placeholder);
+        say_words(ag.placeholder);
         rtt_end(false);
         return;
     }
@@ -958,7 +974,7 @@ static void turn(const char *text) {
     }
     if (words_n) {
         rtt_ask(RTT_WORDS, NULL);
-        face_view_say(words);
+        say_words(words);
     }
     rtt_end(answered);
 }
@@ -970,6 +986,7 @@ static void her_task(void *arg) {
     for (int i = 0; i < 300 && !wifi_connected(); i++) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
+    speed_hold(SPEED_HER, false);   // opened: full speed again for each turn of hers (ADR-012)
     for (;;) {
         // Woken by a message, a quiet compaction coming due, or each minute: her mood fades with time
         const int left = ready ? agent_quiet_left_s(&ag) : -1;
@@ -981,8 +998,10 @@ static void her_task(void *arg) {
             }
             if (on && left >= 0 && left <= wait_s) {
                 busy = true;
+                speed_hold(SPEED_HER, true);
                 agent_idle(&ag);
                 busy = false;
+                speed_hold(SPEED_HER, false);
             }
             continue;
         }
@@ -996,14 +1015,18 @@ static void her_task(void *arg) {
             const uint32_t first = events_from;
             if (events_sentence(events_from, happened, sizeof happened, &events_from) && ready) {
                 busy = true;
+                speed_hold(SPEED_HER, true);
                 chat_line("\n%s", happened);
-                rtt_begin("event", happened, events_at_us(first));
+                rtt_begin("event", happened, events_told_at_us(first));
+                turn_from_chat = false;
                 turn(happened);
                 busy = false;
+                speed_hold(SPEED_HER, false);
             }
             continue;
         }
         busy = true;
+        speed_hold(SPEED_HER, true);
         const int64_t msg_at = sent_take();
         chat_line("\nyou> %s", msg);
         if (!on && strcmp(msg, "/reload") != 0) {
@@ -1017,6 +1040,7 @@ static void her_task(void *arg) {
             open_her();   // settings may have arrived since
             if (ready && msg[0] != '/') {
                 rtt_begin("chat", msg, msg_at);
+                turn_from_chat = true;
                 turn(msg);
             }
         } else if (!strcmp(msg, "/compact")) {
@@ -1031,10 +1055,12 @@ static void her_task(void *arg) {
             chat_line("[harness] commands: /compact, /status, /reload");
         } else {
             rtt_begin("chat", msg, msg_at);
+            turn_from_chat = true;
             turn(msg);
         }
         free(msg);
         busy = false;
+        speed_hold(SPEED_HER, false);
     }
 }
 

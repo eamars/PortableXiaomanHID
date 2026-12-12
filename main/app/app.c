@@ -18,6 +18,7 @@
 #include "display_flush.h"
 #include "face_pack.h"
 #include "face_view.h"
+#include "speed.h"
 #include "standby.h"
 #include "her.h"
 #include "power_menu.h"
@@ -108,6 +109,7 @@ void app_main(void) {
     }
     ESP_ERROR_CHECK(ret);
     her_zone_start();   // the local time, before anything reads the clock (ADR-011)
+    speed_start();      // the processor slows only when nothing needs it (ADR-012)
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     ESP_ERROR_CHECK(gpio_install_isr_service(0));   // the panel's TE line and the touch screen
