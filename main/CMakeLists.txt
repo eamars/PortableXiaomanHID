@@ -34,7 +34,7 @@ idf_component_register(
     SRCS ${SRC_FILES}
     INCLUDE_DIRS ${MAIN_INCLUDE_DIRS}
     REQUIRES ${ALL_DEPS}
-    EMBED_TXTFILES tools/chat_page.html)
+    EMBED_TXTFILES tools/chat_page.html tools/settings_page.html)
 
 # Her face, baked by tools/face_bake/bake_board.py: `idf.py flash` writes it to the `face` partition when it is there
 # (over Wi-Fi: POST it to the remote control's /face)

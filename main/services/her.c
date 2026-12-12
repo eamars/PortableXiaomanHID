@@ -3,7 +3,9 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <dirent.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -294,6 +296,130 @@ static void read_settings(char *data, size_t size) {
     }
     jarena_free(&a);
 }
+
+static bool read_text(const char *path, char *text, size_t size, size_t *n) {
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        return false;
+    }
+    *n = fread(text, 1, size - 1, f);
+    text[*n] = '\0';
+    fclose(f);
+    return true;
+}
+
+
+void her_setting(const char *key, char *out, size_t size) {
+    out[0] = '\0';
+    char text[2048];
+    size_t n;
+    if (!read_text(SETTINGS, text, sizeof text, &n)) {
+        return;
+    }
+    jarena_t a = {0};
+    const jv_t *v = jget(json_parse(&a, text, n), key);
+    if (v != NULL && v->t == J_STR) {
+        snprintf(out, size, "%s", v->s);
+    } else if (v != NULL && v->t == J_NUM) {
+        snprintf(out, size, "%.15g", v->num);
+    } else if (v != NULL && v->t == J_BOOL) {
+        snprintf(out, size, "%s", v->b ? "true" : "false");
+    }
+    jarena_free(&a);
+}
+
+
+// A member's value as JSON again (her settings are one flat object)
+static void put_value(buf_t *b, const jv_t *v) {
+    switch (v->t) {
+        case J_STR: buf_json_str(b, v->s, v->n); break;
+        case J_NUM: buf_printf(b, "%.15g", v->num); break;
+        case J_BOOL: buf_puts(b, v->b ? "true" : "false"); break;
+        default: buf_puts(b, "null"); break;
+    }
+}
+
+
+bool her_set_setting(const char *key, const char *value, char *err, size_t err_size) {
+    const bool number = !strcmp(key, "port");
+    char *end = NULL;
+    const double num = number ? strtod(value, &end) : 0;
+    if (number && (end == value || *end != '\0' || num < 1 || num > 65535)) {
+        snprintf(err, err_size, "the port is a number from 1 to 65535");
+        return false;
+    }
+    char text[2048];
+    size_t n = 0;
+    if (!read_text(SETTINGS, text, sizeof text, &n)) {
+        n = 0;
+        text[0] = '\0';
+    }
+    jarena_t a = {0};
+    const jv_t *s = n ? json_parse(&a, text, n) : NULL;
+    if (n && (s == NULL || s->t != J_OBJ)) {
+        jarena_free(&a);
+        snprintf(err, err_size, "her settings file is not a JSON object");
+        return false;
+    }
+    buf_t b = {0};
+    buf_puts(&b, "{\n");
+    bool first = true;
+    for (const jv_t *m = s ? s->kid : NULL; m != NULL; m = m->next) {
+        if (strcmp(m->key, key) != 0) {
+            buf_printf(&b, "%s  ", first ? "" : ",\n");
+            buf_json_str(&b, m->key, strlen(m->key));
+            buf_puts(&b, ": ");
+            put_value(&b, m);
+            first = false;
+        }
+    }
+    buf_printf(&b, "%s  ", first ? "" : ",\n");
+    buf_json_str(&b, key, strlen(key));
+    buf_puts(&b, ": ");
+    if (number) {
+        buf_printf(&b, "%.15g", num);
+    } else {
+        buf_json_str(&b, value, strlen(value));
+    }
+    buf_puts(&b, "\n}\n");
+    jarena_free(&a);
+    bool ok = !b.oom;
+    FILE *f = ok ? fopen(SETTINGS, "wb") : NULL;
+    ok = f != NULL && fwrite(b.p, 1, b.n, f) == b.n;
+    if (f != NULL) {
+        ok = fclose(f) == 0 && ok;
+    }
+    buf_free(&b);
+    if (!ok) {
+        snprintf(err, err_size, "could not write her settings");
+        return false;
+    }
+    her_send("/reload");
+    return true;
+}
+
+
+int her_characters(char *out, size_t size) {
+    int count = 0;
+    size_t at = 0;
+    DIR *d = opendir(HER_ROOT);
+    for (struct dirent *e = d ? readdir(d) : NULL; e != NULL; e = readdir(d)) {
+        const size_t len = strlen(e->d_name);
+        if (len > 3 && !strcasecmp(e->d_name + len - 3, ".md") && at + len + 2 < size) {
+            memcpy(out + at, e->d_name, len + 1);
+            at += len + 1;
+            count++;
+        }
+    }
+    if (d != NULL) {
+        closedir(d);
+    }
+    if (size) {
+        out[at < size ? at : size - 1] = '\0';
+    }
+    return count;
+}
+
 
 static void open_her(void) {
     if (ready) {

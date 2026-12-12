@@ -104,6 +104,11 @@ static void load_auto(void) {
 }
 
 
+bool body_auto_rotating(void) {
+    return auto_rotate;
+}
+
+
 void body_auto_rotate(bool on) {
     auto_rotate = on;
     b.off_since_ms = 0;

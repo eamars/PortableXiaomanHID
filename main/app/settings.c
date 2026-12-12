@@ -1,0 +1,232 @@
+#include "settings.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "body.h"
+#include "esp_app_desc.h"
+#include "esp_system.h"
+#include "face_view.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "her.h"
+#include "power.h"
+
+#define RESTART_DELAY_MS 500   // the answer gets out first
+
+// ------------------------------------------------------------------------------------------------ choices
+static int put_list(const char *const *labels, size_t n, char *out, size_t size) {
+    size_t at = 0;
+    int count = 0;
+    for (size_t i = 0; i < n; i++) {
+        const size_t len = strlen(labels[i]);
+        if (at + len + 2 > size) {
+            break;
+        }
+        memcpy(out + at, labels[i], len + 1);
+        at += len + 1;
+        count++;
+    }
+    if (size) {
+        out[at] = '\0';
+    }
+    return count;
+}
+
+// ------------------------------------------------------------------------------------------------ her
+static void agent_get(char *out, size_t size) {
+    snprintf(out, size, "%s", her_on() ? "on" : "off");
+}
+
+static bool agent_set(const char *value, char *err, size_t err_size) {
+    if (strcmp(value, "on") != 0 && strcmp(value, "off") != 0) {
+        snprintf(err, err_size, "on or off");
+        return false;
+    }
+    her_set_on(!strcmp(value, "on"));
+    return true;
+}
+
+static void host_get(char *out, size_t size) { her_setting("host", out, size); }
+static bool host_set(const char *v, char *err, size_t n) { return her_set_setting("host", v, err, n); }
+static void port_get(char *out, size_t size) { her_setting("port", out, size); }
+static bool port_set(const char *v, char *err, size_t n) { return her_set_setting("port", v, err, n); }
+static void model_get(char *out, size_t size) { her_setting("model", out, size); }
+static bool model_set(const char *v, char *err, size_t n) { return her_set_setting("model", v, err, n); }
+
+static int character_choices(char *out, size_t size) { return her_characters(out, size); }
+static void character_get(char *out, size_t size) { her_setting("character", out, size); }
+
+static bool character_set(const char *value, char *err, size_t err_size) {
+    char list[512];
+    const int n = her_characters(list, sizeof list);
+    for (const char *c = list; n && *c; c += strlen(c) + 1) {
+        if (!strcmp(c, value)) {
+            return her_set_setting("character", value, err, err_size);
+        }
+    }
+    snprintf(err, err_size, "no character file %s on her storage", value);
+    return false;
+}
+
+// The time zones offered, by name, with the POSIX form her clock takes
+static const struct {
+    const char *name, *posix;
+} ZONES[] = {
+    {"New Zealand", "NZST-12NZDT,M9.5.0,M4.1.0/3"},
+    {"Australia: Sydney, Melbourne", "AEST-10AEDT,M10.1.0,M4.1.0/3"},
+    {"Australia: Brisbane", "AEST-10"},
+    {"Japan, Korea", "JST-9"},
+    {"China, Singapore, Perth", "CST-8"},
+    {"India", "IST-5:30"},
+    {"Central Europe", "CET-1CEST,M3.5.0,M10.5.0/3"},
+    {"United Kingdom, Ireland", "GMT0BST,M3.5.0/1,M10.5.0"},
+    {"UTC", "UTC0"},
+    {"US Eastern", "EST5EDT,M3.2.0,M11.1.0"},
+    {"US Central", "CST6CDT,M3.2.0,M11.1.0"},
+    {"US Mountain", "MST7MDT,M3.2.0,M11.1.0"},
+    {"US Pacific", "PST8PDT,M3.2.0,M11.1.0"},
+};
+#define N_ZONES (sizeof ZONES / sizeof ZONES[0])
+
+static int zone_choices(char *out, size_t size) {
+    const char *names[N_ZONES];
+    for (size_t i = 0; i < N_ZONES; i++) {
+        names[i] = ZONES[i].name;
+    }
+    return put_list(names, N_ZONES, out, size);
+}
+
+static void zone_get(char *out, size_t size) {
+    char posix[64];
+    her_setting("tz", posix, sizeof posix);
+    for (size_t i = 0; i < N_ZONES; i++) {
+        if (!strcmp(posix, ZONES[i].posix)) {
+            snprintf(out, size, "%s", ZONES[i].name);
+            return;
+        }
+    }
+    snprintf(out, size, "%s", posix[0] ? posix : "UTC");   // one set from the computer, not in the list
+}
+
+static bool zone_set(const char *value, char *err, size_t err_size) {
+    for (size_t i = 0; i < N_ZONES; i++) {
+        if (!strcmp(value, ZONES[i].name)) {
+            return her_set_setting("tz", ZONES[i].posix, err, err_size);
+        }
+    }
+    snprintf(err, err_size, "not a time zone in the list");
+    return false;
+}
+
+// ------------------------------------------------------------------------------------------------ screen
+static const char *const TURNS[] = {"With gravity", "Portrait", "Landscape", "Portrait, upside down",
+                                    "Landscape, upside down"};
+static const int TURN_DEG[] = {-1, 0, 90, 180, 270};
+
+static int turn_choices(char *out, size_t size) {
+    return put_list(TURNS, sizeof TURNS / sizeof TURNS[0], out, size);
+}
+
+static void turn_get(char *out, size_t size) {
+    if (body_auto_rotating()) {
+        snprintf(out, size, "%s", TURNS[0]);
+        return;
+    }
+    const int deg = face_view_rotation();
+    for (size_t i = 1; i < sizeof TURNS / sizeof TURNS[0]; i++) {
+        if (TURN_DEG[i] == deg) {
+            snprintf(out, size, "%s", TURNS[i]);
+            return;
+        }
+    }
+    snprintf(out, size, "%d degrees", deg);
+}
+
+static bool turn_set(const char *value, char *err, size_t err_size) {
+    for (size_t i = 0; i < sizeof TURNS / sizeof TURNS[0]; i++) {
+        if (!strcmp(value, TURNS[i])) {
+            if (TURN_DEG[i] < 0) {
+                body_auto_rotate(true);
+            } else {
+                body_auto_rotate(false);
+                face_view_rotate(TURN_DEG[i]);
+            }
+            return true;
+        }
+    }
+    snprintf(err, err_size, "one of the listed ways");
+    return false;
+}
+
+// ------------------------------------------------------------------------------------------------ unit
+static void version_get(char *out, size_t size) {
+    snprintf(out, size, "%s", esp_app_get_description()->version);
+}
+
+static void battery_get(char *out, size_t size) {
+    power_describe(out, size);
+}
+
+static void restart_task(void *arg) {
+    (void) arg;
+    vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
+    esp_restart();
+}
+
+static bool restart_set(const char *value, char *err, size_t err_size) {
+    (void) value, (void) err, (void) err_size;
+    xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
+    return true;
+}
+
+static bool reset_set(const char *value, char *err, size_t err_size) {
+    (void) value, (void) err, (void) err_size;
+    her_set_on(true);
+    body_auto_rotate(true);
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------ the table
+static const setting_t SETTINGS[] = {
+    {"her.agent", "Her", "Her agent", "On: she answers what happens to her and the chat. Off: nothing on the unit "
+     "answers them, for another agent to drive her", SETTING_SWITCH, false, NULL, agent_get, agent_set},
+    {"her.character", "Her", "Character", "Whose character she runs (her face is uploaded with her)", SETTING_CHOICE,
+     true, character_choices, character_get, character_set},
+    {"her.tz", "Her", "Time zone", "The local time she reads", SETTING_CHOICE, false, zone_choices, zone_get,
+     zone_set},
+    {"her.host", "Her", "Engine address", "The computer that runs her engine", SETTING_TEXT, true, NULL, host_get,
+     host_set},
+    {"her.port", "Her", "Engine port", "Its port", SETTING_NUMBER, true, NULL, port_get, port_set},
+    {"her.model", "Her", "Engine model", "The model she runs on", SETTING_TEXT, true, NULL, model_get, model_set},
+    {"screen.turn", "Screen", "Turning", "With gravity, it stays upright as she is turned; or fixed one way",
+     SETTING_CHOICE, false, turn_choices, turn_get, turn_set},
+    {"unit.version", "Unit", "Version", "The firmware running", SETTING_STATUS, false, NULL, version_get, NULL},
+    {"unit.battery", "Unit", "Battery", "Its charge, and the charger", SETTING_STATUS, false, NULL, battery_get, NULL},
+    {"unit.restart", "Unit", "Restart", "Starts the unit again", SETTING_ACTION, true, NULL, NULL, restart_set},
+    {"unit.reset", "Unit", "Reset settings", "Her agent on, the screen turning with gravity; her engine and "
+     "character stay", SETTING_ACTION, true, NULL, NULL, reset_set},
+};
+
+const setting_t *settings_all(size_t *count) {
+    *count = sizeof SETTINGS / sizeof SETTINGS[0];
+    return SETTINGS;
+}
+
+const setting_t *settings_find(const char *key) {
+    for (size_t i = 0; i < sizeof SETTINGS / sizeof SETTINGS[0]; i++) {
+        if (!strcmp(SETTINGS[i].key, key)) {
+            return &SETTINGS[i];
+        }
+    }
+    return NULL;
+}
+
+bool settings_set(const char *key, const char *value, char *err, size_t err_size) {
+    const setting_t *s = settings_find(key);
+    if (s == NULL || s->set == NULL) {
+        snprintf(err, err_size, s ? "%s is read only" : "no setting %s", key);
+        return false;
+    }
+    return s->set(value, err, err_size);
+}

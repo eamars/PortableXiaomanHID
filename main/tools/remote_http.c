@@ -29,6 +29,8 @@
 #include "events.h"
 #include "body.h"
 #include "wifi.h"
+#include "settings.h"
+#include "hx.h"
 
 #define TAG "RemoteHTTP"
 
@@ -75,6 +77,9 @@ static const char HELP[] =
     "POST /restart\n"
     "POST /her?on=0                  her own agent off: nothing on the unit answers her events or the chat, for\n"
     "                                another agent to drive her (on=1: on again; kept across restarts). GET: on or off\n"
+    "GET  /settings                  a page of her settings, the same as on the device (ADR-009)\n"
+    "GET  /settings/list             every setting as JSON: key, page, label, about, kind, careful, value, choices\n"
+    "POST /settings?key=her.agent    the body is the new value (\"on\", a choice's label, typed text); an action is done\n"
     "GET  /chat                      a page to talk to her (her agent harness)\n"
     "POST /chat                      the body is a message for her, or /status, /compact, /reload\n"
     "GET  /chat/log?from=N           the chat from position N (headers X-Chat-Next, X-Busy)\n"
@@ -477,6 +482,77 @@ static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx);
 #define CHAT_MAX 2048
 #define FILE_PUT_MAX (256 * 1024)
 
+extern const char settings_page_start[] asm("_binary_settings_page_html_start");
+extern const char settings_page_end[] asm("_binary_settings_page_html_end");
+
+static esp_err_t settings_page_get(httpd_req_t *req) {
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    return httpd_resp_send(req, settings_page_start, settings_page_end - settings_page_start);
+}
+
+
+static esp_err_t settings_list_get(httpd_req_t *req) {
+    static const char *const KINDS[] = {"switch", "choice", "text", "number", "action", "status"};
+    size_t n;
+    const setting_t *all = settings_all(&n);
+    buf_t b = {0};
+    char value[160], choices[640];
+    buf_puts(&b, "[");
+    for (size_t i = 0; i < n; i++) {
+        const setting_t *s = &all[i];
+        value[0] = '\0';
+        if (s->get) {
+            s->get(value, sizeof value);
+        }
+        buf_printf(&b, "%s{\"key\":\"%s\",\"page\":\"%s\",\"label\":", i ? "," : "", s->key, s->page);
+        buf_json_str(&b, s->label, strlen(s->label));
+        buf_puts(&b, ",\"about\":");
+        buf_json_str(&b, s->about, strlen(s->about));
+        buf_printf(&b, ",\"kind\":\"%s\",\"careful\":%s,\"value\":", KINDS[s->kind], s->careful ? "true" : "false");
+        buf_json_str(&b, value, strlen(value));
+        buf_puts(&b, ",\"choices\":[");
+        const int count = s->choices ? s->choices(choices, sizeof choices) : 0;
+        const char *c = choices;
+        for (int k = 0; k < count; k++, c += strlen(c) + 1) {
+            if (k) {
+                buf_puts(&b, ",");
+            }
+            buf_json_str(&b, c, strlen(c));
+        }
+        buf_puts(&b, "]}");
+    }
+    buf_puts(&b, "]");
+    const esp_err_t r = b.oom ? httpd_resp_send_500(req) : reply_json(req, b.p);
+    buf_free(&b);
+    return r;
+}
+
+
+static esp_err_t settings_post(httpd_req_t *req) {
+    char key[32], value[160], err[120];
+    if (!query(req, "key", key, sizeof key)) {
+        return reply(req, "400 Bad Request", "text/plain", "settings?key=... with the value as the body\n");
+    }
+    if (req->content_len >= sizeof value) {
+        return reply(req, "400 Bad Request", "text/plain", "a value of under 160 bytes\n");
+    }
+    size_t got = 0;
+    while (got < req->content_len) {
+        const int r = httpd_req_recv(req, value + got, req->content_len - got);
+        if (r <= 0) {
+            return httpd_resp_send_500(req);
+        }
+        got += r;
+    }
+    value[got] = '\0';
+    if (!settings_set(key, value, err, sizeof err)) {
+        return reply(req, "400 Bad Request", "text/plain", err);
+    }
+    ESP_LOGI(TAG, "Setting %s changed", key);
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
 extern const char chat_page_start[] asm("_binary_chat_page_html_start");
 extern const char chat_page_end[] asm("_binary_chat_page_html_end");
 
@@ -732,7 +808,7 @@ esp_err_t remote_http_start(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = REMOTE_HTTP_PORT;
     cfg.stack_size = REMOTE_HTTP_STACK;
-    cfg.max_uri_handlers = 32;
+    cfg.max_uri_handlers = 40;
     cfg.recv_wait_timeout = 10;
     cfg.send_wait_timeout = 10;
     cfg.lru_purge_enable = true;
@@ -763,6 +839,9 @@ esp_err_t remote_http_start(void) {
         {.uri = "/restart", .method = HTTP_POST, .handler = restart_post},
         {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
         {.uri = "/face", .method = HTTP_POST, .handler = face_post},
+        {.uri = "/settings", .method = HTTP_GET, .handler = settings_page_get},
+        {.uri = "/settings/list", .method = HTTP_GET, .handler = settings_list_get},
+        {.uri = "/settings", .method = HTTP_POST, .handler = settings_post},
         {.uri = "/chat", .method = HTTP_GET, .handler = chat_page_get},
         {.uri = "/chat", .method = HTTP_POST, .handler = chat_post},
         {.uri = "/chat/log", .method = HTTP_GET, .handler = chat_log_get},

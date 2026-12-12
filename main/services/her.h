@@ -28,5 +28,12 @@ bool her_busy(void);
 // what happens from then on
 void her_set_on(bool on);
 bool her_on(void);
+// One of her settings in /h/settings.json ("host", "port", "model", "character", "tz", ...) as text; "" if unset
+void her_setting(const char *key, char *out, size_t size);
+// Change one (a number for "port"), keeping the rest of the file, and reload her. False, with why in err, if not
+bool her_set_setting(const char *key, const char *value, char *err, size_t err_size);
+// The character files on her storage ("claude_chan.md", ...), each followed by a NUL, the list ending with "";
+// returns how many
+int her_characters(char *out, size_t size);
 
 #endif  // HER_H

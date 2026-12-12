@@ -16,6 +16,7 @@ bool body_start(void);
 
 // The screen turns with gravity (true, the default), or stays as the remote control set it. Kept across restarts
 void body_auto_rotate(bool on);
+bool body_auto_rotating(void);
 
 // How the device is held and what has happened to it, in words, for her device tool
 void body_describe(char *out, size_t size);
