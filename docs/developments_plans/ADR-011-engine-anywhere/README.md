@@ -13,6 +13,7 @@ Whoever holds the unit can run her on any engine that speaks Anthropic's Message
 - The quiet time before her automatic compaction is fixed too, and the audit missed it: add it.
 - What she does when her engine refuses: a 4xx, or Anthropic's refusal for reasoning extraction, which the owner can reproduce fairly easily. How to handle it is open: this ADR proposes it.
 - Not thinking on or off, but thinking effort.
+- Her compaction can fail too, by a refusal or anything else, above all when switching from a local uncensored model to an API, or when the context budget does not match: handle it carefully, and cover every failure mode.
 
 ## What we know (2026-12-12, checked in the code)
 
@@ -35,6 +36,11 @@ Whoever holds the unit can run her on any engine that speaks Anthropic's Message
 - **How an engine refuses** (the same reference): a declined request is **not** an error but HTTP 200 with `stop_reason: "refusal"` and `stop_details` (`category`: `reasoning_extraction`, `cyber`, `bio`, `frontier_llm`, `general_harms`, or none; `explanation`, not always there), before any output or part way through it (what came before is to be thrown away). `reasoning_extraction` is a request for the model's own reasoning in its reply's text; the reference's advice is to read the summarized thinking blocks instead. Errors are 4xx and 5xx with `{"type":"error","error":{"type":…,"message":…}}`: 400 `invalid_request_error` (a field the engine does not take, or edited history with thinking: "Invalid signature in thinking block"), 401 `authentication_error`, 402 `billing_error`, 403 `permission_error`, 404 `not_found_error` (the model), 413 `request_too_large`, 429 `rate_limit_error` (with `retry-after`), 500 `api_error`, 504 `timeout_error`, 529 `overloaded_error`. Thinking blocks another Claude model wrote are dropped by the API, not refused; blocks a non-Anthropic engine wrote (the local one's) are not covered: to measure.
 - **What the harness does with them today** (`agent.c`, `turn`): a refusal is a note "she declined (refusal)", an error a note "HTTP 400: …" with the body; her message is taken back if it was the turn's first request, so her conversation does not keep it. Part way through her tools, the turn ends and the tool results waiting to be sent go with her next message: if they were what was declined, every message after is declined too. `stop_details` is not read.
 
+- **How she sums up today** (`agent.c`, `agent_compact`): one request to her engine, the whole conversation as sent and an instruction (a `role: "system"` message) to sum it up under four headings; the summary is checked for the headings and written to `carry.txt`, and the next conversation starts from it. If anything fails ("summary refused: …"), "the conversation goes on as it is". It is tried after a turn once her conversation passes its threshold (`threshold`: her budget times her ratio, or her window less `max_tokens` less 8 k), and when she has been quiet. Nothing checks before a request that it will fit. So a conversation whose summing up keeps failing grows past her engine's window; then every turn fails as too long, and so does every summing up, which sends the same conversation: she is stuck for good.
+- **Her conversation carries `role: "system"` messages** (her context line at each turn, the summing-up instruction). Anthropic's current models take them; Claude Sonnet 5 and older models refuse them with a 400 ("role 'system' is not supported on this model"); DeepSeek's endpoint is not checked.
+- **Her token count is her engine's own** (the last answer's `usage`): another engine's tokenizer counts the same conversation differently (Anthropic's newer one up to 1.35 times the older), so a count from one engine says little about another's limit.
+- **Her old conversations stay on her storage** when she sums up (`conv/000017.jsonl`, …), and `recall` searches them: a summary that loses detail does not lose the transcript.
+
 ## What we do
 
 1. **One URL for her engine.** "Engine URL" replaces "Engine address" and "Engine port" on her pages: `http://` or `https://`, host, port and path in one (`https://api.anthropic.com/v1/messages`, `http://<computer>:1919/v1/messages`). Her settings file keeps `host`, `port` and `path` as now, written from the URL, so a file of an older firmware still works. A URL that is not one is refused on the page with why.
@@ -54,7 +60,41 @@ Whoever holds the unit can run her on any engine that speaks Anthropic's Message
     - The engine's own message is always shown after the words, for whoever reads further.
 11. **Her character and her face:** her character's page says so when the face on the unit is another girl's ("her face stays Claude-chan's until hers is uploaded").
 
-Order: 1–3 with 9 and 10 (the engine reached by URL over HTTPS, checked on the unit), then 8 (changing engine), then 4, then 5–7 and 11, each ending on the unit.
+### Summing up, and every way it can fail
+
+Rules: her transcripts are never edited; a conversation that must end always ends, with or without her engine; nothing is lost (her old transcripts stay, and `recall` finds them); a summing up she may do is never forced.
+
+**When she must start a new conversation, and when she may.** She *may* when she has been quiet, when asked, and past her soft threshold (her budget times her ratio): a failure there leaves the conversation as it is, to try again later. She *must* when the next request would not fit her engine (her conversation's size, as her engine last counted it or, until it has, estimated from its bytes on the safe side, plus `max_tokens` and a margin, over her window), checked **before each request**, not only after a turn; when her engine says the conversation is too long; when her engine changes (8); when her window is set below what she holds; and when her engine cannot read her conversation's form (a 400 about thinking blocks, or about `system` messages).
+
+**The ladder.** Each step stands on its own, so a step's failure never blocks the next:
+
+1. **Her engine sums up the conversation as it is** (as now: cached, cheap, in her own voice).
+2. **Her engine sums up its words:** one request holding the conversation as plain text (who said what, her replies, her tools' results cut short; no thinking blocks, no tool blocks, no `system` messages), with her last summary first. It reads the same on any engine and in any form, and is smaller. If it still does not fit, her last summary and the newest part of the conversation that fits: a summary rolled forward.
+3. **The engine that held the conversation sums it up**, if another engine did and still answers. A change of engine sums up with the old engine *before* the new one is used (8), so this is mostly that step.
+4. **No engine:** her last summary, then her last exchanges word for word, as many as fit, then a line: this conversation could not be summed up; its transcript is on her storage, and `recall` finds it. It needs no engine and always succeeds.
+
+A summary is held to a size every engine takes (at most an eighth of her window), so a new conversation starts well inside the smallest one.
+
+**Each failure, and what she does:**
+
+| What fails | Its kind | What she does |
+|---|---|---|
+| Her engine cannot be reached, 429, 500, 504, 529, a broken connection | passes | A summing up she may do waits for the next quiet time, at most once per turn after that (never a second full request after every turn). One she must do waits with her message for her engine (no turn can run without it anyway) |
+| 401, 402, 403, 404 | the user's | Her chat says what to change; she does not try again until her settings change |
+| Declined (`refusal`, any category) | this engine will not read it | Step 2 (the plain text, without the thinking a local model wrote, may pass); declined again: step 3 if another engine held it, else step 4. Her chat names the category |
+| Too long: a 400 or 413 saying so, or it would not fit | size | Step 2, rolled forward to fit; else step 4 |
+| A 400 about thinking blocks, or about `system` messages | form | Step 2: the plain text has neither |
+| A summary without its four headings, cut off at `max_tokens`, a tool call, empty | output | Step 1 once more; then step 2; then step 4 |
+| A restart or power off while she sums up | interrupted | The summary is written beside and put in place in one rename (ADR-010), and her conversation's number moves only after it: a restart finds the old conversation whole and sums it up again |
+| Her storage full | storage | Her chat says her storage is full; nothing is removed by itself |
+
+**A conversation her engine keeps declining.** Two declines in a row for different messages mean the conversation, not the message, is what is declined: she starts a new one by the ladder from step 2. If the new conversation's first message is declined too, what it carried is: she starts again without the summary (her memory files only), the summary kept in a file of its own, and her chat says so. If that is declined as well, her memory files or her character are what is declined: her chat says so plainly, for the user; nothing of her memory is removed by itself.
+
+**Her conversation's form for her engine.** A new conversation's first request that is refused for its `system` messages is sent again with them as her `[device]` lines in a user message, and that conversation keeps that form; nothing stored is changed (what was refused was not yet stored).
+
+**What she shows.** Her status and chat say how her last summing up went: "summed up at 14:02 (her own words)", "summed up from the conversation's words: her engine declined it as it was", "could not be summed up: carried her last summary and the last exchanges".
+
+Order: 1–3 with 9 and 10 (the engine reached by URL over HTTPS, checked on the unit), then summing up and its failures with 8 (changing engine), then 4, then 5–7 and 11, each ending on the unit.
 
 ## How the unit shows it works
 
@@ -64,6 +104,8 @@ Order: 1–3 with 9 and 10 (the engine reached by URL over HTTPS, checked on the
 - Her thinking effort set to low and to max on Anthropic's engine: the request carries it and she answers; on the local engine, the engine's default sends nothing.
 - Started with no time server answering: her chat says she waits for the time, and she talks once it comes.
 - Her quiet time set to 2 minutes: she sums up after 2 quiet minutes; set to never: she does not.
+- **Every failure in the table, made on purpose:** a stand-in engine on the computer (a small script answering as Anthropic's API does) answers her summing up with each failure in turn (unreachable, 429 then success, 401, a decline before output and part way through, too long, a 400 about thinking blocks, a 400 about `system` messages, a summary without its headings, one cut off), first with her harness on the computer (fast), then with the unit; each ends as the table says, and the unit is restarted once part way through a summing up. A conversation pushed past its window ends in a new one by step 4 with the stand-in refusing everything.
+- **The real case:** a conversation with the local uncensored model, long enough to be summed up, switched to Anthropic's engine: it is summed up by the local engine first and she goes on; then the same with the local engine switched off before the change, so the ladder runs on Anthropic's engine. Her window set below what she holds: her next message starts a new conversation first.
 - `GET /file?path=settings.json` and a backup carry no key; the page says "set".
 - Restarted with her agent off, the unit's clocks are local.
 - The brightness changed on the device holds across a restart.
