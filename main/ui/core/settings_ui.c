@@ -6,6 +6,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include "app_cfg.h"
 #include "display_shape.h"
@@ -430,11 +431,30 @@ static void refresh_top(void) {
 }
 
 
-// Only while the settings are open
+// Only while the settings are open. How long each refresh holds the screen's task, logged every 10 s while open: the
+// values are read on it, so a slow one shows here
+#define SET_STATS_MS 10000
+
 static void refresh_timer_cb(lv_timer_t * timer) {
-    if (!lv_obj_is_hidden(root)) {
-        update_status();
-        refresh_top();
+    static uint32_t count, sum_us, max_us, next_stats;
+    if (lv_obj_is_hidden(root)) {
+        return;
+    }
+    const int64_t t0 = esp_timer_get_time();
+    update_status();
+    refresh_top();
+    const uint32_t us = (uint32_t) (esp_timer_get_time() - t0);
+    count++;
+    sum_us += us;
+    max_us = LV_MAX(max_us, us);
+    const uint32_t now = lv_tick_get();
+    if ((int32_t) (now - next_stats) >= 0) {
+        if (next_stats != 0 && count > 0) {
+            ESP_LOGI(TAG, "{\"refreshes\":%lu,\"refresh_mean_ms\":%.2f,\"refresh_max_ms\":%.2f}", (unsigned long) count,
+                     sum_us / 1000.f / count, max_us / 1000.f);
+        }
+        count = sum_us = max_us = 0;
+        next_stats = now + SET_STATS_MS;
     }
 }
 

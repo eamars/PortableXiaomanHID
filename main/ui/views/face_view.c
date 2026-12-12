@@ -148,8 +148,9 @@ static lv_image_dsc_t layers_dsc;
 // (across, m/s² without gravity; hang: gravity's share across), whether she sleeps, the last touch, the turn
 static volatile float motion_ax, motion_hang;
 static volatile bool asleep;
-// Pages over her face (the power button's menu, her settings): while one covers her, nobody sees her, and composing her
-// on the task that draws them only slows them; she is drawn whole again when the last goes
+// Pages over her face (the power button's menu, her settings): while one covers her, nobody sees her, so she draws
+// nothing: her clock stops, composing her and asking LVGL to redraw her do nothing (whoever asks: her clock, her agent,
+// a turn of the screen), and a move goes straight to its end. Her state keeps up; she is drawn whole when the last goes
 static int covers;
 static bool uncovered;
 static volatile uint32_t last_touch_ms;
@@ -377,8 +378,8 @@ static void load_animation(void) {
 
 // Compose what changed and have LVGL redraw it
 static void layers_show(bool all) {
-    if (fv.moving) {
-        return;
+    if (fv.moving || covers > 0) {
+        return;                             // the move draws itself; covered, she is drawn whole once uncovered
     }
     const expression_t *e = fv.shown;
     const char *lid = fv.blink_step < fv.blink_steps ? fv.blink_seq[fv.blink_step].lid : NULL;
@@ -605,7 +606,9 @@ static void set_layout(const layout_t *layout) {
     lv_obj_set_hidden(fv.base, false);
     lv_obj_set_hidden(fv.move, true);
     layers_show(true);
-    lv_obj_invalidate(fv.base);
+    if (covers == 0) {
+        lv_obj_invalidate(fv.base);
+    }
 }
 
 
@@ -635,6 +638,10 @@ static void start_move(const layout_t *to) {
     }
     fv.move_from = fv.layout;
     fv.move_to = to;
+    if (covers > 0) {
+        move_done(NULL);                    // nobody sees it: straight to where it ends
+        return;
+    }
     // The move scales her as she is now (her expression, where she looks), composed at the talk layout, which covers
     // the most of her
     face_layers_open(fv.orient->talk->name, layers_frame, fv.orient->w, fv.orient->h);
@@ -1282,6 +1289,10 @@ void face_view_sleep(bool sleep) {
 void face_view_cover(bool cover) {
     covers = cover ? covers + 1 : covers > 0 ? covers - 1 : 0;
     uncovered = covers == 0;
+    if (covers > 0 && fv.moving) {
+        lv_anim_delete(&fv.move_anim, move_exec);   // covered part way: the move ends now
+        move_done(NULL);
+    }
 }
 
 

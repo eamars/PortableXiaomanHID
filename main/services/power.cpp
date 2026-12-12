@@ -28,7 +28,7 @@ static volatile bool off_asked;
 static void (*long_press_cb)(void);
 
 #define POLL_MS 100            // the interrupt line, read: a missed edge cannot leave the button dead
-#define LEVEL_EVERY_MS 5000
+#define LEVEL_EVERY_MS 2000   // the readings, kept for whoever shows them (as the Open Weapon Mount Computer reads them)
 
 // Low battery, as the Open Weapon Mount Computer's: the chip's levels only raise interrupts, and nothing powers off by
 // itself until the hard cut-off. The unit powers off cleanly at the shutdown level, on battery, when the voltage agrees
@@ -123,11 +123,36 @@ static float ts_celsius(uint16_t raw) {
     return NAN;
 }
 
+// The chip's readings, taken by the power task alone and kept: the pages and her agent read this copy, never the chip
+// (an I2C read on the screen's task held it while it waited for the bus)
+typedef struct {
+    bool valid, battery, usb;
+    int percent;
+    unsigned batt_mv, vbus_mv, sys_mv;
+    float board_c;
+    xpowers_chg_status_t charge;
+} readings_t;
+static readings_t now_readings;
+static portMUX_TYPE readings_lock = portMUX_INITIALIZER_UNLOCKED;
+
 static void read_level(void) {
-    const bool battery = pmu.isBatteryConnect(), usb = pmu.isVbusIn();
-    level = battery ? pmu.getBatteryPercent() : usb ? 101 : -1;
+    readings_t r = {};
+    r.valid = true;
+    r.battery = pmu.isBatteryConnect();
+    r.usb = pmu.isVbusIn();
+    r.percent = pmu.getBatteryPercent();
+    r.batt_mv = pmu.getBattVoltage();
+    r.vbus_mv = pmu.getVbusVoltage();
+    r.sys_mv = pmu.getSystemVoltage();
+    r.board_c = ts_celsius(pmu.getTsPinValue());
+    r.charge = pmu.getChargerStatus();
+    taskENTER_CRITICAL(&readings_lock);
+    now_readings = r;
+    taskEXIT_CRITICAL(&readings_lock);
+    const bool battery = r.battery, usb = r.usb;
+    level = battery ? r.percent : usb ? 101 : -1;
     // Low battery: power off cleanly, on two readings in a row
-    const unsigned mv = battery ? pmu.getBattVoltage() : 0;
+    const unsigned mv = battery ? r.batt_mv : 0;
     const bool low = battery && !usb && level <= LOW_BATTERY_SHUTDOWN_PCT && mv > 0 && mv < LOW_BATTERY_SHUTDOWN_MV;
     low_battery_reads = low ? low_battery_reads + 1 : 0;
     if (low_battery_reads >= 2) {
@@ -269,16 +294,23 @@ bool power_start(i2c_master_bus_handle_t bus) {
     return true;
 }
 
+static readings_t readings(void) {
+    taskENTER_CRITICAL(&readings_lock);
+    const readings_t r = now_readings;
+    taskEXIT_CRITICAL(&readings_lock);
+    return r;
+}
+
 void power_describe(char *out, size_t size) {
     out[0] = '\0';
-    if (!ready || xSemaphoreTake(lock, pdMS_TO_TICKS(500)) != pdTRUE) {
+    const readings_t r = readings();
+    if (!r.valid) {
         return;
     }
-    const bool battery = pmu.isBatteryConnect(), usb = pmu.isVbusIn();
-    const int percent = pmu.getBatteryPercent();
-    const unsigned batt_mv = pmu.getBattVoltage(), vbus_mv = pmu.getVbusVoltage(), sys_mv = pmu.getSystemVoltage();
-    const xpowers_chg_status_t chg = pmu.getChargerStatus();
-    xSemaphoreGive(lock);
+    const bool battery = r.battery, usb = r.usb;
+    const int percent = r.percent;
+    const unsigned batt_mv = r.batt_mv, vbus_mv = r.vbus_mv, sys_mv = r.sys_mv;
+    const xpowers_chg_status_t chg = r.charge;
 
     const char *charging = chg == XPOWERS_AXP2101_CHG_DONE_STATE ? "fully charged"
                          : chg == XPOWERS_AXP2101_CHG_PRE_STATE || chg == XPOWERS_AXP2101_CHG_CC_STATE ||
@@ -300,25 +332,20 @@ void power_describe(char *out, size_t size) {
 }
 
 void power_readings(char *out, size_t size) {
-    out[0] = '\0';
-    if (!ready || xSemaphoreTake(lock, pdMS_TO_TICKS(500)) != pdTRUE) {
+    const readings_t r = readings();
+    if (!r.valid) {
         snprintf(out, size, "No reading");
         return;
     }
-    const bool battery = pmu.isBatteryConnect();
-    const int percent = pmu.getBatteryPercent();
-    const unsigned batt_mv = pmu.getBattVoltage(), vbus_mv = pmu.getVbusVoltage(), sys_mv = pmu.getSystemVoltage();
-    const float board = ts_celsius(pmu.getTsPinValue());
-    xSemaphoreGive(lock);
     char temp[16] = "--";
-    if (!isnan(board)) {
-        snprintf(temp, sizeof temp, "%.1f\xC2\xB0" "C", (double) board);
+    if (!isnan(r.board_c)) {
+        snprintf(temp, sizeof temp, "%.1f\xC2\xB0" "C", (double) r.board_c);
     }
-    if (battery) {
-        snprintf(out, size, "Battery %d%%, %u mV\nUSB %u mV\nSystem %u mV\nBoard %s", percent, batt_mv, vbus_mv,
-                 sys_mv, temp);
+    if (r.battery) {
+        snprintf(out, size, "Battery %d%%, %u mV\nUSB %u mV\nSystem %u mV\nBoard %s", r.percent, r.batt_mv, r.vbus_mv,
+                 r.sys_mv, temp);
     } else {
-        snprintf(out, size, "No battery\nUSB %u mV\nSystem %u mV\nBoard %s", vbus_mv, sys_mv, temp);
+        snprintf(out, size, "No battery\nUSB %u mV\nSystem %u mV\nBoard %s", r.vbus_mv, r.sys_mv, temp);
     }
 }
 
