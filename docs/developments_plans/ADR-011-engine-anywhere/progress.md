@@ -100,3 +100,17 @@ What was built and measured, in order.
 - **A key per engine.** The first build sent her key only to the host in her settings. So going from Anthropic back to the stand-in, Anthropic, as the old engine summing up, got no key (401). Keys are now kept one per host in NVS, and a request carries its own host's key only. The key typed before was moved once to `api.anthropic.com`.
   - Checked: Anthropic → stand-in (Sonnet summed up with its key; the stand-in got no key, as its record shows; the key setting said "not set" for it) and back (summed up by the stand-in, Sonnet answered).
 - **Back to Claude-chan on Haiku 5.5**, high effort, 1M window: she answered. Conversation 25 had been summed up first, in her own words.
+
+## The owner's check: DeepSeek's engine, as DeepSeek-chan (2026-12-12)
+
+- **Set-up.**
+  - Her face uploaded (`deepseek.bin`); her pages wear her skin; her Face line says "Hers".
+  - Engine URL `https://api.deepseek.com/anthropic/v1/messages`, model `deepseek-flash`, window 1M, effort High: from DeepSeek's API pages, which say `adaptive` thinking is taken as on, `output_config.effort` is supported (high is its default), `cache_control` is ignored (its cache is automatic), and the key may go as `x-api-key`.
+  - Her key typed by the owner, kept for DeepSeek's host alone.
+- **On the unit.**
+  - Her conversation was empty, so DeepSeek started from her last summary.
+  - She read her memory file, set her face, recorded a feeling, used her device tool (time, sensors), and answered in her own words. Her thinking is shown in her chat.
+  - 90–96 % read from DeepSeek's own cache; first token in 0.9–1.3 s.
+  - `/compact` summed up conversation 8 in her own words (3.1 s), and in conversation 9 she remembered the evening.
+  - Internal RAM 75.0 KB free, 41.4 KB least. A request costs her harness 0.3 s of CPU, against 1.4 s on Anthropic's (the TLS handshake).
+- **Not tried on DeepSeek:** a refusal. Its pages describe no safety check that declines.
