@@ -24,12 +24,17 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 QUEUE, SEEN, LOCK = [], [], threading.Lock()
+SYSTEM_AT = [0]
 RULES = {}   # "limit": a request over this many bytes is too long; "decline": one holding this text is declined
 
 ERRORS = {
     "e400": (400, "invalid_request_error", "output_config: Extra inputs are not permitted"),
     "e400_signature": (400, "invalid_request_error", "messages.3.content.0: Invalid signature in thinking block"),
     "e400_system": (400, "invalid_request_error", "role 'system' is not supported on this model"),
+    "e400_first_system": (400, "invalid_request_error", "messages.0: use the top-level 'system' parameter for the "
+                          "initial system prompt"),
+    "e400_system_after": (400, "invalid_request_error", "messages.{at}: role 'system' must follow a 'user' message or "
+                          "an 'assistant' message ending in a server tool result"),
     "e400_long": (400, "invalid_request_error", "prompt is too long: 312345 tokens > 200000 maximum"),
     "e401": (401, "authentication_error", "invalid x-api-key"),
     "e402": (402, "billing_error", "Your credit balance is too low to access the API."),
@@ -112,7 +117,14 @@ class Engine(BaseHTTPRequestHandler):
                 RULES.update(json.loads(body))
             return self.reply_json(200, RULES)
         with LOCK:
-            if QUEUE:
+            roles = [m.get("role") for m in json.loads(body).get("messages", [])] if body.startswith("{") else []
+            after = [i for i in range(1, len(roles)) if roles[i] == "system" and roles[i - 1] == "assistant"]
+            if roles[:1] == ["system"]:   # as Anthropic's API: a conversation may not start with a system message ...
+                how = "e400_first_system"
+            elif after:                   # ... and one comes only after a user message
+                how = "e400_system_after"
+                SYSTEM_AT[0] = after[0]
+            elif QUEUE:
                 how = QUEUE.pop(0)
             elif RULES.get("limit") and len(body) > RULES["limit"]:
                 how = "e400_long"
@@ -123,6 +135,7 @@ class Engine(BaseHTTPRequestHandler):
             SEEN.append(dict(look(body), answered=how, at=time.strftime("%H:%M:%S")))
         if how in ERRORS:
             status, kind, message = ERRORS[how]
+            message = message.replace("{at}", str(SYSTEM_AT[0]))
             data = json.dumps({"type": "error", "error": {"type": kind, "message": message}}).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")

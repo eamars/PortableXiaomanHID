@@ -64,3 +64,15 @@ What was built and measured, in order.
   - Quiet time Never → her status says no quiet compaction; back to 10 minutes → 587 s.
   - The clock was set in local time 8 s and 21 s after starts.
 - **Not checked:** which time server set the clock (the log does not say); brightness as seen (the owner's eyes).
+
+## The owner's check: Anthropic's engine, Claude Haiku 5.5, effort high, 1M window (2026-12-12)
+
+- **The real switch.** Her conversation 22, held with the local engine, was summed up by it (6.3 s), and Haiku started conversation 23 from that. It read her memory files and answered from them, its thinking summarized in her chat.
+- **Memory.** Internal RAM 78.5 KB free, 41.5 KB least, with HTTPS in use. A TLS handshake costs about 1.4 s of her harness's CPU time per request (each request is a new connection).
+- **Found:**
+  - Anthropic's API takes no `system` message first in a conversation, and one only right after a user message. Her new conversations now begin with a user message, and the first refusal of a later `system` message switches her to the user form for that engine, sending the same message again without summing up.
+  - The stand-in engine now refuses both as Anthropic does.
+  - Before that fix, the form refusal sent conversation 23 to be summed up from its words. Haiku's summary of a mostly Chinese conversation lacked "## People", and with one try only, the ladder ended at step 4. The carry held conversation 22's summary and the last exchanges, so little was lost. The summing-up prompt now says the headings stay in English as written; a bad summary from the words gets one more try; her chat shows how a bad summary began.
+  - Twice Haiku called her face and `stay_silent` together and wrote nothing. It did not come back after the fixes, and she later remembered "the quick check I missed". Left to watch, not changed: it is the agent's choice, and one model's habit.
+- **After the fixes, on Haiku:** she answered; `/compact` summed up conversation 24 in her own words; in conversation 25 she remembered the evening.
+- **Not yet:** DeepSeek's engine (decision 2); the switch with the local engine turned off (the stand-in's "old engine failing" case covers the path).

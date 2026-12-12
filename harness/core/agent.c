@@ -43,6 +43,7 @@ typedef struct {
     "## What happened\nWhat was said and done, in order, with anything decided.\n"                                    \
     "## Open threads\nPromises, questions and work still open.\n"                                                     \
     "## Your state\nYour mood, your face, and anything you were in the middle of.\n"                                  \
+    "Write these four headings in English exactly as they are, even if you write the rest in another language. "  \
     "Keep facts, names, numbers and wording that matter. Don't call any tools."
 static const char COMPACT_PROMPT[] =
     "[device] This conversation is about to be compacted: it will be replaced by your summary of it. "
@@ -461,7 +462,8 @@ static void context_message(agent_t *ag) {
     char when[64];
     plat_local_time(plat_epoch(), when, sizeof when);
     buf_t c = {0};
-    if (conv_size(ag) == 0 && ag->pending.n == 0) {
+    const bool first = conv_size(ag) == 0 && ag->pending.n == 0;
+    if (first) {
         buf_t carry = {0};
         buf_puts(&c, "[device] A new conversation starts.\n");
         if (store_read(CARRY, &carry, 256 * 1024) && carry.n) {
@@ -487,7 +489,9 @@ static void context_message(agent_t *ag) {
     }
     buf_free(&mood);
     buf_puts(&ag->pending, sep(ag));
-    buf_printf(&ag->pending, "{\"role\":\"%s\",\"content\":", ag->as_user ? "user" : "system");
+    // A conversation starts with a user message (Anthropic's API takes `system` only after one): its first [device]
+    // lines go as one, the later ones as `system` messages unless her engine takes none
+    buf_printf(&ag->pending, "{\"role\":\"%s\",\"content\":", ag->as_user || first ? "user" : "system");
     buf_json_str(&ag->pending, c.p, c.n);
     buf_puts(&ag->pending, "}\n");
     buf_free(&c);
@@ -530,8 +534,8 @@ bool agent_turn(agent_t *ag, const char *text) {
     // Her engine changed, or her conversation would not fit it with this message: summed up first (ADR-011)
     const bool changed = !same_engine(&now, &ag->held);
     if (changed || !fits(ag, strlen(text) + 4096)) {
-        if (changed) ag->as_user = false;   // the new engine's form is learnt again
         if (!sum_up(ag, changed ? "her engine changed" : "it would not fit her engine", true, 1)) return false;
+        if (changed) ag->as_user = false;   // summed up in the old engine's form; the new engine's is learnt again
     }
     size_t keep = ag->pending.n;  // tool results left from a turn that broke off
     bool fresh = conv_size(ag) == 0 && keep == 0;
@@ -540,7 +544,7 @@ bool agent_turn(agent_t *ag, const char *text) {
         note(ag, "out of memory building the message");
         return false;
     }
-    bool done = false, again = false;
+    bool done = false, again = false, form_again = false;
     for (int step = 0; step < ag->set.tool_steps && !done; step++) {
         // Her tools' results would not fit: summed up, and she carries on in the new conversation
         if (step > 0 && !fits(ag, 0)) {
@@ -589,16 +593,23 @@ bool agent_turn(agent_t *ag, const char *text) {
                 step--;
                 continue;
             }
-            // Too long, or a form her engine can't read: summed up (or only the form changed), and sent once more
+            // Her engine takes no `system` message there: her [device] lines go as user lines from now on, and her
+            // message once more; only if what is stored holds them too (refused again) is the conversation summed up
+            if (!form_again && f == F_FORM && about_system(&r) && !ag->as_user) {
+                form_again = true;
+                ag->as_user = true;
+                save_state(ag);
+                reply_free(&r);
+                if (step == 0) begin(ag, text);   // part way, her tools' results hold no device line: sent as they are
+                step--;
+                continue;
+            }
+            // Too long, or a form her engine can't read: summed up, and sent once more
             if (!again && (f == F_LONG || f == F_FORM)) {
                 again = true;
-                const bool system_form = f == F_FORM && about_system(&r);
-                const bool form_only = system_form && !ag->as_user && conv_size(ag) == 0;
-                if (system_form) ag->as_user = true;
-                bool ready = form_only;
-                if (form_only) buf_reset(&ag->pending);
-                else ready = sum_up(ag, f == F_LONG ? "her engine says it is too long" : "her engine can't read its form",
-                                    true, 2);
+                if (f == F_FORM && about_system(&r)) ag->as_user = true;
+                const bool ready = sum_up(ag, f == F_LONG ? "her engine says it is too long"
+                                                          : "her engine can't read its form", true, 2);
                 reply_free(&r);
                 if (!ready) return false;
                 if (step == 0) begin(ag, text);
@@ -865,6 +876,10 @@ static fail_t sum_try(agent_t *ag, int how, buf_t *sum, char *why, size_t wn) {
     if (!ok) {
         f = failure(&r);
         snprintf(why, wn, "%s", r.err);
+        if (f == F_FORM && about_system(&r) && !ag->as_user) {
+            ag->as_user = true;   // her prompt to sum up goes as a user line from the next try on
+            save_state(ag);
+        }
     } else if (!strcmp(r.stop, "refusal")) {
         f = F_DECLINED;
         snprintf(why, wn, "declined (%s)", declined_why(r.category));
@@ -875,7 +890,9 @@ static fail_t sum_try(agent_t *ag, int how, buf_t *sum, char *why, size_t wn) {
         else if (has_tool(&r)) snprintf(why, wn, "it called a tool");
         else if ((long)(sum->n / 2) > cap) snprintf(why, wn, "it is longer than %ld tokens", cap);
         for (int i = 0; !why[0] && i < 4; i++)
-            if (!sum->p || !strstr(sum->p, HEADINGS[i])) snprintf(why, wn, "it has no \"%s\"", HEADINGS[i]);
+            if (!sum->p || !strstr(sum->p, HEADINGS[i]))
+                snprintf(why, wn, "it has no \"%s\" (it began: %.*s)", HEADINGS[i],
+                         (int)utf8_cut(sum->p ? sum->p : "", sum->n, 90), sum->p ? sum->p : "");
         if (why[0]) f = F_OUTPUT;
     }
     reply_free(&r);
@@ -913,17 +930,17 @@ static bool sum_up(agent_t *ag, const char *why, bool must, int start) {
     engine_t now;
     engine_now(ag, &now);
     const bool changed = !same_engine(&now, &ag->held);
-    int plan[4], n = 0;
+    int plan[5], n = 0;
     if (!must) plan[n++] = 1;
-    else if (changed) plan[n++] = 3, plan[n++] = 2;
+    else if (changed) plan[n++] = 3, plan[n++] = 2, plan[n++] = 2;
     else {
         if (start == 1) plan[n++] = 1, plan[n++] = 1;   // the second only after a bad summary
-        plan[n++] = 2;
+        plan[n++] = 2, plan[n++] = 2;
     }
     note(ag, "summing up conversation %d (%s, %ld tokens)", ag->conv, why, ag->tokens);
     fail_t last = F_OK;
     for (int i = 0; i < n; i++) {
-        if (i > 0 && plan[i] == 1 && last != F_OUTPUT) continue;
+        if (i > 0 && plan[i] == plan[i - 1] && last != F_OUTPUT) continue;   // the same step again: a bad summary only
         buf_t sum = {0};
         char err[300] = "";
         last = sum_try(ag, plan[i], &sum, err, sizeof err);
