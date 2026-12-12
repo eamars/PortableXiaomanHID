@@ -31,6 +31,7 @@
 #define TAG "Her"
 
 #define SETTINGS HER_ROOT "/settings.json"
+#define SETTINGS_NEW SETTINGS ".new"   // written whole, then put in its place (an upload does the same)
 #define SHARED_DATA HER_ROOT "/data"   // before characters had their own: one folder for whoever she was
 #define CHAT_BYTES (48 * 1024)
 #define INBOX 4
@@ -451,11 +452,17 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
     buf_puts(&b, "\n}\n");
     jarena_free(&a);
     free(text);
+    // Written whole beside it, then put in its place: a restart or power cut part way leaves the old file or the new
+    // one, never an empty one (opening it to write empties it, and a crash there once lost her engine's settings)
     bool ok = !b.oom;
-    FILE *f = ok ? fopen(SETTINGS, "wb") : NULL;
+    FILE *f = ok ? fopen(SETTINGS_NEW, "wb") : NULL;
     ok = f != NULL && fwrite(b.p, 1, b.n, f) == b.n;
     if (f != NULL) {
         ok = fclose(f) == 0 && ok;
+    }
+    if (ok) {
+        remove(SETTINGS);
+        ok = rename(SETTINGS_NEW, SETTINGS) == 0;
     }
     if (ok) {
         know_text(b.p, b.n);
@@ -803,6 +810,11 @@ void her_start(void) {
         return;
     }
     write_builtin_characters();
+    // Stopped between removing her settings and putting the new ones in their place: the new ones are whole
+    struct stat st;
+    if (stat(SETTINGS, &st) != 0 && stat(SETTINGS_NEW, &st) == 0 && rename(SETTINGS_NEW, SETTINGS) == 0) {
+        ESP_LOGW(TAG, "Her settings taken from %s", SETTINGS_NEW);
+    }
     know();
     // Her stack is in internal RAM: tasks that write to flash can't have theirs in PSRAM
     if (xTaskCreatePinnedToCore(her_task, "her", TASK_STACK, NULL, 3, NULL, 0) != pdPASS) {

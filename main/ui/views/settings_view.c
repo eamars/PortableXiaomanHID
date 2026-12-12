@@ -168,7 +168,8 @@ static void add_row(settings_page_t *page, const setting_t *s, size_t index) {
                                    "with gravity; her engine and character stay.", action_run, (void *) s);
             } else {
                 settings_row_action(page, NULL, s->label, NULL, (void *) s, action_run,
-                                    s->careful ? question("%s?", s->label, index) : NULL, s->label, false);
+                                    s->careful ? (s->ask ? s->ask : question("%s?", s->label, index)) : NULL,
+                                    s->label, false);
             }
             break;
         default:   // read here; typed in a browser
