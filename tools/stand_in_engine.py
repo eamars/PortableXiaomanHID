@@ -9,9 +9,12 @@ and "path" in its settings file).
 Each request takes the next way of answering from a queue; with the queue empty it answers well: a short reply, or a
 summary under her four headings when she is asked to sum up. Fill the queue:
     POST /next   body: a JSON list of names, e.g. ["refusal", "e429", "ok"]
+    POST /rules  body: {"limit": 60000, "decline": "some text"}: like a real engine, a request over the limit is too
+                 long, and one holding the text is declined, whenever the queue is empty ({} clears them)
     GET  /seen   the last requests, summed up: their size, roles, thinking blocks, system messages, output_config
 Names: ok, refusal (declined before any output), refusal_mid (part way through), bad_summary (no headings),
 cut (stopped at max_tokens), tool (a tool call where none is wanted), drop (the connection closed part way),
+slow (answers after 30 s),
 e400, e400_signature, e400_system, e400_long, e401, e402, e403, e404, e413, e429, e500, e529.
 """
 import argparse
@@ -21,6 +24,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 QUEUE, SEEN, LOCK = [], [], threading.Lock()
+RULES = {}   # "limit": a request over this many bytes is too long; "decline": one holding this text is declined
 
 ERRORS = {
     "e400": (400, "invalid_request_error", "output_config: Extra inputs are not permitted"),
@@ -41,6 +45,11 @@ SUMMARY = ("## People\nThe owner, testing her with a stand-in engine.\n## What h
            "messages.\n## Open threads\nNone.\n## Your state\nCalm.")
 
 
+def asks_summary(body):
+    """Her harness asks for a summary (as it is, or from its words); a summary she carries is not a request for one"""
+    return "about to be compacted" in body[-3000:] or "has to be summed up" in body
+
+
 def look(body):
     """What a request held, in short, for GET /seen"""
     try:
@@ -49,11 +58,15 @@ def look(body):
         return {"bytes": len(body), "json": False}
     msgs = req.get("messages", [])
     blocks = [b for m in msgs for b in (m.get("content") if isinstance(m.get("content"), list) else [])]
-    return {"bytes": len(body), "model": req.get("model"), "messages": len(msgs),
+    roles = [m.get("role") for m in msgs]
+    kind = "plain words" if "has to be summed up" in body else "summing up" if asks_summary(body) else "turn"
+    return {"bytes": len(body), "model": req.get("model"), "kind": kind, "messages": len(msgs), "roles": "".join(
+            {"user": "u", "assistant": "a", "system": "s"}.get(r, "?") for r in roles),
+            "tools": "tools" in req,
             "system_in_messages": sum(m.get("role") == "system" for m in msgs),
             "thinking_blocks": sum(b.get("type") in ("thinking", "redacted_thinking") for b in blocks),
             "thinking": req.get("thinking"), "output_config": req.get("output_config"),
-            "summing_up": "## People" in body}
+            }
 
 
 class Engine(BaseHTTPRequestHandler):
@@ -93,8 +106,20 @@ class Engine(BaseHTTPRequestHandler):
             with LOCK:
                 QUEUE.extend(json.loads(body))
             return self.reply_json(200, {"queued": len(QUEUE)})
+        if self.path == "/rules":
+            with LOCK:
+                RULES.clear()
+                RULES.update(json.loads(body))
+            return self.reply_json(200, RULES)
         with LOCK:
-            how = QUEUE.pop(0) if QUEUE else "ok"
+            if QUEUE:
+                how = QUEUE.pop(0)
+            elif RULES.get("limit") and len(body) > RULES["limit"]:
+                how = "e400_long"
+            elif RULES.get("decline") and RULES["decline"] in body:
+                how = "refusal"
+            else:
+                how = "ok"
             SEEN.append(dict(look(body), answered=how, at=time.strftime("%H:%M:%S")))
         if how in ERRORS:
             status, kind, message = ERRORS[how]
@@ -107,7 +132,10 @@ class Engine(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        summing_up = "## People" in body
+        summing_up = asks_summary(body)
+        if how == "slow":   # a summary that takes 30 s: time to restart the unit part way
+            time.sleep(30)
+            how = "ok"
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")

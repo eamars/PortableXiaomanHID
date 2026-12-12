@@ -37,18 +37,26 @@ typedef struct {
     char err[400];
 } reply_t;
 
+#define SUM_HEADINGS                                                                                                   \
+    "under exactly these four headings:\n"                                                                            \
+    "## People\nWho you talked with, and what you know about them.\n"                                                 \
+    "## What happened\nWhat was said and done, in order, with anything decided.\n"                                    \
+    "## Open threads\nPromises, questions and work still open.\n"                                                     \
+    "## Your state\nYour mood, your face, and anything you were in the middle of.\n"                                  \
+    "Keep facts, names, numbers and wording that matter. Don't call any tools."
 static const char COMPACT_PROMPT[] =
     "[device] This conversation is about to be compacted: it will be replaced by your summary of it. "
-    "Write the summary now, for yourself, in plain words, under exactly these four headings:\n"
-    "## People\nWho you talked with, and what you know about them.\n"
-    "## What happened\nWhat was said and done, in order, with anything decided.\n"
-    "## Open threads\nPromises, questions and work still open.\n"
-    "## Your state\nYour mood, your face, and anything you were in the middle of.\n"
-    "Keep facts, names, numbers and wording that matter. Don't call any tools.";
+    "Write the summary now, for yourself, in plain words, " SUM_HEADINGS;
+// The same from the conversation's words (ADR-011): no thinking, tool blocks or system messages, on any engine
+static const char PLAIN_PROMPT[] =
+    "[device] Your conversation has to be summed up before it can go on; here it is in words: what it carried from "
+    "before, then what was said (\"Owner:\" is who you talked with, \"You:\" is you, [device] lines are the device). "
+    "Write your summary of all of it now, for yourself, in plain words, " SUM_HEADINGS;
 static const char *HEADINGS[] = {"## People", "## What happened", "## Open threads", "## Your state"};
 
 static const char STATE[] = "state.json";
 static const char CARRY[] = "carry.txt";
+static const char CARRY_DECLINED[] = "carry_declined.txt";   // a summary her engine would not take (ADR-011)
 
 static bool mute;  // true while a summary is written: it isn't her talking
 
@@ -73,25 +81,56 @@ static void note(agent_t *ag, const char *fmt, ...) {
 }
 
 static void save_state(agent_t *ag) {
-    char s[200];
-    int k = snprintf(s, sizeof s, "{\"conv\":%d,\"tokens\":%ld,\"last_active\":%lld,\"face\":\"%s\",\"look\":\"%s\"}\n",
-                     ag->conv, ag->tokens, (long long)ag->last_active, ag->face, ag->look);
-    store_write(STATE, s, (size_t)k);
+    buf_t s = {0};
+    buf_printf(&s, "{\"conv\":%d,\"tokens\":%ld,\"bytes\":%zu,\"last_active\":%lld,\"face\":\"%s\",\"look\":\"%s\","
+               "\"as_user\":%s,\"declines\":%d,\"may_wait\":%s,\"summed\":",
+               ag->conv, ag->tokens, ag->counted_bytes, (long long)ag->last_active, ag->face, ag->look,
+               ag->as_user ? "true" : "false", ag->declines, ag->may_wait ? "true" : "false");
+    buf_json_str(&s, ag->summed, strlen(ag->summed));
+    buf_puts(&s, ",\"held\":{\"host\":");
+    buf_json_str(&s, ag->held.host, strlen(ag->held.host));
+    buf_printf(&s, ",\"port\":%d,\"path\":", ag->held.port);
+    buf_json_str(&s, ag->held.path, strlen(ag->held.path));
+    buf_printf(&s, ",\"tls\":%s,\"model\":", ag->held.tls ? "true" : "false");
+    buf_json_str(&s, ag->held.model, strlen(ag->held.model));
+    buf_puts(&s, "}}\n");
+    if (!s.oom) store_write(STATE, s.p, s.n);
+    buf_free(&s);
 }
 
-static void prefix_build(agent_t *ag, buf_t *p) {
+static void engine_now(const agent_t *ag, engine_t *e) {
+    memset(e, 0, sizeof *e);
+    snprintf(e->host, sizeof e->host, "%s", ag->set.host);
+    e->port = ag->set.port;
+    snprintf(e->path, sizeof e->path, "%s", ag->set.path);
+    e->tls = ag->set.tls;
+    snprintf(e->model, sizeof e->model, "%s", ag->set.model);
+}
+
+static bool same_engine(const engine_t *a, const engine_t *b) {
+    return !strcmp(a->host, b->host) && a->port == b->port && !strcmp(a->path, b->path) && a->tls == b->tls &&
+           !strcmp(a->model, b->model);
+}
+
+// The request's fixed front: the model, her character prompt, her tools (a conversation holding tool calls needs them)
+static void prefix_build_for(agent_t *ag, buf_t *p, const char *model, bool tools) {
     const settings_t *s = &ag->set;
     buf_puts(p, "{\"model\":");
-    buf_json_str(p, s->model, strlen(s->model));
+    buf_json_str(p, model, strlen(model));
     buf_printf(p, ",\"max_tokens\":%d,\"stream\":true", s->max_tokens);
     if (s->thinking) buf_puts(p, ",\"thinking\":{\"type\":\"adaptive\"}");
     // The top-level breakpoint follows the newest message; the explicit one keeps tools + her prompt.
     buf_puts(p, ",\"cache_control\":{\"type\":\"ephemeral\"},\"system\":[{\"type\":\"text\",\"text\":");
     buf_json_str(p, ag->system, strlen(ag->system));
-    buf_puts(p, ",\"cache_control\":{\"type\":\"ephemeral\"}}],\"tools\":");
-    buf_puts(p, ag->tools);
+    buf_puts(p, ",\"cache_control\":{\"type\":\"ephemeral\"}}]");
+    if (tools) {
+        buf_puts(p, ",\"tools\":");
+        buf_puts(p, ag->tools);
+    }
     buf_puts(p, ",\"messages\":[");
 }
+
+static void prefix_build(agent_t *ag, buf_t *p) { prefix_build_for(ag, p, ag->set.model, true); }
 
 // ------------------------------------------------------------ the stream of events
 static void block_free(block_t *b) {
@@ -163,8 +202,9 @@ static void event(agent_t *ag, reply_t *r, const char *data, size_t n) {
         snprintf(r->stop, sizeof r->stop, "%s", jstr(jget(jget(e, "delta"), "stop_reason"), ""));
         snprintf(r->category, sizeof r->category, "%s", jstr(jget(jget(jget(e, "delta"), "stop_details"), "category"), ""));
         usage(r, jget(e, "usage"));
-    } else if (!strcmp(type, "error")) {
-        snprintf(r->err, sizeof r->err, "the engine: %s", jstr(jget(jget(e, "error"), "message"), data));
+    } else if (!strcmp(type, "error")) {   // part way: overloaded, or its own problem
+        snprintf(r->err, sizeof r->err, "her engine stopped part way: %s", jstr(jget(jget(e, "error"), "message"), data));
+        r->broke = true;
     }
     jarena_free(&a);
 }
@@ -201,19 +241,25 @@ static const char *declined_why(const char *category) {
          : category[0] ? category : "no reason given";
 }
 
-// Sends prefix + transcript + pending, and reads the reply's events.
-static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
+// Sends prefix + a transcript (rel, or none) + tail to engine e, and reads the reply's events.
+static bool request_to(agent_t *ag, const engine_t *e, const buf_t *prefix, const char *rel, const buf_t *tail,
+                       reply_t *r) {
     memset(r, 0, sizeof *r);
-    char rel[40], path[300];
-    conv_rel(ag->conv, rel, sizeof rel);
-    store_path(path, sizeof path, rel);
-    long fsize = conv_size(ag);
-    r->req_bytes = prefix->n + (size_t)fsize + ag->pending.n + 2;
+    char path[300] = "";
+    long fsize = 0;
+    if (rel) {
+        store_path(path, sizeof path, rel);
+        fsize = store_size(rel);
+        if (fsize < 0) fsize = 0;
+    }
+    r->req_bytes = prefix->n + (size_t)fsize + tail->n + 2;
+    // Her key goes only to the host it was given for (an engine she was held with before may be another one)
+    const char *key = strcmp(e->host, ag->set.host) ? "" : ag->set.api_key;
     char headers[300];
-    snprintf(headers, sizeof headers, "anthropic-version: 2023-06-01\r\n%s%s%s", ag->set.api_key[0] ? "x-api-key: " : "",
-             ag->set.api_key, ag->set.api_key[0] ? "\r\n" : "");
+    snprintf(headers, sizeof headers, "anthropic-version: 2023-06-01\r\n%s%s%s", key[0] ? "x-api-key: " : "", key,
+             key[0] ? "\r\n" : "");
     // HTTPS checks her engine's certificate against the date: before the clock is set (1970 at start) it would fail
-    if (ag->set.tls && plat_epoch() < 1700000000) {
+    if (e->tls && plat_epoch() < 1700000000) {
         note(ag, "waiting for the time before reaching her engine (HTTPS needs it)");
         for (int i = 0; i < 60 && plat_epoch() < 1700000000; i++) plat_sleep_ms(1000);
         if (plat_epoch() < 1700000000) {
@@ -225,7 +271,7 @@ static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
     int64_t cpu0 = plat_cpu_ms();
     r->t0 = plat_ms();
     http_t h;
-    if (!http_open(&h, ag->set.host, ag->set.port, ag->set.tls, ag->set.path, headers, r->req_bytes)) {
+    if (!http_open(&h, e->host, e->port, e->tls, e->path, headers, r->req_bytes)) {
         snprintf(r->err, sizeof r->err, "can't reach her engine: %s", plat_tcp_error());
         r->broke = h.sock != -2;
         return false;
@@ -238,7 +284,7 @@ static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
         while (ok && (k = fread(chunk, 1, sizeof chunk, f)) > 0) ok = http_send(&h, chunk, k);
         fclose(f);
     }
-    ok = ok && http_send(&h, ag->pending.p ? ag->pending.p : "", ag->pending.n) && http_send(&h, "]}", 2);
+    ok = ok && http_send(&h, tail->p ? tail->p : "", tail->n) && http_send(&h, "]}", 2);
     if (!ok) {
         snprintf(r->err, sizeof r->err, "the request broke off while sending");
         r->broke = true;
@@ -276,6 +322,15 @@ static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
     r->total_ms = plat_ms() - r->t0;
     r->cpu_ms = plat_cpu_ms() - cpu0;
     return !r->err[0];
+}
+
+// Her turn's request: her engine, her conversation, what is waiting to be added to it
+static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
+    engine_t e;
+    engine_now(ag, &e);
+    char rel[40];
+    conv_rel(ag->conv, rel, sizeof rel);
+    return request_to(ag, &e, prefix, rel, &ag->pending, r);
 }
 
 static void stats(agent_t *ag, const char *kind, const reply_t *r) {
@@ -426,7 +481,7 @@ static void context_message(agent_t *ag) {
     }
     buf_free(&mood);
     buf_puts(&ag->pending, sep(ag));
-    buf_puts(&ag->pending, "{\"role\":\"system\",\"content\":");
+    buf_printf(&ag->pending, "{\"role\":\"%s\",\"content\":", ag->as_user ? "user" : "system");
     buf_json_str(&ag->pending, c.p, c.n);
     buf_puts(&ag->pending, "}\n");
     buf_free(&c);
@@ -438,21 +493,55 @@ static long threshold(const agent_t *ag) {
     return a < b ? a : b;
 }
 
-bool agent_turn(agent_t *ag, const char *text) {
-    size_t keep = ag->pending.n;  // tool results left from a turn that broke off
-    hx_store.written = 0;
-    ag->silent = false;
-    bool fresh = conv_size(ag) == 0 && keep == 0;
+// Her message, with what the device says first, into what is waiting to be sent
+static void begin(agent_t *ag, const char *text) {
     context_message(ag);
     buf_puts(&ag->pending, ",{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":");
     buf_json_str(&ag->pending, text, strlen(text));
     buf_puts(&ag->pending, "}]}\n");
+}
+
+// After her conversation was summed up part way through her tools, she carries on in the new one
+static void carry_on(agent_t *ag) {
+    context_message(ag);
+    buf_puts(&ag->pending, ",{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[device] Your conversation was "
+             "summed up while you were using your tools; their last results were not kept. Carry on from your "
+             "summary.\"}]}\n");
+}
+
+typedef enum { F_OK, F_PASSES, F_USERS, F_DECLINED, F_LONG, F_FORM, F_OUTPUT } fail_t;
+static bool sum_up(agent_t *ag, const char *why, bool must, int start);
+static bool fits(const agent_t *ag, size_t more);
+static fail_t failure(const reply_t *r);
+static bool about_system(const reply_t *r);
+
+bool agent_turn(agent_t *ag, const char *text) {
+    hx_store.written = 0;
+    ag->silent = false;
+    engine_t now;
+    engine_now(ag, &now);
+    if (conv_size(ag) == 0 && ag->pending.n == 0) ag->held = now;
+    // Her engine changed, or her conversation would not fit it with this message: summed up first (ADR-011)
+    const bool changed = !same_engine(&now, &ag->held);
+    if (changed || !fits(ag, strlen(text) + 4096)) {
+        if (changed) ag->as_user = false;   // the new engine's form is learnt again
+        if (!sum_up(ag, changed ? "her engine changed" : "it would not fit her engine", true, 1)) return false;
+    }
+    size_t keep = ag->pending.n;  // tool results left from a turn that broke off
+    bool fresh = conv_size(ag) == 0 && keep == 0;
+    begin(ag, text);
     if (ag->pending.oom) {
         note(ag, "out of memory building the message");
         return false;
     }
-    bool done = false;
+    bool done = false, again = false;
     for (int step = 0; step < ag->set.tool_steps && !done; step++) {
+        // Her tools' results would not fit: summed up, and she carries on in the new conversation
+        if (step > 0 && !fits(ag, 0)) {
+            if (!sum_up(ag, "her tools' results would not fit her engine", true, 1)) return false;
+            carry_on(ag);
+            fresh = true;
+        }
         reply_t r;
         buf_t msg = {0};
         char err[200] = "";
@@ -478,19 +567,57 @@ bool agent_turn(agent_t *ag, const char *text) {
         buf_free(&msg);
         if (!ok) {
             note(ag, "%s", r.err);
+            const fail_t f = declined ? F_DECLINED : failure(&r);
             if (step == 0) {  // her message wasn't answered: take it back, keep what was there before
                 ag->pending.n = keep;
                 if (ag->pending.p) ag->pending.p[keep] = 0;
+            }
+            // Too long, or a form her engine can't read: summed up (or only the form changed), and sent once more
+            if (!again && (f == F_LONG || f == F_FORM)) {
+                again = true;
+                const bool system_form = f == F_FORM && about_system(&r);
+                const bool form_only = system_form && !ag->as_user && conv_size(ag) == 0;
+                if (system_form) ag->as_user = true;
+                bool ready = form_only;
+                if (form_only) buf_reset(&ag->pending);
+                else ready = sum_up(ag, f == F_LONG ? "her engine says it is too long" : "her engine can't read its form",
+                                    true, 2);
+                reply_free(&r);
+                if (!ready) return false;
+                if (step == 0) begin(ag, text);
+                else carry_on(ag);
+                fresh = true;
+                step--;
+                continue;
             }
             if (declined) {   // what was declined is not sent again: her tools' waiting results go as errors instead
                 buf_reset(&ag->pending);
                 results_instead(ag, "Declined by your engine's safety check: this result was not sent.");
                 snprintf(ag->declined, sizeof ag->declined, "%s", declined_why(r.category));
+                ag->declines++;
+                if (conv_size(ag) > 0 && ag->declines >= 2) {
+                    // Two in a row: the conversation, not the message, is what is declined
+                    if (sum_up(ag, "her engine declined two messages in a row", true, 2)) ag->declines = 2;
+                } else if (conv_size(ag) == 0 && ag->declines >= 3) {
+                    buf_t c = {0};
+                    if (store_read(CARRY, &c, 256 * 1024) && c.n) {
+                        if (store_write(CARRY_DECLINED, c.p, c.n)) store_remove(CARRY);
+                        note(ag, "her engine declined even the start of a new conversation: she starts again without "
+                                 "her summary (kept in %s)", CARRY_DECLINED);
+                    } else {
+                        note(ag, "her engine declines a new conversation with nothing carried over: her memory files or "
+                                 "her character are what it declines");
+                    }
+                    buf_free(&c);
+                }
+                save_state(ag);
             }
             reply_free(&r);
             return false;
         }
+        ag->declines = 0;
         ag->tokens = r.in + r.cw + r.cr + r.out;
+        ag->counted_bytes = r.req_bytes;
         if (fresh) store_remove(CARRY), fresh = false;
         if (!strcmp(r.stop, "tool_use") && has_tool(&r)) run_tools(ag, &r), done = ag->silent;  // her receipt goes next time
         else done = true;
@@ -501,7 +628,7 @@ bool agent_turn(agent_t *ag, const char *text) {
     if (!done) note(ag, "stopped after %d steps; her tool results go with the next message", ag->set.tool_steps);
     ag->last_active = plat_epoch();
     save_state(ag);
-    if (ag->tokens >= threshold(ag)) agent_compact(ag, "size");
+    if (!ag->may_wait && ag->tokens >= threshold(ag)) agent_compact(ag, "size");
     return true;
 }
 
@@ -540,61 +667,300 @@ static void last_exchange(int conv, buf_t *said, buf_t *reply) {
     store_each_line(rel, exchange_line, &x);
 }
 
-bool agent_compact(agent_t *ag, const char *why) {
-    if (conv_size(ag) == 0) return false;
-    size_t keep = ag->pending.n;
-    buf_puts(&ag->pending, ",{\"role\":\"system\",\"content\":");
-    buf_json_str(&ag->pending, COMPACT_PROMPT, strlen(COMPACT_PROMPT));
-    buf_puts(&ag->pending, "}\n");
+// ------------------------------------------------------------ summing up (ADR-011)
+// Her conversation in words: its first message (what it carried from before) whole in head, the rest in body, one
+// line each, cut short; her talk, the owner's words and hers alone, in talk. No thinking, tool blocks or system roles.
+typedef struct {
+    buf_t *head, *body, *talk;
+    bool first_seen;
+} plain_t;
+
+static size_t utf8_cut(const char *s, size_t n, size_t max) {
+    if (n <= max) return n;
+    while (max && (s[max] & 0xC0) == 0x80) max--;   // not inside a character
+    return max;
+}
+
+static void plain_put(buf_t *to, const char *who, const char *s, size_t n, size_t max) {
+    size_t k = utf8_cut(s, n, max);
+    buf_puts(to, who);
+    for (size_t i = 0; i < k; i++) buf_put(to, s[i] == '\n' ? " " : s + i, 1);   // a line each
+    if (k < n) buf_puts(to, " [...]");
+    buf_puts(to, "\n");
+}
+
+static void plain_line(void *ctx, const char *s, size_t n, int no) {
+    plain_t *x = ctx;
+    (void)no;
+    if (n && *s == ',') s++, n--;
+    jarena_t a = {0};
+    jv_t *m = json_parse(&a, s, n);
+    const char *role = jstr(jget(m, "role"), "");
+    const jv_t *c = jget(m, "content");
+    const bool first = !x->first_seen;
+    x->first_seen = true;
+    if (c && c->t == J_STR) {   // a [device] line, as a system message or a user one
+        if (first) buf_put(x->head, c->s, c->n);
+        else plain_put(x->body, "", c->s, c->n, 400);
+    }
+    for (const jv_t *b = c && c->t == J_ARR ? c->kid : NULL; b; b = b->next) {
+        const char *type = jstr(jget(b, "type"), "");
+        const jv_t *t = jget(b, "text");
+        if (!strcmp(type, "text") && t && t->t == J_STR) {
+            const bool user = !strcmp(role, "user");
+            const bool device = t->n >= 8 && !strncmp(t->s, "[device]", 8);
+            if (first && device) {
+                buf_put(x->head, t->s, t->n);
+                continue;
+            }
+            plain_put(x->body, device ? "" : user ? "Owner: " : "You: ", t->s, t->n, device ? 400 : 4000);
+            if (!device) plain_put(x->talk, user ? "Owner: " : "You: ", t->s, t->n, 4000);
+        } else if (!strcmp(type, "tool_use")) {
+            buf_t in = {0};
+            const char *name = jstr(jget(b, "name"), "");
+            buf_printf(&in, "(you used %s) ", name);
+            plain_put(x->body, in.p ? in.p : "", "", 0, 0);
+            buf_free(&in);
+        } else if (!strcmp(type, "tool_result")) {
+            const jv_t *r = jget(b, "content");
+            if (r && r->t == J_STR) plain_put(x->body, "(its result) ", r->s, r->n, 300);
+        }
+    }
+    jarena_free(&a);
+}
+
+static void plain_of(agent_t *ag, buf_t *head, buf_t *body, buf_t *talk) {
+    char rel[40];
+    conv_rel(ag->conv, rel, sizeof rel);
+    plain_t x = {head, body, talk, false};
+    store_each_line(rel, plain_line, &x);
+}
+
+// What a conversation's first message carried from before: the summary between its first line and her memory list
+static void carried(const buf_t *head, buf_t *out) {
+    static const char START[] = "A new conversation starts.\n", MEMS[] = "Your memory files:";
+    const char *s = head->p ? strstr(head->p, START) : NULL;
+    if (!s) return;
+    s += strlen(START);
+    const char *e = strstr(s, MEMS);
+    size_t n = e ? (size_t)(e - s) : strlen(s);
+    while (n && (s[n - 1] == '\n' || s[n - 1] == ' ')) n--;
+    buf_put(out, s, n);
+}
+
+// The newest whole lines of `from` that fit in max bytes
+static void newest_lines(const buf_t *from, size_t max, buf_t *out) {
+    if (!from->n) return;
+    size_t at = from->n > max ? from->n - max : 0;
+    if (at) {
+        const char *nl = memchr(from->p + at, '\n', from->n - at);
+        at = nl ? (size_t)(nl - from->p) + 1 : from->n;
+    }
+    buf_put(out, from->p + at, from->n - at);
+}
+
+// A conversation's size in tokens, as her engine last counted it plus what was added since, or until it has counted,
+// from its bytes on the safe side (two bytes a token: fewer than any text takes)
+static long estimate(const agent_t *ag, size_t bytes) {
+    if (ag->tokens > 0 && ag->counted_bytes > 0 && bytes >= ag->counted_bytes)
+        return ag->tokens + (long)((bytes - ag->counted_bytes) / 2);
+    return (long)(bytes / 2);
+}
+
+// Whether her next request, with `more` bytes still to come, fits her window with room for her reply
+static bool fits(const agent_t *ag, size_t more) {
+    size_t bytes = prefix.n + (size_t)conv_size(ag) + ag->pending.n + more + 2;
+    return estimate(ag, bytes) + ag->set.max_tokens + 8192 <= ag->set.window;
+}
+
+// A summary is held to an eighth of her window, so a new conversation starts well inside any engine's
+static long summary_cap(const agent_t *ag) { return ag->set.window / 8; }
+
+// What a failed request means (ADR-011): it passes, it is the user's, declined, too long, or a form it can't read
+static fail_t failure(const reply_t *r) {
+    if (!strcmp(r->stop, "refusal")) return F_DECLINED;
+    if (r->broke) return F_PASSES;
+    if (r->status == 413 || strstr(r->err, "too long")) return F_LONG;
+    if (r->status == 400 && (strstr(r->err, "thinking") || strstr(r->err, "signature") || strstr(r->err, "'system'") ||
+                             strstr(r->err, "role system") || strstr(r->err, "system role")))
+        return F_FORM;
+    return F_USERS;   // 401-404, another 400, an untrusted certificate, the clock: her chat says what
+}
+
+static bool about_system(const reply_t *r) {
+    return strstr(r->err, "'system'") || strstr(r->err, "role system") || strstr(r->err, "system role");
+}
+
+// One try: 1 her engine on the conversation as it is; 2 her engine on its words; 3 the engine that held it, on it as
+// it is. The summary into sum, or what failed in why.
+static fail_t sum_try(agent_t *ag, int how, buf_t *sum, char *why, size_t wn) {
+    engine_t e;
+    if (how == 3) e = ag->held;
+    else engine_now(ag, &e);
+    buf_t pre = {0}, tail = {0};
+    char rel[40];
+    conv_rel(ag->conv, rel, sizeof rel);
+    const long cap = summary_cap(ag);
+    if (how == 2) {
+        prefix_build_for(ag, &pre, e.model, false);
+        buf_t head = {0}, body = {0}, talk = {0}, text = {0}, fit = {0};
+        plain_of(ag, &head, &body, &talk);
+        // What fits: her window, less her reply, a margin, her prompt and what it carried (two bytes a token)
+        long room = ag->set.window - ag->set.max_tokens - 8192 - (long)(pre.n / 2) - (long)(head.n / 2) - 1024;
+        size_t max = room > 0 ? (size_t)room * 2 : 0;
+        buf_puts(&text, PLAIN_PROMPT);
+        buf_printf(&text, " Keep it under %ld words.\n\n", cap / 2);
+        buf_put(&text, head.p ? head.p : "", head.n);
+        buf_puts(&text, "\n\n");
+        if (body.n > max) {
+            buf_puts(&text, "(the earlier part of the conversation does not fit here and is left out)\n");
+            newest_lines(&body, max, &fit);
+            buf_put(&text, fit.p ? fit.p : "", fit.n);
+        } else {
+            buf_put(&text, body.p ? body.p : "", body.n);
+        }
+        buf_puts(&tail, "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":");
+        buf_json_str(&tail, text.p ? text.p : "", text.n);
+        buf_puts(&tail, "}]}");
+        buf_free(&head), buf_free(&body), buf_free(&talk), buf_free(&text), buf_free(&fit);
+    } else {
+        prefix_build_for(ag, &pre, e.model, true);
+        buf_put(&tail, ag->pending.p ? ag->pending.p : "", ag->pending.n);   // her tools' waiting results go first
+        buf_printf(&tail, ",{\"role\":\"%s\",\"content\":", ag->as_user ? "user" : "system");
+        buf_t prompt = {0};
+        buf_printf(&prompt, "%s Keep it under %ld words.", COMPACT_PROMPT, cap / 2);
+        buf_json_str(&tail, prompt.p ? prompt.p : "", prompt.n);
+        buf_free(&prompt);
+        buf_puts(&tail, "}\n");
+    }
+    if (pre.oom || tail.oom) {
+        snprintf(why, wn, "out of memory");
+        buf_free(&pre), buf_free(&tail);
+        return F_USERS;
+    }
     reply_t r;
-    note(ag, "compacting conversation %d (%s, %ld tokens)", ag->conv, why, ag->tokens);
     mute = true;
-    bool ok = request(ag, &prefix, &r);
+    bool ok = request_to(ag, &e, &pre, how == 2 ? NULL : rel, &tail, &r);
     mute = false;
-    stats(ag, "compact", &r);
-    ag->pending.n = keep;
-    if (ag->pending.p) ag->pending.p[keep] = 0;
-    buf_t sum = {0};
-    for (int i = 0; i < r.nb; i++)
-        if (r.b[i].type == B_TEXT && r.b[i].text.n) buf_put(&sum, r.b[i].text.p, r.b[i].text.n);
-    char bad[200] = "";
-    if (!ok) snprintf(bad, sizeof bad, "%s", r.err);
-    else if (strcmp(r.stop, "end_turn")) snprintf(bad, sizeof bad, "it stopped with %s", r.stop);
-    else if (has_tool(&r)) snprintf(bad, sizeof bad, "it called a tool");
-    for (int i = 0; !bad[0] && i < 4; i++)
-        if (!sum.p || !strstr(sum.p, HEADINGS[i])) snprintf(bad, sizeof bad, "it has no \"%s\"", HEADINGS[i]);
+    stats(ag, how == 1 ? "compact" : how == 2 ? "compact_words" : "compact_held", &r);
+    buf_free(&pre), buf_free(&tail);
+    fail_t f = F_OK;
+    if (!ok) {
+        f = failure(&r);
+        snprintf(why, wn, "%s", r.err);
+    } else if (!strcmp(r.stop, "refusal")) {
+        f = F_DECLINED;
+        snprintf(why, wn, "declined (%s)", declined_why(r.category));
+    } else {
+        for (int i = 0; i < r.nb; i++)
+            if (r.b[i].type == B_TEXT && r.b[i].text.n) buf_put(sum, r.b[i].text.p, r.b[i].text.n);
+        if (strcmp(r.stop, "end_turn")) snprintf(why, wn, "it stopped with %s", r.stop);
+        else if (has_tool(&r)) snprintf(why, wn, "it called a tool");
+        else if ((long)(sum->n / 2) > cap) snprintf(why, wn, "it is longer than %ld tokens", cap);
+        for (int i = 0; !why[0] && i < 4; i++)
+            if (!sum->p || !strstr(sum->p, HEADINGS[i])) snprintf(why, wn, "it has no \"%s\"", HEADINGS[i]);
+        if (why[0]) f = F_OUTPUT;
+    }
     reply_free(&r);
-    if (bad[0]) {
-        note(ag, "summary refused: %s; the conversation goes on as it is", bad);
-        buf_free(&sum);
+    return f;
+}
+
+// A new conversation, carrying `carry`: written beside and put in place first, the conversation's number moved after
+// (a restart between them finds the old conversation whole, and sums it up again)
+static bool new_conversation(agent_t *ag, const buf_t *carry, const char *how) {
+    if (carry->oom || !store_write(CARRY, carry->p, carry->n)) {
+        note(ag, "her storage is full or can't be written: the summary can't be kept, and the conversation goes on");
         return false;
     }
-    buf_t said = {0}, reply = {0}, carry = {0};
-    last_exchange(ag->conv, &said, &reply);
-    buf_printf(&carry, "It continues conversation %d, which was compacted; your summary of it:\n\n", ag->conv);
-    buf_put(&carry, sum.p, sum.n);
-    if (said.n || reply.n) {
-        buf_puts(&carry, "\n\nIts last exchange, word for word:\nOwner: ");
-        buf_puts(&carry, said.p ? said.p : "");
-        buf_puts(&carry, "\nYou: ");
-        buf_puts(&carry, reply.p ? reply.p : "");
+    char when[64];
+    plat_local_time(plat_epoch(), when, sizeof when);
+    snprintf(ag->summed, sizeof ag->summed, "conversation %d %s, %s", ag->conv, how, when);
+    note(ag, "conversation %d -> %d: %s", ag->conv, ag->conv + 1, how);
+    ag->conv++;
+    ag->tokens = 0;
+    ag->counted_bytes = 0;
+    buf_reset(&ag->pending);  // tool results of the old conversation don't belong to the new one
+    engine_now(ag, &ag->held);
+    ag->declines = 0;
+    ag->may_wait = false;
+    save_state(ag);
+    return true;
+}
+
+// Sums up her conversation and starts a new one (ADR-011). One she may (quiet, asked, past her soft threshold): her
+// engine on the conversation as it is, and a failure leaves it as it is. One she must (it would not fit, her engine
+// says it is too long or can't read it, her engine changed, it keeps being declined): a ladder that always ends; it
+// stops only where her engine itself can't be used (no answer, her key), as then no turn could run either.
+static bool sum_up(agent_t *ag, const char *why, bool must, int start) {
+    if (conv_size(ag) == 0) return true;
+    engine_t now;
+    engine_now(ag, &now);
+    const bool changed = !same_engine(&now, &ag->held);
+    int plan[4], n = 0;
+    if (!must) plan[n++] = 1;
+    else if (changed) plan[n++] = 3, plan[n++] = 2;
+    else {
+        if (start == 1) plan[n++] = 1, plan[n++] = 1;   // the second only after a bad summary
+        plan[n++] = 2;
     }
-    ok = !carry.oom && store_write(CARRY, carry.p, carry.n);
-    if (ok) {
-        note(ag, "compacted: conversation %d -> %d, summary %zu bytes", ag->conv, ag->conv + 1, sum.n);
-        ag->conv++;
-        ag->tokens = 0;
-        buf_reset(&ag->pending);  // tool results of the old conversation don't belong to the new one
-        save_state(ag);
-    } else {
-        note(ag, "can't store the summary; the conversation goes on as it is");
+    note(ag, "summing up conversation %d (%s, %ld tokens)", ag->conv, why, ag->tokens);
+    fail_t last = F_OK;
+    for (int i = 0; i < n; i++) {
+        if (i > 0 && plan[i] == 1 && last != F_OUTPUT) continue;
+        buf_t sum = {0};
+        char err[300] = "";
+        last = sum_try(ag, plan[i], &sum, err, sizeof err);
+        const char *who = plan[i] == 3 ? "her previous engine" : plan[i] == 2 ? "her engine, from its words," : "her engine";
+        if (last == F_OK) {
+            buf_t said = {0}, reply = {0}, carry = {0};
+            last_exchange(ag->conv, &said, &reply);
+            buf_printf(&carry, "It continues conversation %d, which was summed up; your summary of it:\n\n", ag->conv);
+            buf_put(&carry, sum.p, sum.n);
+            if (said.n || reply.n) {
+                buf_puts(&carry, "\n\nIts last exchange, word for word:\nOwner: ");
+                buf_puts(&carry, said.p ? said.p : "");
+                buf_puts(&carry, "\nYou: ");
+                buf_puts(&carry, reply.p ? reply.p : "");
+            }
+            char how[120];
+            snprintf(how, sizeof how, "summed up by %s", plan[i] == 3 ? "her previous engine"
+                                                         : plan[i] == 2 ? "her engine from its words" : "her own words");
+            bool ok = new_conversation(ag, &carry, how);
+            buf_free(&sum), buf_free(&said), buf_free(&reply), buf_free(&carry);
+            return ok;
+        }
+        buf_free(&sum);
+        note(ag, "%s could not sum it up: %s", who, err);
+        if (!must) {
+            ag->may_wait = true;   // the next one waits for a quiet time, not every turn
+            save_state(ag);
+            note(ag, "the conversation goes on as it is");
+            return false;
+        }
+        if (plan[i] != 3 && (last == F_PASSES || last == F_USERS)) {
+            note(ag, "she sums it up before her next message, once her engine can be used");
+            return false;
+        }
     }
-    buf_free(&sum);
-    buf_free(&said);
-    buf_free(&reply);
-    buf_free(&carry);
+    // No engine: what it carried, her last exchanges word for word, and where the rest is. Always ends.
+    buf_t head = {0}, body = {0}, talk = {0}, before = {0}, carry = {0};
+    plain_of(ag, &head, &body, &talk);
+    carried(&head, &before);
+    const size_t cap = (size_t)summary_cap(ag) * 2;
+    buf_printf(&carry, "It continues conversation %d, which could not be summed up: its transcript is on your storage, "
+               "and recall finds it.", ag->conv);
+    if (before.n) {
+        buf_puts(&carry, "\n\nWhat it carried from before:\n");
+        buf_put(&carry, before.p, utf8_cut(before.p, before.n, cap / 2));
+    }
+    buf_puts(&carry, "\n\nIts last exchanges, word for word:\n");
+    newest_lines(&talk, cap > carry.n ? cap - carry.n : 0, &carry);
+    bool ok = new_conversation(ag, &carry, "could not be summed up: carried what it carried and its last exchanges");
+    buf_free(&head), buf_free(&body), buf_free(&talk), buf_free(&before), buf_free(&carry);
     return ok;
 }
+
+bool agent_compact(agent_t *ag, const char *why) { return sum_up(ag, why, false, 1); }
 
 int agent_quiet_left_s(const agent_t *ag) {
     if (conv_size(ag) == 0 || ag->tokens < ag->set.quiet_floor) return -1;
@@ -604,6 +970,7 @@ int agent_quiet_left_s(const agent_t *ag) {
 
 bool agent_idle(agent_t *ag) {
     if (agent_quiet_left_s(ag) != 0) return false;
+    ag->may_wait = false;
     if (agent_compact(ag, "quiet")) return true;
     // It failed (no engine, or a summary refused): the next try waits for another quiet time, not a moment
     ag->last_active = plat_epoch();
@@ -696,10 +1063,26 @@ bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx
         ag->last_active = (int64_t)jnum(jget(s, "last_active"), 0);
         snprintf(ag->face, sizeof ag->face, "%s", jstr(jget(s, "face"), "neutral"));
         snprintf(ag->look, sizeof ag->look, "%s", jstr(jget(s, "look"), "centre"));
+        ag->counted_bytes = (size_t)jnum(jget(s, "bytes"), 0);
+        ag->as_user = jbool(jget(s, "as_user"), false);
+        ag->declines = (int)jnum(jget(s, "declines"), 0);
+        ag->may_wait = jbool(jget(s, "may_wait"), false);
+        snprintf(ag->summed, sizeof ag->summed, "%s", jstr(jget(s, "summed"), ""));
+        const jv_t *h = jget(s, "held");
+        if (h) {
+            snprintf(ag->held.host, sizeof ag->held.host, "%s", jstr(jget(h, "host"), ""));
+            ag->held.port = (int)jnum(jget(h, "port"), 0);
+            snprintf(ag->held.path, sizeof ag->held.path, "%s", jstr(jget(h, "path"), ""));
+            ag->held.tls = jbool(jget(h, "tls"), false);
+            snprintf(ag->held.model, sizeof ag->held.model, "%s", jstr(jget(h, "model"), ""));
+        }
         jarena_free(&a);
     }
     buf_free(&st);
+    if (!ag->held.host[0]) engine_now(ag, &ag->held);   // a state from before ADR-011: held with the engine it has
     prefix_build(ag, &prefix);
+    // A count from before ADR-011 has no bytes: it was made of about all the conversation holds now
+    if (ag->tokens > 0 && !ag->counted_bytes) ag->counted_bytes = prefix.n + (size_t)conv_size(ag);
     if (prefix.oom) {
         snprintf(err, errn, "out of memory for the request's fixed front");
         return false;

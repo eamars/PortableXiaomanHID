@@ -888,9 +888,10 @@ static void her_task(void *arg) {
             agent_compact(&ag, "asked");
         } else if (!strcmp(msg, "/status")) {
             chat_line("[harness] conversation %d, %ld tokens, quiet compaction in %d s; memory %u KB now, %u KB peak, "
-                      "cap %u KB; storage %u of %u KB", ag.conv, ag.tokens, agent_quiet_left_s(&ag),
+                      "cap %u KB; storage %u of %u KB%s%s", ag.conv, ag.tokens, agent_quiet_left_s(&ag),
                       (unsigned) (hx_mem.now / 1024), (unsigned) (hx_mem.peak / 1024), (unsigned) (hx_mem.cap / 1024),
-                      (unsigned) (hx_store.used / 1024), (unsigned) (hx_store.cap / 1024));
+                      (unsigned) (hx_store.used / 1024), (unsigned) (hx_store.cap / 1024),
+                      ag.summed[0] ? "; last summed up: " : "", ag.summed);
         } else if (msg[0] == '/') {
             chat_line("[harness] commands: /compact, /status, /reload");
         } else {

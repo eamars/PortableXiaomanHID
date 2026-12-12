@@ -192,9 +192,9 @@ int main(int argc, char **argv) {
             wait_s(atoi(msg + 6));
         } else if (!strcmp(msg, "/status")) {
             printf("conversation %d, %ld tokens, quiet compaction in %d s; memory %zu KB now, %zu KB peak, cap %zu KB; "
-                   "storage %zu of %zu KB\n",
+                   "storage %zu of %zu KB%s%s\n",
                    ag.conv, ag.tokens, agent_quiet_left_s(&ag), hx_mem.now / 1024, hx_mem.peak / 1024, hx_mem.cap / 1024,
-                   hx_store.used / 1024, hx_store.cap / 1024);
+                   hx_store.used / 1024, hx_store.cap / 1024, ag.summed[0] ? "; last summed up: " : "", ag.summed);
         } else if (msg[0] == '/') {
             printf("harness commands: /compact, /status, /wait SECONDS, /quit\n");
         } else {

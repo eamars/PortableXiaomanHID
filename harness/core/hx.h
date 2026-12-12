@@ -93,6 +93,15 @@ typedef struct {
 } settings_t;
 bool settings_load(settings_t *s, const char *file, char *err, size_t errn);
 
+// ---- an engine: where a request goes, and the model it asks for ----
+typedef struct {
+    char host[96];
+    int port;
+    char path[64];
+    bool tls;
+    char model[96];
+} engine_t;
+
 // ---- what the harness shows; the host or the unit supplies it ----
 typedef struct {
     void (*text)(const char *s, size_t n);      // her words, as they stream
@@ -128,6 +137,13 @@ typedef struct {
     int n_expressions, n_looks;
     bool silent;          // she chose to let this turn pass without a word (stay_silent)
     char declined[48];    // her engine declined her last request (its category): she is told at her next turn
+    // Summing up (ADR-011)
+    engine_t held;        // the engine her conversation is held with: another one sums it up first
+    size_t counted_bytes; // the request's bytes when her engine last counted `tokens`
+    bool as_user;         // her engine takes no `system` messages: her [device] lines go as user messages
+    int declines;         // her engine's declines in a row
+    bool may_wait;        // a summing up she may do failed: the next one waits for a quiet time
+    char summed[200];     // how her last summing up went, for her status
 } agent_t;
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);
 bool agent_turn(agent_t *ag, const char *user_text);

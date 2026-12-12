@@ -22,3 +22,30 @@ What was built and measured, in order.
 - **Found on the way.** LittleFS will not replace a file another task has open (`EBUSY`), so a settings write that came while her task was reading the file at a reload failed ("could not write her settings"). The same held for any file the harness or an upload replaces while the remote control reads it. `plat_rename` now waits for the reader, up to 2 s; 6 pairs of settings writes 1 s apart all succeeded.
 - **Memory.** Internal RAM free 75.9 KB, least 40.4 KB, with HTTPS built in and not yet used: about what it was. The cost of a TLS session is measured with the owner's key (decision 2).
 - **Not yet checked:** a real HTTPS engine (Anthropic, DeepSeek): the owner's keys.
+
+## Summing up and its failures, with 8: changing engine (2026-12-12)
+
+- **Built** in the harness (`agent.c`), as the ADR's ladder.
+  - Before each request she checks that it fits her window: her engine's last count plus what was added since, or two bytes a token until it has counted.
+  - The engine her conversation is held with is kept in her state. Another engine (a new URL or model) sums it up through the old one first.
+  - Her engine's own failures are told apart (passes, the user's, declined, too long, a form it can't read, a bad summary). Each goes to the next step; only her current engine being unusable (no answer, her key) stops the ladder, since no turn could run then either.
+  - The fourth step needs no engine and always ends.
+  - A summary is asked to stay under an eighth of her window, in words.
+  - Her status says how her last summing up went.
+  - Not in the ADR's words but needed: a conversation summed up part way through her tools carries on in the new one with a line saying her tools' last results were not kept.
+- **Checked on the computer** (the computer's harness, two stand-in engines, one per old and new engine). All went to the step the ADR's table names:
+  - engine change with the old engine answering (summed up by it);
+  - engine change with the old engine failing (from the words, by the new one);
+  - "too long" at a turn (from the words, then her message sent again);
+  - a window set too small (summed up before the request);
+  - declined again and again (two in a row → new conversation; its first message declined → started again without the summary, kept in `carry_declined.txt`; again → said plainly);
+  - every summary bad (step 1 twice, step 2, then no engine: her last exchanges word for word and where the transcript is);
+  - `system` messages not taken (sent again as user lines, the conversation stored that way, no `system` roles in it);
+  - thinking blocks it can't read (from the words);
+  - a summing up she may do with her engine busy (the conversation goes on).
+- **Checked on the unit** (on a test character):
+  - engine change from one stand-in to another: summed up by the old one;
+  - "too long": from the words and sent again;
+  - a restart 10 s into a 30 s summary: the conversation whole and still current after the restart, then summed up normally.
+  - Her own conversation, back on her own engine, went on without a needless summing up (the one after the update was her usual quiet-time one, logged as `quiet`).
+- **Not yet:** the real switch from the local engine to a cloud one (the owner's key).
