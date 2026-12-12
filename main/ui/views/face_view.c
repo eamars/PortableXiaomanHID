@@ -1346,13 +1346,8 @@ void face_view_nudge(float vx) {
 }
 
 
-static void do_sleep(void *arg) {
-    const bool sleep = *(bool *) arg;
-    if (fv.screen == NULL || sleep == asleep) {
-        return;
-    }
-    asleep = sleep;
-    set_display_brightness(&io_handle, sleep ? 0 : display_brightness());
+void face_view_set_dark(bool dark) {
+    asleep = dark;
 }
 
 static void do_bright(void *arg) {
@@ -1368,13 +1363,6 @@ void face_view_brightness(uint8_t pct) {
     }
 }
 
-bool face_view_dark(void) {
-    return asleep;
-}
-
-void face_view_sleep(bool sleep) {
-    screen_run(do_sleep, &sleep, sizeof sleep);
-}
 
 
 int face_view_rotation(void) {

@@ -30,6 +30,7 @@
 #include "log_ring.h"
 #include "lvgl_display.h"
 #include "rtt.h"
+#include "standby.h"
 #include "screen.h"
 #include "display_flush.h"
 #include "her.h"
@@ -72,6 +73,9 @@ static const char HELP[] =
     "                                a chat message) to her turn, her engine's first token, and each thing she showed\n"
     "                                (think: the thinking face, face: her own, words: the bubble) asked, applied and\n"
     "                                first drawn; dark: the screen was dark then (header X-Rtt-Next)\n"
+    "GET  /standby?from=N            the screen's changes of state, a JSON line each: when (ms since start), to which\n"
+    "                                state, why, and for lighting the ms to the panel lit and to its first frame\n"
+    "POST /standby?face_down=1       as if she were laid face down (1) or lifted (0): her body's part, to test\n"
     "POST /ask                       a question on her screen, body JSON {\"question\":\"Tea or coffee?\",\"answers\":\n"
     "                                [\"tea\",\"coffee\"],\"default\":\"tea\",\"seconds\":60}: up to 4 answers to tap\n"
     "                                (none: typed in the chat page), the default standing if nobody answers in time,\n"
@@ -171,13 +175,14 @@ static esp_err_t status_get(httpd_req_t *req) {
     face_view_status(face, sizeof(face));
     wifi_status(net, sizeof(net));
     firmware_status(fw, sizeof(fw));
-    char takers[160];
+    char takers[160], screen[160];
     screen_lock_takers(takers, sizeof takers);
+    standby_describe(screen, sizeof screen);
     snprintf(buf, 2 * REPLY_SIZE,
-             "{\"firmware\":\"%s\",\"firmware_check\":%s,\"screen_lock_takers\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"her\":%s,"
+             "{\"firmware\":\"%s\",\"firmware_check\":%s,\"screen_lock_takers\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"screen\":%s,\"her\":%s,"
              "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u,\"min_psram\":%u}",
              esp_app_get_description()->version, fw, takers, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), upload, net,
-             face,
+             screen, face,
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
@@ -374,6 +379,38 @@ static esp_err_t rtt_get(httpd_req_t *req) {
     const esp_err_t ret = httpd_resp_send(req, buf, n);
     free(buf);
     return ret;
+}
+
+
+// The screen's changes of state, a record a line (ADR-012, standby.h)
+static esp_err_t standby_get(httpd_req_t *req) {
+    char value[16];
+    const uint32_t from = query(req, "from", value, sizeof(value)) ? strtoul(value, NULL, 10) : 0;
+    char *buf = heap_caps_malloc(RTT_CHUNK, MALLOC_CAP_SPIRAM);
+    if (buf == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    uint32_t next;
+    const size_t n = standby_read(from, buf, RTT_CHUNK, &next);
+    char at[16];
+    snprintf(at, sizeof(at), "%lu", (unsigned long) next);
+    httpd_resp_set_type(req, "application/x-ndjson; charset=utf-8");
+    httpd_resp_set_hdr(req, "X-Standby-Next", at);
+    const esp_err_t ret = httpd_resp_send(req, buf, n);
+    free(buf);
+    return ret;
+}
+
+
+// Stands in for her body lying face down (face_down=1) or lifted (0), as /touch for a finger: to test the screen's
+// states without hands
+static esp_err_t standby_post(httpd_req_t *req) {
+    char value[8];
+    if (!query(req, "face_down", value, sizeof(value))) {
+        return reply(req, "400 Bad Request", "text/plain", "face_down=1 or 0\n");
+    }
+    standby_face_down(value[0] == '1');
+    return reply(req, "200 OK", "text/plain", "ok\n");
 }
 
 
@@ -1235,6 +1272,8 @@ esp_err_t remote_http_start(void) {
         {.uri = "/log", .method = HTTP_GET, .handler = log_get},
         {.uri = "/events", .method = HTTP_GET, .handler = events_get},
         {.uri = "/rtt", .method = HTTP_GET, .handler = rtt_get},
+        {.uri = "/standby", .method = HTTP_GET, .handler = standby_get},
+        {.uri = "/standby", .method = HTTP_POST, .handler = standby_post},
         {.uri = "/ask", .method = HTTP_POST, .handler = ask_post},
         {.uri = "/questions", .method = HTTP_GET, .handler = questions_get},
         {.uri = "/answer", .method = HTTP_POST, .handler = answer_post},

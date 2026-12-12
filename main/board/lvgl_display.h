@@ -51,4 +51,7 @@ extern esp_lcd_panel_io_handle_t io_handle;
 uint8_t display_brightness(void);
 bool display_brightness_keep(uint8_t pct);
 
+// The panel asleep and nothing drawn (true), or lit and drawn again: on the screen's task (standby.c, ADR-012)
+void display_dark(bool dark);
+
 #endif  // LVGL_DISPLAY_H_

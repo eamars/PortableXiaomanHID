@@ -33,9 +33,8 @@ void face_view_motion(float ax, float hang);
 void face_view_nudge(float vx);
 
 // Asleep: the screen dark and her face still; awake: the screen lit, her face as it was
-void face_view_sleep(bool asleep);
-// Whether the screen is dark now (asleep face down)
-bool face_view_dark(void);
+// On the screen's task (standby.c): her face's clock stopped while the screen is dark, and running again
+void face_view_set_dark(bool dark);
 // The screen's brightness, kept, and shown at once unless she is lying face down (ADR-011)
 void face_view_brightness(uint8_t pct);
 

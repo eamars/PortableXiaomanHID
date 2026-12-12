@@ -26,3 +26,16 @@ What it says:
 - **Found on the way:** in 3 of 30 turns the thinking face was applied but nothing was drawn until her own face came, 2.0–2.4 s later: the thinking face did not show. All three followed a turn that ended on a strong face (surprised, dizzy). Not looked into yet.
 
 Not measured yet: the screen dark (face down) is done by hand, and the transitions come with steps 2 and 3; each step is measured against this table.
+
+## Step 2: dark, face down (2026-12-13)
+
+**Built:** `main/ui/views/standby.c` owns the screen's state, changed only on the screen's task. Dark: nothing may mark the screen to be drawn (`lv_display_enable_invalidation`), display off, then the panel's sleep-in (`display_dark`, `lvgl_display.c`); her face's clock stops (`face_view_set_dark`). Lit: sleep-out (60 ms), display on at her brightness, the whole screen drawn again. Her body asks for it (`standby_face_down`) where it used to dim the panel to 0; its sleep words moved to standby: "you were laid face down, and your screen went dark" is a quiet event (in the feed, starting no turn: `events_add_quiet`), "you were lifted again, and your screen lit" starts her turn. `/status` gives the screen's state; `GET /standby` each change with its timing; `POST /standby?face_down=1|0` stands in for her body, to test without hands.
+
+**Found on the way:** pausing LVGL's refresh timer does not hold: LVGL 9 resumes it whenever anything is marked to be drawn, and with her agent on, frames went on being sent to the sleeping panel. Disabling invalidation is what holds.
+
+**On the unit:**
+
+- Dark: no refresh in 82 s across six turns of hers (`/stats`); both cores 94.8% idle (5.2% busy: the sensor's driver at its full rate, 3.2%).
+- Lighting: the panel on 59–60 ms after the cause, the first frame 81–88 ms, in each of 17 wakes; 20 dark/light cycles in a row, some 50 ms apart, without a stall or a restart.
+- The picture after a wake drawn whole, with what she said while she was being lifted.
+- Her round trip while dark, against the lit baseline (median / max, `logs/rtt_step2_dark.jsonl`): a knock's turn begins at 3000 / 5417 ms, first token 3629 / 6207; a chat message's first token 724 / 737. Nothing is drawn while dark (no frames), as it should be.

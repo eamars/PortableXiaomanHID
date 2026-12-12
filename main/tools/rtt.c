@@ -5,7 +5,7 @@
 
 #include "esp_attr.h"
 #include "esp_timer.h"
-#include "face_view.h"
+#include "standby.h"
 #include "freertos/FreeRTOS.h"
 
 #define KEPT 64
@@ -33,7 +33,7 @@ static rec_t *cur(void) { return &ring[(added - 1) % KEPT]; }
 
 
 void rtt_begin(const char *cause, const char *what, int64_t at_us) {
-    rec_t r = {.at = at_us, .begin = esp_timer_get_time(), .dark = face_view_dark()};
+    rec_t r = {.at = at_us, .begin = esp_timer_get_time(), .dark = standby_state() == STANDBY_DARK};
     snprintf(r.cause, sizeof r.cause, "%s", cause);
     snprintf(r.what, sizeof r.what, "%s", what);
     taskENTER_CRITICAL(&lock);

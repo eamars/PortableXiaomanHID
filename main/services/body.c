@@ -15,6 +15,7 @@
 #include "esp_timer.h"
 #include "events.h"
 #include "face_view.h"
+#include "standby.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
@@ -133,8 +134,7 @@ static void sleep_tick(int64_t now) {
             b.asleep_since_ms = now;
             b.up_since_ms = 0;
             ESP_LOGI(TAG, "{\"asleep\":true}");
-            face_view_sleep(true);
-            event("laid face down, and you fell asleep");
+            standby_face_down(true);       // the screen dark; standby says so in her feed (ADR-012)
         }
         return;
     }
@@ -142,13 +142,7 @@ static void sleep_tick(int64_t now) {
     if (b.up_since_ms && now - b.up_since_ms >= AWAKE_AFTER_MS) {
         b.asleep = false;
         b.face_down_since_ms = 0;
-        const int64_t slept_min = (now - b.asleep_since_ms) / 60000;
-        face_view_sleep(false);
-        if (slept_min >= 1) {
-            event("lifted after %lld minute%s asleep, and you woke", (long long) slept_min, slept_min > 1 ? "s" : "");
-        } else {
-            event("lifted again, and you woke");
-        }
+        standby_face_down(false);          // the screen lit; standby tells her (ADR-012)
     }
 }
 

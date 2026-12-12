@@ -1,5 +1,6 @@
 #include "lvgl_display.h"
 #include "rtt.h"
+#include "standby.h"
 #include "app_cfg.h"
 #include "bsp.h"
 #include "display_flush.h"
@@ -155,6 +156,7 @@ static void stats_event_cb(lv_event_t *e) {
         case LV_EVENT_REFR_READY: {
             if (refresh_px == 0) break;     // a refresh with nothing to redraw
             rtt_frame(refresh_start_us);
+            standby_frame(refresh_start_us);
             uint32_t us = (uint32_t) (now - refresh_start_us);
             const bool answered = answer_in_refresh;
             const uint32_t answer_us = (uint32_t) (now - answer_from_us);
@@ -329,4 +331,24 @@ esp_err_t lvgl_display_init(i2c_master_bus_handle_t tp_i2c_handle, lv_display_t 
     *disp = d;
     ESP_LOGI(TAG, "Display ready");
     return ESP_OK;
+}
+
+
+// The panel dark: nothing marked to be drawn, so LVGL draws nothing, then display off and the panel's own sleep (no light, no
+// heat; its refresh pulses stop, which the flush takes as a gap). Lit: sleep-out (the panel needs 60 ms, set_display_
+// sleep waits them), display on at her brightness, the whole screen drawn again. On the screen's task (ADR-012)
+void display_dark(bool dark) {
+    lv_display_t *d = lv_display_get_default();
+    if (dark) {
+        // Nothing marks the screen to be drawn while dark (a change would resume LVGL's refresh by itself)
+        lv_display_enable_invalidation(d, false);
+        esp_lcd_panel_disp_on_off(panel_handle, false);   // after every strip of the last frame has left the bus
+        set_display_sleep(io_handle, true);
+    } else {
+        set_display_sleep(io_handle, false);
+        esp_lcd_panel_disp_on_off(panel_handle, true);
+        set_display_brightness(&io_handle, display_brightness());
+        lv_display_enable_invalidation(d, true);
+        lv_obj_invalidate(lv_screen_active());
+    }
 }

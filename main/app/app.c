@@ -18,6 +18,7 @@
 #include "display_flush.h"
 #include "face_pack.h"
 #include "face_view.h"
+#include "standby.h"
 #include "her.h"
 #include "power_menu.h"
 #include "question_card.h"
@@ -126,6 +127,7 @@ void app_main(void) {
     screen_run_wait(build_views, NULL, 0, 5000);
     power_on_long_press(power_button_held);
     power_before_off(her_storage_stop);
+    standby_start();   // the screen's state: dark face down, and when nobody is with her (ADR-012)
     body_start();   // the IMU: her hair follows motion, she feels knocks, sleeps face down (ADR-004)
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());   // first: the Wi-Fi set-up serves its pages on it

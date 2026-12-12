@@ -12,6 +12,10 @@
 // An event, printf-style. Whoever events_on_add named is told
 void events_add(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+// The same, quiet: in the feed for whoever reads it, but nobody is told now (her own agent reads it with what comes
+// next): news that asks for no answer, as her screen going dark (ADR-012)
+void events_add_quiet(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
 // The events from position `from` on (a reader starts at 0; positions count from start), one a line, "HH:MM:SS what",
 // in local time. Fills out, sets *next for the following read, and returns the bytes written. A position older than
 // the oldest kept event reads from the oldest

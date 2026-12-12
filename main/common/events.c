@@ -26,22 +26,33 @@ static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static void (*on_add)(void);
 
 
-void events_add(const char *fmt, ...) {
+static void add(bool tell, const char *fmt, va_list ap) {
     char what[WHAT];
-    va_list ap;
-    va_start(ap, fmt);
     vsnprintf(what, sizeof what, fmt, ap);
-    va_end(ap);
     taskENTER_CRITICAL(&lock);
     ring[added % KEPT].at = time(NULL);
     ring[added % KEPT].us = esp_timer_get_time();
     memcpy(ring[added % KEPT].what, what, sizeof what);
     added++;
     taskEXIT_CRITICAL(&lock);
-    ESP_LOGI(TAG, "{\"event\":\"%s\"}", what);
-    if (on_add != NULL) {
+    ESP_LOGI(TAG, "{\"event\":\"%s\"%s}", what, tell ? "" : ",\"quiet\":true");
+    if (tell && on_add != NULL) {
         on_add();
     }
+}
+
+void events_add(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    add(true, fmt, ap);
+    va_end(ap);
+}
+
+void events_add_quiet(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    add(false, fmt, ap);
+    va_end(ap);
 }
 
 
