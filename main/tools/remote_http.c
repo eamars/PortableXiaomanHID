@@ -81,7 +81,8 @@ static const char HELP[] =
     "POST /her?on=0                  her own agent off: nothing on the unit answers her events or the chat, for\n"
     "                                another agent to drive her (on=1: on again; kept across restarts). GET: on or off\n"
     "POST /ui?show=menu              what is over her face, to look at it (GET /screen): menu (the power button's),\n"
-    "                                settings (page=Her opens a page; row=N opens its row N), or face (both closed).\n"
+    "                                settings (page=Her opens a page; row=N opens its row N), setup (the Wi-Fi set-up's QR\n"
+    "                                code), or face (all closed).\n"
     "                                It changes no setting\n"
     "GET  /settings                  a page of her settings, the same as on the device (ADR-009)\n"
     "GET  /settings/list             every setting as JSON: key, page, label, about, kind, careful, value, choices\n"
@@ -500,6 +501,9 @@ static esp_err_t ui_post(httpd_req_t *req) {
     bool ok = true;
     power_menu_show(!strcmp(show, "menu"));
     settings_view_show(!strcmp(show, "settings"));
+    if (!strcmp(show, "setup")) {
+        settings_view_show_setup(false);   // the Wi-Fi set-up's page, as a start with no network offers it
+    }
     if (!strcmp(show, "settings") && has_page) {
         ok = settings_ui_test_open(page);
     }
@@ -832,12 +836,18 @@ static esp_err_t face_post(httpd_req_t *req) {
 }
 
 
+static httpd_handle_t server = NULL;
+
+void *remote_http_server(void) {
+    return server;
+}
+
+
 esp_err_t remote_http_start(void) {
-    httpd_handle_t server = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = REMOTE_HTTP_PORT;
     cfg.stack_size = REMOTE_HTTP_STACK;
-    cfg.max_uri_handlers = 40;
+    cfg.max_uri_handlers = 48;   // ours, and the Wi-Fi set-up's while it runs
     cfg.recv_wait_timeout = 10;
     cfg.send_wait_timeout = 10;
     cfg.lru_purge_enable = true;

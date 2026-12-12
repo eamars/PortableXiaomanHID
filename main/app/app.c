@@ -96,9 +96,12 @@ void app_main(void) {
     power_on_long_press(power_button_held);
     body_start();   // the IMU: her hair follows motion, she feels knocks, sleeps face down (ADR-004)
 
-    if (wifi_init() == ESP_OK) {
-        ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());
-        her_start();   // her agent harness (ADR-003)
+    ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());   // first: the Wi-Fi set-up serves its pages on it
+    ESP_ERROR_CHECK_WITHOUT_ABORT(wifi_init());   // or its set-up, by the QR code (ADR-009)
+    her_start();   // her agent harness (ADR-003)
+    if (wifi_setting_up() && lvgl_port_lock(0)) {
+        settings_view_show_setup(true);   // offered at a start with no network; it closes once she is on one
+        lvgl_port_unlock();
     }
 }
 

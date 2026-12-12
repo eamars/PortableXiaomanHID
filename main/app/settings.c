@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "her.h"
 #include "power.h"
+#include "wifi.h"
 
 #define RESTART_DELAY_MS 500   // the answer gets out first
 
@@ -148,6 +149,27 @@ static bool turn_set(const char *value, char *err, size_t err_size) {
     return false;
 }
 
+// ------------------------------------------------------------------------------------------------ wi-fi
+static void wifi_state_get(char *out, size_t size) { wifi_state(out, size); }
+static void wifi_name_get(char *out, size_t size) { snprintf(out, size, "%s.local", wifi_name()); }
+static void wifi_address_get(char *out, size_t size) { wifi_address(out, size); }
+static void wifi_on_get(char *out, size_t size) { snprintf(out, size, "%s", wifi_on() ? "on" : "off"); }
+
+static bool wifi_on_set(const char *value, char *err, size_t err_size) {
+    if (strcmp(value, "on") != 0 && strcmp(value, "off") != 0) {
+        snprintf(err, err_size, "on or off");
+        return false;
+    }
+    wifi_set_on(!strcmp(value, "on"));
+    return true;
+}
+
+static bool forget_set(const char *value, char *err, size_t err_size) {
+    (void) value, (void) err, (void) err_size;
+    wifi_forget();
+    return true;
+}
+
 // ------------------------------------------------------------------------------------------------ unit
 static void version_get(char *out, size_t size) {
     snprintf(out, size, "%s", esp_app_get_description()->version);
@@ -193,6 +215,15 @@ static const setting_t SETTINGS[] = {
      host_set},
     {"her.port", "Her", "Engine port", "Its port", SETTING_NUMBER, true, NULL, port_get, port_set},
     {"her.model", "Her", "Engine model", "The model she runs on", SETTING_TEXT, true, NULL, model_get, model_set},
+    {"wifi.state", "Wi-Fi", "Status", "Its network", SETTING_STATUS, false, NULL, wifi_state_get, NULL},
+    {"wifi.name", "Wi-Fi", "Name", "Where a computer or phone on the network reaches it", SETTING_STATUS, false,
+     NULL, wifi_name_get, NULL},
+    {"wifi.address", "Wi-Fi", "Address", "Its address on the network", SETTING_STATUS, false, NULL, wifi_address_get,
+     NULL},
+    {"wifi.on", "Wi-Fi", "Wi-Fi", "Off: no agent and no remote control until it is on again (on the device)",
+     SETTING_SWITCH, true, NULL, wifi_on_get, wifi_on_set},
+    {"wifi.forget", "Wi-Fi", "Forget network", "Restarts waiting to be set up again with the QR code",
+     SETTING_ACTION, true, NULL, NULL, forget_set},
     {"screen.turn", "Screen", "Turning", "With gravity, it stays upright as she is turned; or fixed one way",
      SETTING_CHOICE, false, turn_choices, turn_get, turn_set},
     {"unit.version", "Unit", "Version", "The firmware running", SETTING_STATUS, false, NULL, version_get, NULL},

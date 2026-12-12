@@ -9,5 +9,8 @@
 // lock held
 void settings_view_create(lv_obj_t *screen);
 void settings_view_show(bool show);
+// The Wi-Fi set-up's QR code. Offered (at a start with no network), the settings close by themselves once she is on
+// one
+void settings_view_show_setup(bool offered);
 
 #endif  // SETTINGS_VIEW_H

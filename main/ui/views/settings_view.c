@@ -20,6 +20,11 @@ static settings_page_t *pages[PAGES_MAX];
 static const char *page_names[PAGES_MAX];
 static int page_count;
 
+// The Wi-Fi set-up: its QR code for Espressif's provisioning app, as large as the page allows
+static settings_page_t *qr_page;
+static lv_obj_t *qr, *qr_note;
+static bool offered_setup;   // opened by itself at the start: it closes by itself once she is on a network
+
 // A choice's options, taken when the page is built; the value it has when that is not one of them comes first
 typedef struct {
     const setting_t *s;
@@ -164,7 +169,48 @@ static void add_row(settings_page_t *page, const setting_t *s, size_t index) {
     }
 }
 
+#define QR_BORDER_PX 8   // its quiet zone, white, outside the code: a phone reads it on the dark page
+
+// The note first (its height or width is what the code leaves), then the code as large as the rest allows
+static void open_qr(void *ctx) {
+    (void) ctx;
+    settings_ui_open(qr_page);
+    lv_label_set_text_fmt(qr_note, "Scan with the ESP SoftAP Prov app (Espressif). It joins %s and gives her your "
+                          "network.", wifi_setup_name());
+    lv_obj_t *body = lv_obj_get_parent(qr);
+    lv_obj_update_layout(body);
+    const int32_t w = lv_obj_get_content_width(body), h = lv_obj_get_content_height(body), gap = 8;
+    const bool portrait = h > w;
+    lv_obj_set_flex_flow(body, portrait ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW);
+    int32_t side;
+    if (portrait) {
+        lv_obj_set_width(qr_note, w);
+        lv_obj_update_layout(body);
+        side = LV_MIN(w, h - lv_obj_get_height(qr_note) - gap) - 2 * QR_BORDER_PX;
+    } else {
+        side = LV_MIN(h, w * 55 / 100) - 2 * QR_BORDER_PX;
+        lv_obj_set_width(qr_note, w - side - 2 * QR_BORDER_PX - gap);
+    }
+    lv_qrcode_set_size(qr, side);   // scaled before its data is set
+    char code[160];
+    wifi_setup_code(code, sizeof code);
+    lv_qrcode_update(qr, code, strlen(code));
+}
+
+static bool setting_up(void) {
+    return wifi_setting_up();
+}
+
+static void setup_watch_cb(lv_timer_t *t) {
+    (void) t;
+    if (offered_setup && !wifi_setting_up() && !lv_obj_is_hidden(root)) {
+        offered_setup = false;
+        settings_view_show(false);   // she is on her network: her face again
+    }
+}
+
 static void close_cb(void) {
+    offered_setup = false;
     settings_view_show(false);
 }
 
@@ -182,6 +228,11 @@ static settings_page_t *page_of(const char *name) {
 static void build_rows(void) {
     for (int i = 0; i < page_count; i++) {
         settings_page_clear(pages[i]);
+    }
+    settings_page_t *wifi = page_of("Wi-Fi");
+    if (wifi != NULL) {
+        settings_row_action(wifi, LV_SYMBOL_WIFI, "Set-up QR code", NULL, NULL, open_qr, NULL, NULL, false);
+        settings_row_shown_when(wifi, setting_up);
     }
     size_t n;
     const setting_t *all = settings_all(&n);
@@ -216,9 +267,33 @@ void settings_view_create(lv_obj_t *screen) {
             page_count++;
         }
     }
+    qr_page = settings_page_create("Set up");
+    lv_obj_t *body = settings_page_body(qr_page);
+    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_gap(body, 8, LV_PART_MAIN);
+    qr = lv_qrcode_create(body);
+    lv_qrcode_set_dark_color(qr, lv_color_black());
+    lv_qrcode_set_light_color(qr, lv_color_white());
+    lv_obj_set_style_border_color(qr, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_border_width(qr, QR_BORDER_PX, LV_PART_MAIN);
+    qr_note = ui_label_create(body, &lv_font_montserrat_18);
+    lv_label_set_long_mode(qr_note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(qr_note, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_timer_create(setup_watch_cb, 1000, NULL);
+
     build_rows();
     settings_ui_start();
     lv_obj_set_hidden(root, true);
+}
+
+void settings_view_show_setup(bool offered) {
+    settings_view_show(true);
+    settings_page_t *wifi = page_of("Wi-Fi");
+    if (wifi != NULL) {
+        settings_ui_open(wifi);
+    }
+    open_qr(NULL);
+    offered_setup = offered;
 }
 
 void settings_view_show(bool show) {

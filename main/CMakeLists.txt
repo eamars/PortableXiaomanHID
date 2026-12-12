@@ -24,6 +24,7 @@ set(ALL_DEPS
     esp_http_server
     app_update
     mdns
+    network_provisioning
     fatfs
     harness
     bno08x
