@@ -162,7 +162,7 @@ static void face_get(char *out, size_t size) {
     snprintf(face, sizeof face, "%s", pack);
     face[0] = (char) toupper((unsigned char) face[0]);
     if (!strncasecmp(who, pack, strlen(pack))) {
-        snprintf(out, size, "Hers (%s)", face);
+        snprintf(out, size, "Hers");
     } else {
         snprintf(out, size, "%s's, until %s's face is uploaded", face, who);
     }
