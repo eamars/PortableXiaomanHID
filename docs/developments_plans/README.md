@@ -18,7 +18,7 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-008](ADR-008-more-emotions/README.md) | More emotions for every girl; every event something she feels; one interface for any agent | Built | |
 | [ADR-009](ADR-009-setup-and-settings/README.md) | Setting up a new unit, and her settings on the device | Built | |
 | [ADR-010](ADR-010-planes-tasks-questions/README.md) | Her face and the pages over it as two planes; one owner of the screen; tasks by how soon they must answer; questions she can ask | Built | |
-| [ADR-011](ADR-011-engine-anywhere/README.md) | Her engine anywhere, and the settings a user is missing | Draft | |
+| [ADR-011](ADR-011-engine-anywhere/README.md) | Her engine anywhere, and the settings a user is missing | Open | All of it |
 
 ## Parked
 

@@ -1,6 +1,6 @@
 # ADR-011: Her engine anywhere, and the settings a user is missing
 
-**Status: Draft** (2026-12-12), for the owner's approval. From ADR-010's audit of what is fixed that a user should be able to set (its `progress.md`).
+**Status: Open** (2026-12-12), approved by the owner with the four recommendations (her key in NVS; Anthropic's and DeepSeek's engines checked with the owner's keys; the remote control's password left out; a conversation her engine keeps declining starts again by itself). From ADR-010's audit of what is fixed that a user should be able to set (its `progress.md`).
 
 ## What we want
 
