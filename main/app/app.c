@@ -20,6 +20,8 @@
 #include "face_view.h"
 #include "her.h"
 #include "power_menu.h"
+#include "question_card.h"
+#include "questions.h"
 #include "firmware.h"
 #include "screen.h"
 #include "settings.h"
@@ -63,6 +65,7 @@ static void power_button_held(void) {
 static void build_views(void *arg) {
     (void) arg;
     face_view_create(lv_screen_active());   // turns the screen as it was set
+    question_card_create(lv_screen_active());   // over her face, under her settings and the menu
     settings_view_create(lv_screen_active());
     power_menu_create(lv_screen_active());
 }
@@ -126,6 +129,7 @@ void app_main(void) {
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());   // first: the Wi-Fi set-up serves its pages on it
     ESP_ERROR_CHECK_WITHOUT_ABORT(wifi_init());   // or its set-up, by the QR code (ADR-009)
+    questions_start();   // hers and another agent's, on the screen as a card (ADR-010)
     her_start();   // her agent harness (ADR-003)
     if (wifi_setting_up()) {
         screen_run(offer_setup, NULL, 0);

@@ -114,6 +114,8 @@ Each task's priority is set by how soon it must answer, and nothing changes it a
 
 ### 7. Questions she asks
 
+*Added by the owner (2026-12-12), as in Cyberpunk 2077 and Fallout 4's dialogues: a question with answers to choose has her own choice among them, which stands if nobody answers in time, and its time shows as a bar counting down.*
+
 - **A tool, `ask`:** her question, up to four answers to choose from (or none, for a typed answer), and how long it stays open (10 s to 10 minutes; 60 s if she says nothing). It returns at once, "asked: the answer comes as an event", and **her turn goes on**: she can say something, look, do other things, end her turn.
 - **The answer is an event** in her feed, in words: "someone answered your question 'Tea or coffee?' on the screen: tea", or "no answer to 'Tea or coffee?' in 60 s", or "... (your settings were on the screen the whole time)". It wakes her as any event does (ADR-008). She can ask again, or not.
 - **On the screen** a question is a card over her face, on the plane over her (section 2): her question and its answers as buttons; a question to type says where to answer it (`xiaoman-<n>.local/chat`). One card at a time; others wait in order. A card waits behind the menu or a page, and shows when it closes; its time counts from when she asked.

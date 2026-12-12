@@ -33,6 +33,8 @@
 #include "display_flush.h"
 #include "her.h"
 #include "plat.h"
+#include "hx.h"
+#include "questions.h"
 #include "face_pack.h"
 #include "events.h"
 #include "body.h"
@@ -65,6 +67,12 @@ static const char HELP[] =
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
     "GET  /events?from=N             what happened to her from position N, in words, a line each \"HH:MM:SS what\"\n"
     "                                (header X-Events-Next: where the next read starts): touches, knocks, pickups...\n"
+    "POST /ask                       a question on her screen, body JSON {\"question\":\"Tea or coffee?\",\"answers\":\n"
+    "                                [\"tea\",\"coffee\"],\"default\":\"tea\",\"seconds\":60}: up to 4 answers to tap\n"
+    "                                (none: typed in the chat page), the default standing if nobody answers in time,\n"
+    "                                open 10-600 s; returns {\"id\":N} at once, the answer comes in /events\n"
+    "GET  /questions                 the open questions, as JSON\n"
+    "POST /answer?id=N               answers one, the answer in the body\n"
     "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
     "GET  /faces                     what her face can show: lines \"face<TAB>name<TAB>what it shows\", then\n"
     "                                \"look<TAB>name\" (from her face pack)\n"
@@ -380,6 +388,80 @@ static esp_err_t look_post(httpd_req_t *req) {
     const uint32_t hold = query(req, "ms", ms, sizeof(ms)) ? strtoul(ms, NULL, 10) : 2000;
     if (!query(req, "dir", dir, sizeof(dir)) || !face_view_look(dir, hold)) {
         return reply(req, "400 Bad Request", "text/plain", "unknown direction\n");
+    }
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+// A small body, whole, with its end; false if it is empty, too long or cut
+static bool small_body(httpd_req_t *req, char *buf, size_t size) {
+    if (req->content_len == 0 || req->content_len >= size) {
+        return false;
+    }
+    size_t got = 0;
+    while (got < req->content_len) {
+        const int n = httpd_req_recv(req, buf + got, req->content_len - got);
+        if (n <= 0) {
+            return false;
+        }
+        got += (size_t) n;
+    }
+    buf[got] = '\0';
+    return true;
+}
+
+
+// Her questions (ADR-010): asked by another agent, listed, answered from a browser or another agent
+static esp_err_t ask_post(httpd_req_t *req) {
+    EXT_RAM_BSS_ATTR static char body[1024];     // the HTTP server's task only
+    if (!small_body(req, body, sizeof body)) {
+        return reply(req, "400 Bad Request", "text/plain", "a JSON body of up to 1 KB\n");
+    }
+    jarena_t a = {0};
+    const jv_t *in = json_parse(&a, body, strlen(body));
+    const char *answers[QUESTION_ANSWERS];
+    int n = 0;
+    const jv_t *list = in ? jget(in, "answers") : NULL;
+    bool ok = in != NULL && (list == NULL || list->t == J_ARR);
+    for (const jv_t *k = list ? list->kid : NULL; ok && k != NULL; k = k->next) {
+        ok = k->t == J_STR && n < QUESTION_ANSWERS;
+        if (ok) answers[n++] = k->s;
+    }
+    char err[160] = "the body is not {\"question\":\"...\",\"answers\":[up to 4 strings],\"default\":\"one of them\","
+                    "\"seconds\":N}";
+    const uint32_t id = ok ? questions_ask(jstr(jget(in, "question"), NULL), answers, n, jstr(jget(in, "default"), NULL),
+                                           (int) jnum(jget(in, "seconds"), 0), err, sizeof err) : 0;
+    jarena_free(&a);
+    if (id == 0) {
+        strlcat(err, "\n", sizeof err);
+        return reply(req, "400 Bad Request", "text/plain", err);
+    }
+    char out[32];
+    snprintf(out, sizeof out, "{\"id\":%lu}\n", (unsigned long) id);
+    return reply(req, "200 OK", "application/json", out);
+}
+
+
+static esp_err_t questions_get(httpd_req_t *req) {
+    EXT_RAM_BSS_ATTR static char out[3072];      // the HTTP server's task only
+    questions_json(out, sizeof out);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return reply(req, "200 OK", "application/json", out);
+}
+
+
+static esp_err_t answer_post(httpd_req_t *req) {
+    char id[12], via[12] = "";
+    EXT_RAM_BSS_ATTR static char body[QUESTION_TEXT];
+    if (!query(req, "id", id, sizeof id) || !small_body(req, body, sizeof body)) {
+        return reply(req, "400 Bad Request", "text/plain", "answer?id=N, the answer in the body (1 to 199 bytes)\n");
+    }
+    query(req, "via", via, sizeof via);
+    char err[128];
+    if (!questions_answer((uint32_t) strtoul(id, NULL, 10), body,
+                          !strcmp(via, "browser") ? "in a browser" : "over the network", err, sizeof err)) {
+        strlcat(err, "\n", sizeof err);
+        return reply(req, "409 Conflict", "text/plain", err);
     }
     return reply(req, "200 OK", "text/plain", "ok\n");
 }
@@ -1112,7 +1194,7 @@ esp_err_t remote_http_start(void) {
     cfg.server_port = REMOTE_HTTP_PORT;
     cfg.stack_size = REMOTE_HTTP_STACK;
     cfg.task_priority = PRIO_REMOTE;
-    cfg.max_uri_handlers = 48;   // ours, and the Wi-Fi set-up's while it runs
+    cfg.max_uri_handlers = 56;   // ours, and the Wi-Fi set-up's while it runs
     cfg.recv_wait_timeout = 10;
     cfg.send_wait_timeout = 10;
     cfg.lru_purge_enable = true;
@@ -1125,6 +1207,9 @@ esp_err_t remote_http_start(void) {
         {.uri = "/tasks", .method = HTTP_GET, .handler = tasks_get},
         {.uri = "/log", .method = HTTP_GET, .handler = log_get},
         {.uri = "/events", .method = HTTP_GET, .handler = events_get},
+        {.uri = "/ask", .method = HTTP_POST, .handler = ask_post},
+        {.uri = "/questions", .method = HTTP_GET, .handler = questions_get},
+        {.uri = "/answer", .method = HTTP_POST, .handler = answer_post},
         {.uri = "/her", .method = HTTP_GET, .handler = her_get},
         {.uri = "/faces", .method = HTTP_GET, .handler = faces_get},
         {.uri = "/her", .method = HTTP_POST, .handler = her_post},

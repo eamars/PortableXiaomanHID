@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "app_cfg.h"
+#include "events.h"
 #include "esp_heap_caps.h"
 #include "planes.h"
 #include "settings.h"
@@ -309,10 +310,14 @@ void settings_view_show(bool show) {
     if (root == NULL) {
         return;
     }
+    const bool was = !lv_obj_is_hidden(root);
     if (show) {
         settings_ui_home();
         build_rows();
         lv_obj_move_foreground(root);
+    }
+    if (show != was) {      // she is told (ADR-010)
+        events_add(show ? "someone opened your settings on the screen" : "someone closed your settings");
     }
     planes_cover_screen(PLANE_SETTINGS, show);     // over all of her face: she composes nothing under it
     lv_obj_set_hidden(root, !show);

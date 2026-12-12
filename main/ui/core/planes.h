@@ -1,7 +1,7 @@
 #pragma once
 
 // What is over her face, as a plane apart from her (ADR-010): the power button's menu, her settings, her speech
-// bubble, and next a question's card. Each says where it covers her opaquely; her face composes only where nothing
+// bubble, and her question's card. Each says where it covers her opaquely; her face composes only where nothing
 // does, and where a plane stops covering her she is composed there then, once. On the screen's task only.
 
 #include <stdbool.h>
@@ -12,6 +12,7 @@ typedef enum {
     PLANE_MENU,
     PLANE_SETTINGS,
     PLANE_BUBBLE,
+    PLANE_CARD,         // her question (question_card.c)
     PLANE_COUNT,
 } plane_t;
 

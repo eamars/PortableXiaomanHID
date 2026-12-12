@@ -26,6 +26,7 @@
 #include "freertos/task.h"
 #include "hx.h"
 #include "plat.h"
+#include "questions.h"
 #include "esp_system.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
@@ -132,6 +133,21 @@ static RTC_NOINIT_ATTR struct {
     uint16_t writing;   // changes still in progress at the end of the wait
     int32_t ms;
 } last_stop;
+
+
+// Her ask tool (ADR-010): the question goes on the screen; its answer comes back as an event
+static bool ui_ask(const char *question, const char *const *answers, int n, const char *preferred, int seconds,
+                   char *out, size_t size) {
+    char err[128];
+    const uint32_t id = questions_ask(question, answers, n, preferred, seconds, err, sizeof err);
+    if (id == 0) {
+        snprintf(out, size, "Not asked: %s.", err);
+        return false;
+    }
+    snprintf(out, size, "Asked. It is on the screen until someone answers or its time runs out%s; the answer comes "
+             "as something that happens to you.", n ? " (then your own choice stands)" : "");
+    return true;
+}
 
 
 void her_storage_stop(void) {
@@ -643,7 +659,7 @@ static void open_her(void) {
     know();   // her settings and characters as her storage has them now
     char data[64];
     read_settings(data, sizeof data);
-    const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors, ui_faces};
+    const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors, ui_faces, ui_ask};
     char err[300];
     ready = agent_open(&ag, SETTINGS, data, ui, err, sizeof(err));
     if (!ready) {
@@ -859,9 +875,10 @@ void her_start(void) {
         ESP_LOGW(TAG, "Her settings taken from %s", SETTINGS_NEW);
     }
     know();
-    // Her stack is in internal RAM: tasks that write to flash can't have theirs in PSRAM
-    if (xTaskCreatePinnedToCore(her_task, "her", TASK_STACK, NULL, PRIO_HER, NULL, CORE_HER) != pdPASS) {
-        ESP_LOGE(TAG, "Can't start her task");
-        inbox = NULL;
-    }
+    // Her stack is in internal RAM (tasks that write to flash can't have theirs in PSRAM), kept for her when the
+    // firmware is built: taken from the heap at start, it needs one free block this large, which other start-up
+    // allocations can leave none of (ADR-010: once they did, and she did not start)
+    static StackType_t stack[TASK_STACK / sizeof(StackType_t)];
+    static StaticTask_t tcb;
+    xTaskCreateStaticPinnedToCore(her_task, "her", TASK_STACK, NULL, PRIO_HER, stack, &tcb, CORE_HER);
 }

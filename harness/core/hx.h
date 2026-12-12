@@ -104,6 +104,11 @@ typedef struct {
     // What her face can show (ADR-008): lines "face<TAB>name<TAB>what it shows" and "look<TAB>name", from her face
     // pack; NULL, or no function: the harness's own list
     const char *(*faces)(void);
+    // Asks a question on the device's screen (ADR-010): up to four answers to tap, her own choice among them (it
+    // stands if nobody answers in time), or no answers for a typed one, open for `seconds`. Returns at once: true
+    // with what to tell her in out, or false with why. NULL where there is no screen
+    bool (*ask)(const char *question, const char *const *answers, int n, const char *preferred, int seconds, char *out,
+                size_t out_size);
 } hx_ui_t;
 
 // ---- the agent ----

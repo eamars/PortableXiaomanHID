@@ -9,9 +9,15 @@ body{margin:0;font:15px/1.45 system-ui,sans-serif;background:#16161a;color:#e8e6
 form{display:flex;gap:8px;padding:10px;border-top:1px solid #333}
 input{flex:1;font:inherit;padding:8px 10px;background:#222;color:inherit;border:1px solid #444;border-radius:6px}
 button{font:inherit;padding:8px 14px;border-radius:6px;border:0;background:#c96442;color:#fff}
+#qs{padding:0 10px}.q{background:#f4f2ee;color:#262030;border-radius:12px;padding:10px 12px;margin:8px 0}
+.q p{margin:0 0 8px}.q .left{font-size:12px;color:#6a6470;margin-left:6px}.q div{display:flex;flex-wrap:wrap;gap:8px}
+.q input{background:#fff;color:#262030;border-color:#ccc}
+.q button.other{background:#5a5560}.q .bar{height:5px;background:#e4e0dc;border-radius:3px;margin-top:8px}
+.q .bar i{display:block;height:100%;background:#c96442;border-radius:3px}
 </style></head>
 <body>
 <div id="log"></div>
+<div id="qs"></div>
 <div id="state"></div>
 <form id="f"><input id="m" autocomplete="off" placeholder="Talk to her, or /status, /compact"><button>Send</button></form>
 <script>
@@ -61,6 +67,55 @@ document.getElementById('f').onsubmit = async e => {
   const r = await fetch('/chat', {method: 'POST', body: v});
   if (!r.ok) state.textContent = await r.text();
 };
+// Her questions (ADR-010): each with its answers to tap, or a box for a typed one; the first answer anywhere wins
+const qs = document.getElementById('qs');
+let shownQs = '';
+async function answer(id, a) {
+  const r = await fetch('/answer?via=browser&id=' + id, {method: 'POST', body: a});
+  if (!r.ok) state.textContent = await r.text();
+  pollQs();
+}
+function renderQs(list) {
+  const key = JSON.stringify(list.map(q => q.id));
+  if (key === shownQs) {
+    for (const q of list) {
+      const s = document.getElementById('left' + q.id); if (s) s.textContent = q.seconds_left + ' s';
+      const b = document.getElementById('bar' + q.id); if (b) b.style.width = (100 * q.seconds_left / q.seconds) + '%';
+    }
+    return;
+  }
+  shownQs = key;
+  qs.textContent = '';
+  for (const q of list) {
+    const d = document.createElement('div'); d.className = 'q';
+    const p = document.createElement('p'); p.textContent = q.question;
+    const left = document.createElement('span'); left.className = 'left'; left.id = 'left' + q.id;
+    left.textContent = q.seconds_left + ' s'; p.appendChild(left); d.appendChild(p);
+    const row = document.createElement('div');
+    if (q.answers.length) {
+      for (const a of q.answers) {
+        const b = document.createElement('button'); b.textContent = a; b.onclick = () => answer(q.id, a);
+        if (a !== q.default) b.className = 'other';   // hers in orange: it stands if nobody answers
+        row.appendChild(b);
+      }
+    } else {
+      const i = document.createElement('input'); i.placeholder = 'Your answer';
+      const b = document.createElement('button'); b.textContent = 'Answer';
+      b.onclick = () => { if (i.value.trim()) answer(q.id, i.value.trim()); };
+      i.onkeydown = e => { if (e.key === 'Enter') b.onclick(); };
+      row.appendChild(i); row.appendChild(b);
+    }
+    d.appendChild(row);
+    const bar = document.createElement('div'); bar.className = 'bar';
+    const fill = document.createElement('i'); fill.id = 'bar' + q.id; fill.style.width = (100 * q.seconds_left / q.seconds) + '%';
+    bar.appendChild(fill); d.appendChild(bar); qs.appendChild(d);
+  }
+}
+async function pollQs() {
+  try { renderQs(await (await fetch('/questions')).json()); } catch (e) {}
+}
+setInterval(pollQs, 1000);
+pollQs();
 poll();
 </script>
 </body></html>

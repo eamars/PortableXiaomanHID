@@ -64,8 +64,22 @@ static const char OTHER_TOOLS_JSON[] =
     "\"required\":[\"kind\",\"intensity\",\"why\"]}},"
     "{\"name\":\"stay_silent\",\"description\":\"End your turn without a word: for anything you would rather let "
     "pass, something that happened to your body or a message. Nothing is shown or sent; you are not asked again "
-    "until the next thing comes.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}"
-    "]";
+    "until the next thing comes.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}";
+
+// Only where the device has a screen to ask on (ui.ask)
+static const char ASK_TOOL_JSON[] =
+    ",{\"name\":\"ask\",\"description\":\"Ask a question on the device's screen: a card over your face with up to "
+    "four answers to tap, your own choice among them marked, and a bar counting down its time; or no answers, for one "
+    "typed in your chat page. It returns at once and your turn goes on; the answer comes later as something that "
+    "happened to you (someone answered your question ..., or no answer in time: then your own choice stands). One card "
+    "shows at a time; others wait their turn.\",\"input_schema\":{\"type\":\"object\",\"properties\":{"
+    "\"question\":{\"type\":\"string\",\"description\":\"Short: it has to fit on a small screen.\"},"
+    "\"answers\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Up to four, a few words "
+    "each; leave out for a typed answer.\"},"
+    "\"default\":{\"type\":\"string\",\"description\":\"With answers: the one you would pick yourself, one of "
+    "them. It stands if nobody answers in time.\"},"
+    "\"seconds\":{\"type\":\"integer\",\"description\":\"How long it stays open, 10 to 600; 60 if left out.\"}},"
+    "\"required\":[\"question\"]}}";
 
 char *tools_build(agent_t *ag) {
     const char *given = ag->ui.faces ? ag->ui.faces() : NULL;
@@ -115,6 +129,8 @@ char *tools_build(agent_t *ag) {
     }
     buf_puts(&t, "]}}}},");
     buf_puts(&t, OTHER_TOOLS_JSON);
+    if (ag->ui.ask) buf_puts(&t, ASK_TOOL_JSON);
+    buf_puts(&t, "]");
     if (t.oom) {
         buf_free(&t);
         return NULL;
@@ -167,6 +183,24 @@ static bool device(agent_t *ag, const jv_t *in, buf_t *out) {
     return false;
 }
 
+static bool ask(agent_t *ag, const jv_t *in, buf_t *out) {
+    if (!ag->ui.ask) return buf_puts(out, "There is no screen to ask on here."), false;
+    const char *q = jstr(jget(in, "question"), NULL);
+    if (!q || !*q) return buf_puts(out, "Give a question."), false;
+    const char *answers[4];
+    int n = 0;
+    const jv_t *list = jget(in, "answers");
+    for (const jv_t *k = list && list->t == J_ARR ? list->kid : NULL; k; k = k->next) {
+        if (k->t != J_STR || n == 4) return buf_puts(out, "answers: up to four strings."), false;
+        answers[n++] = k->s;
+    }
+    char said[200];
+    const bool ok = ag->ui.ask(q, answers, n, jstr(jget(in, "default"), NULL), (int)jnum(jget(in, "seconds"), 0), said,
+                               sizeof said);
+    buf_puts(out, said);
+    return ok;
+}
+
 static bool recall(const agent_t *ag, const jv_t *in, buf_t *out) {
     const char *q = jstr(jget(in, "query"), NULL);
     if (!q || !*q) return buf_puts(out, "Give a query: a few words to look for."), false;
@@ -183,7 +217,9 @@ bool tool_run(agent_t *ag, const char *name, const jv_t *in, buf_t *out) {
     if (!strcmp(name, "memory")) return memory_command(in, out);
     if (!strcmp(name, "recall")) return recall(ag, in, out);
     if (!strcmp(name, "feel")) return feel_record(in, out);
+    if (!strcmp(name, "ask")) return ask(ag, in, out);
     if (!strcmp(name, "stay_silent")) return ag->silent = true, buf_puts(out, "You let it pass."), true;
-    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall, feel, stay_silent.", name);
+    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall, feel, %sstay_silent.", name,
+               ag->ui.ask ? "ask, " : "");
     return false;
 }

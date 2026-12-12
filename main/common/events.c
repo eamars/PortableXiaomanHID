@@ -11,7 +11,7 @@
 
 #define TAG "Events"
 #define KEPT 32
-#define WHAT 120
+#define WHAT 320        // a question of hers, quoted in its answer (questions.c), fits
 
 // In PSRAM: internal RAM is kept for the stacks that need it (her task's)
 typedef struct {
