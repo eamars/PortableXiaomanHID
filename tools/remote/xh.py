@@ -32,6 +32,8 @@ Without --host it drives the one unit on the network (find).
   chat <text>                 a message for her (or /status, /compact, /reload); prints the chat until she is done.
                               The same in a browser: http://xiaoman-<n>.local/chat
   file <path> [upload]        a file of her storage, e.g. claude_chan/conv/000001.jsonl; with a local file, replaces it
+  backup <folder>             every file of her storage into a folder on this computer, each checked by its size
+  restore <folder>            every file of such a folder back into her storage, each read back and compared
   measure [--seconds 90] [--no-demo]
                               what the screen costs: refreshes, their time and how much of the screen each redraws,
                               while she idles, talks and moves (with the demo running unless --no-demo)
@@ -246,6 +248,32 @@ def chat_follow(unit, at, timeout=600):
         time.sleep(0.3)
 
 
+def backup(unit, folder):
+    files = unit.get_json("/files")
+    folder.mkdir(parents=True, exist_ok=True)
+    total = 0
+    for f in files:
+        data = unit.request(f"/file?path={f['path']}", timeout=120)[0]
+        if len(data) != f["size"]:
+            sys.exit(f"{f['path']}: {len(data)} bytes read, {f['size']} listed")
+        out = folder / f["path"]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+        total += len(data)
+    (folder / "files.json").write_text(json.dumps(files, indent=1))
+    print(f"{len(files)} files, {total} bytes, into {folder}")
+
+
+def restore(unit, folder):
+    files = json.loads((folder / "files.json").read_text())
+    for f in files:
+        data = (folder / f["path"]).read_bytes()
+        unit.request(f"/file?path={f['path']}", "PUT", data, timeout=300)
+        if unit.request(f"/file?path={f['path']}", timeout=120)[0] != data:
+            sys.exit(f"{f['path']}: read back differs")
+    print(f"{len(files)} files restored from {folder}, each read back the same")
+
+
 def chat(unit, text):
     at = chat_end(unit)
     unit.post("/chat", text.encode())
@@ -358,6 +386,10 @@ def main():
             print(unit.request(f"/file?path={args[0]}", "PUT", pathlib.Path(args[1]).read_bytes(), timeout=60)[0].decode())
         else:
             sys.stdout.buffer.write(unit.request(f"/file?path={args[0]}", timeout=60)[0])
+    elif cmd == "backup":
+        backup(unit, pathlib.Path(args[0]))
+    elif cmd == "restore":
+        restore(unit, pathlib.Path(args[0]))
     elif cmd == "measure":
         measure(unit, a.seconds, not a.no_demo)
     else:

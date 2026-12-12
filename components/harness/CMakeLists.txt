@@ -4,6 +4,6 @@ idf_component_register(
     SRCS ${H}/core/util.c ${H}/core/http.c ${H}/core/agent.c ${H}/core/tools.c ${H}/core/memory.c ${H}/core/recall.c ${H}/core/mood.c
          ${H}/platform/esp/plat_esp.c
     INCLUDE_DIRS ${H}/core ${H}/platform
-    PRIV_REQUIRES esp_timer freertos lwip heap fatfs)
+    PRIV_REQUIRES esp_timer freertos lwip heap joltwallet__littlefs)
 # Its buffers are bounded on purpose: a long name is cut, never overrun
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)

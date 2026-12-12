@@ -18,3 +18,17 @@
 
 - **Measured** with ESP-IDF's flash counters (`CONFIG_SPI_FLASH_ENABLE_COUNTERS`, in `/stats`: erases, writes, bytes): one short turn of hers (a message, her answer and her face) erases 54–76 sectors of 4 KB (2.8–3.9 s of erasing) and writes 220–310 KB, for the few KB of her transcript's lines, `state.json` and her feelings; nothing in 10 s without a turn. One 5-byte file put through the remote control (written beside, the old removed, the new renamed) erased 7 sectors.
 - **Why:** her storage is FAT on ESP-IDF's wear levelling with 4 KB sectors. Every small write rewrites whole sectors (the file's data, its directory entry, the allocation table) and the wear levelling's own records, and each is an erase of 4 KB (about 50 ms here, both cores' access to flash and PSRAM stopped for it). Her harness's ten or so small writes a turn multiply about a hundred times. The screen is stopped up to 450–560 ms at a time while they run.
+
+## 2026-12-12: Her storage on LittleFS (section 6; the owner's choice)
+
+- **The choice** (the owner, from three): LittleFS for her storage, over turning on flash suspend for a chip ESP-IDF does not list, or fewer writes on FAT. LittleFS adds what is written and commits small changes into its metadata; it erases a block only to start a new one. `joltwallet/littlefs` 1.23.4 from Espressif's component registry; the `harness` partition keeps its place and size (its type is `littlefs` in `partitions.csv`; this unit's table, flashed before, still says `fat`, and LittleFS finds it by its name).
+- **Her files moved:** `xh.py backup` read all 24 files out over Wi-Fi (`GET /files` lists them; each checked by its size), the new firmware found no LittleFS and formatted the partition, and `xh.py restore` put 23 back (not a test file of mine), each read back the same; uploads now make their folders and take up to 2 MB. Claude-chan came back on her conversation 16 and named her sister from her memory.
+- **Measured** (the same three short turns as before): 4–8 sectors erased a turn (54–76 on FAT), 11–20 KB written (220–310 KB); the screen's longest stretch 57–121 ms (460–560 ms). Restoring her 237 KB took 72 erases.
+- **The tap measure again** (as the baseline: 2 minutes each, her face's demo, her agent talking):
+
+| | touch_wait mean / max | answer mean / max | stretch max | stretches over 20 ms |
+|---|---|---|---|---|
+| Taps on her face | 7 / 232 ms (22 / 651) | 70 / 341 ms (73 / 621) | 317 ms (698) | 833 (823) |
+| Taps on the settings pages | 4 / 114 ms (12 / 547) | 12 / 120 ms (43 / 172) | 155 ms (577) | 228 (587) |
+
+- **Left for the steps after:** on her face, the long stretches are her composing and the screen's refresh (a refresh up to 246 ms); a flash erase (about 50 ms) still stops the screen, now a few times a turn.

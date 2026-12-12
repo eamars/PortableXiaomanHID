@@ -13,7 +13,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
-#include "esp_vfs_fat.h"
+#include "esp_littlefs.h"
 #include "events.h"
 #include "esp_netif_types.h"
 #include "face_view.h"
@@ -796,13 +796,14 @@ void her_start(void) {
         ESP_LOGW(TAG, "NTP didn't start: she won't know the time");
     }
 
-    const esp_vfs_fat_mount_config_t mount = {
-        .max_files = 6,
+    // LittleFS (ADR-010): a small write adds to flash, it does not rewrite 4 KB sectors (FAT on wear levelling erased
+    // about seven for each, and every erase stops the screen)
+    const esp_vfs_littlefs_conf_t mount = {
+        .base_path = HER_ROOT,
+        .partition_label = "harness",
         .format_if_mount_failed = true,
-        .allocation_unit_size = 4096,
     };
-    wl_handle_t wl;
-    const esp_err_t ret = esp_vfs_fat_spiflash_mount_rw_wl(HER_ROOT, "harness", &mount, &wl);
+    const esp_err_t ret = esp_vfs_littlefs_register(&mount);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Her storage: %s (is the partition table with `harness` flashed?)", esp_err_to_name(ret));
         chat_line("[harness] Her storage can't be mounted: %s", esp_err_to_name(ret));

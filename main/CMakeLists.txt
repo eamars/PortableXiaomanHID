@@ -26,7 +26,7 @@ set(ALL_DEPS
     app_update
     mdns
     network_provisioning
-    fatfs
+    joltwallet__littlefs
     harness
     bno08x
     XPowersLib

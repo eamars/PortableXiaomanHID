@@ -4,7 +4,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <dirent.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "app_cfg.h"
 #include "esp_app_desc.h"
@@ -98,7 +100,8 @@ static const char HELP[] =
     "POST /chat                      the body is a message for her, or /status, /compact, /reload\n"
     "GET  /chat/log?from=N           the chat from position N (headers X-Chat-Next, X-Busy)\n"
     "GET  /file?path=settings.json   a file of her storage (/h): her settings, data/conv/000001.jsonl, ...\n"
-    "PUT  /file?path=settings.json   the body replaces that file (up to 256 KB)\n";
+    "PUT  /file?path=settings.json   the body replaces that file (up to 2 MB; its folders are made)\n"
+    "GET  /files                     every file of her storage, with its size, as JSON\n";
 
 
 static esp_err_t reply(httpd_req_t *req, const char *status, const char *type, const char *body) {
@@ -550,7 +553,7 @@ static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx);
 // Her agent harness: the chat page, her messages, the chat as it happens, the files of her storage
 
 #define CHAT_MAX 2048
-#define FILE_PUT_MAX (256 * 1024)
+#define FILE_PUT_MAX (2 * 1024 * 1024)   // her longest transcript, with room
 
 // A finger for the remote control, through LVGL's own touch input as a real one goes: a press at x, y (the screen as
 // it is turned now) held ms, optionally moved to to_x, to_y (a swipe), so a page can be used as a person uses it
@@ -802,6 +805,51 @@ static bool her_path(httpd_req_t *req, char *full, size_t size) {
 }
 
 
+// Every file of her storage, as JSON: [{"path":"settings.json","size":512},...], folders walked to a depth of 4
+static size_t list_files(char *dir, size_t dir_len, char *out, size_t at, size_t size, int depth) {
+    DIR *d = opendir(dir);
+    if (d == NULL) {
+        return at;
+    }
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL && at < size - 160) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || dir_len + 2 + strlen(e->d_name) >= 160) {
+            continue;
+        }
+        snprintf(dir + dir_len, 160 - dir_len, "/%s", e->d_name);
+        struct stat st;
+        if (stat(dir, &st) == 0) {
+            if (S_ISDIR(st.st_mode)) {
+                if (depth < 4) {
+                    at = list_files(dir, strlen(dir), out, at, size, depth + 1);
+                }
+            } else {
+                at += snprintf(out + at, size - at, "%s{\"path\":\"%s\",\"size\":%ld}", at > 1 ? "," : "",
+                               dir + sizeof(HER_ROOT), (long) st.st_size);
+            }
+        }
+        dir[dir_len] = '\0';
+    }
+    closedir(d);
+    return at;
+}
+
+static esp_err_t files_get(httpd_req_t *req) {
+    const size_t size = 32 * 1024;
+    char *out = malloc(size);
+    char dir[160] = HER_ROOT;
+    if (out == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    out[0] = '[';
+    size_t at = list_files(dir, strlen(dir), out, 1, size, 0);
+    snprintf(out + at, size - at, "]");
+    const esp_err_t ret = reply_json(req, out);
+    free(out);
+    return ret;
+}
+
+
 static esp_err_t file_get(httpd_req_t *req) {
     char path[128];
     if (!her_path(req, path, sizeof(path))) {
@@ -836,7 +884,12 @@ static esp_err_t file_sink(void *ctx, const void *data, size_t len) {
 static esp_err_t file_put(httpd_req_t *req) {
     char path[128], tmp[136];
     if (!her_path(req, path, sizeof(path)) || req->content_len > FILE_PUT_MAX) {
-        return reply(req, "400 Bad Request", "text/plain", "path=a file under her storage, up to 256 KB\n");
+        return reply(req, "400 Bad Request", "text/plain", "path=a file under her storage, up to 2 MB\n");
+    }
+    for (char *slash = strchr(path + sizeof(HER_ROOT), '/'); slash != NULL; slash = strchr(slash + 1, '/')) {
+        *slash = '\0';     // its folders, made as needed
+        mkdir(path, 0777);
+        *slash = '/';
     }
     snprintf(tmp, sizeof(tmp), "%s.new", path);
     FILE *f = fopen(tmp, "wb");
@@ -1041,6 +1094,7 @@ esp_err_t remote_http_start(void) {
         {.uri = "/chat", .method = HTTP_POST, .handler = chat_post},
         {.uri = "/chat/log", .method = HTTP_GET, .handler = chat_log_get},
         {.uri = "/file", .method = HTTP_GET, .handler = file_get},
+        {.uri = "/files", .method = HTTP_GET, .handler = files_get},
         {.uri = "/file", .method = HTTP_PUT, .handler = file_put},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {

@@ -1,4 +1,4 @@
-// plat.h on ESP-IDF: memory from PSRAM, lwIP sockets, files on the FAT partition, the clock from NTP.
+// plat.h on ESP-IDF: memory from PSRAM, lwIP sockets, files on the LittleFS partition, the clock from NTP.
 #include <dirent.h>
 #include <errno.h>
 #include <netdb.h>
@@ -10,7 +10,7 @@
 #include <unistd.h>
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
-#include "esp_vfs_fat.h"
+#include "esp_littlefs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "plat.h"
@@ -73,14 +73,13 @@ int plat_tcp_recv(int h, void *p, size_t n, int timeout_ms) {
 
 void plat_tcp_close(int h) { close(h); }
 
-// The FAT volume the path is on, less room for its own folders and the files beside her data
+// Her storage (the `harness` partition, the only volume), less room for the files beside her data and for LittleFS
+// to write a changed block anew before freeing the old
 size_t plat_volume_bytes(const char *path) {
-    char base[16];
-    const char *slash = strchr(path + 1, '/');
-    snprintf(base, sizeof base, "%.*s", slash ? (int)(slash - path) : (int)strlen(path), path);
-    uint64_t total = 0, free_bytes = 0;
-    if (esp_vfs_fat_info(base, &total, &free_bytes) != ESP_OK || total < 256 * 1024) return (size_t)-1;
-    return (size_t)(total - 128 * 1024);
+    (void)path;
+    size_t total = 0, used = 0;
+    if (esp_littlefs_info("harness", &total, &used) != ESP_OK || total < 512 * 1024) return (size_t)-1;
+    return total - 256 * 1024;
 }
 
 bool plat_mkdir(const char *path) { return mkdir(path, 0777) == 0 || errno == EEXIST; }
