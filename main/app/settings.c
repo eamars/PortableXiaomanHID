@@ -376,7 +376,7 @@ static const setting_t SETTINGS[] = {
     {"her.url", "Her", "Engine URL", "Where her engine answers, as Anthropic's Messages API: a computer at home "
      "(http://192.168.1.10:1919/v1/messages) or a service (https://api.anthropic.com/v1/messages)", SETTING_TEXT, true,
      NULL, url_get, url_set, NULL},
-    {"her.key", "Her", "Engine key", "Her engine's API key, kept on the unit and never shown; empty clears it",
+    {"her.key", "Her", "Engine key", "The API key of the engine at her URL (each engine keeps its own), kept on the unit and never shown; empty clears it",
      SETTING_SECRET, true, NULL, key_get, key_set, "Change her engine's key?"},
     {"her.model", "Her", "Engine model", "The model she runs on", SETTING_TEXT, true, NULL, model_get, model_set, NULL},
     {"her.window", "Her", "Context window", "How much her engine's model holds, in tokens: her conversation is summed "

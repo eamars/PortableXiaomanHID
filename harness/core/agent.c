@@ -240,7 +240,7 @@ static void engine_error(reply_t *r, int status, const char *body) {
 
 // A refusal's category in words
 static const char *declined_why(const char *category) {
-    return !strcmp(category, "reasoning_extraction") ? "it asked for her hidden reasoning"
+    return !strcmp(category, "reasoning_extraction") ? "a request for hidden reasoning"
          : !strcmp(category, "cyber") ? "cybersecurity"
          : !strcmp(category, "bio") ? "biology"
          : !strcmp(category, "frontier_llm") ? "building AI models"
@@ -260,8 +260,12 @@ static bool request_to(agent_t *ag, const engine_t *e, const buf_t *prefix, cons
         if (fsize < 0) fsize = 0;
     }
     r->req_bytes = prefix->n + (size_t)fsize + tail->n + 2;
-    // Her key goes only to the host it was given for (an engine she was held with before may be another one)
-    const char *key = strcmp(e->host, ag->set.host) ? "" : ag->set.api_key;
+    // Each engine's own key: the one kept for its host (the unit's), else her settings file's for her engine's host
+    // (the computer's harness). A key never goes to another host
+    char key[160] = "", secret[120];
+    snprintf(secret, sizeof secret, "key:%s", e->host);
+    if (!plat_secret(secret, key, sizeof key) && !strcmp(e->host, ag->set.host))
+        snprintf(key, sizeof key, "%s", ag->set.api_key);
     char headers[300];
     snprintf(headers, sizeof headers, "anthropic-version: 2023-06-01\r\n%s%s%s", key[0] ? "x-api-key: " : "", key,
              key[0] ? "\r\n" : "");
@@ -519,12 +523,14 @@ static void carry_on(agent_t *ag) {
              "summary.\"}]}\n");
 }
 
-typedef enum { F_OK, F_PASSES, F_USERS, F_DECLINED, F_LONG, F_FORM, F_OUTPUT } fail_t;
+typedef enum { F_OK, F_PASSES, F_USERS, F_DECLINED, F_LONG, F_FORM, F_OUTPUT, F_STORAGE } fail_t;
+static fail_t sum_fail;   // why the last summing up she had to do failed
 static bool sum_up(agent_t *ag, const char *why, bool must, int start);
 static bool fits(const agent_t *ag, size_t more);
 static fail_t failure(const reply_t *r);
 
-bool agent_turn(agent_t *ag, const char *text) {
+// One turn: her message answered and kept, or false with what failed in *why
+static bool turn_once(agent_t *ag, const char *text, fail_t *why) {
     hx_store.written = 0;
     ag->silent = false;
     engine_t now;
@@ -533,20 +539,20 @@ bool agent_turn(agent_t *ag, const char *text) {
     // Her engine changed, or her conversation would not fit it with this message: summed up first (ADR-011)
     const bool changed = !same_engine(&now, &ag->held);
     if (changed || !fits(ag, strlen(text) + 4096)) {
-        if (!sum_up(ag, changed ? "her engine changed" : "it would not fit her engine", true, 1)) return false;
+        if (!sum_up(ag, changed ? "her engine changed" : "it would not fit her engine", true, 1)) return *why = sum_fail, false;
     }
     size_t keep = ag->pending.n;  // tool results left from a turn that broke off
     bool fresh = conv_size(ag) == 0 && keep == 0;
     begin(ag, text);
     if (ag->pending.oom) {
         note(ag, "out of memory building the message");
-        return false;
+        return *why = F_PASSES, false;
     }
     bool done = false, again = false;
     for (int step = 0; step < ag->set.tool_steps && !done; step++) {
         // Her tools' results would not fit: summed up, and she carries on in the new conversation
         if (step > 0 && !fits(ag, 0)) {
-            if (!sum_up(ag, "her tools' results would not fit her engine", true, 1)) return false;
+            if (!sum_up(ag, "her tools' results would not fit her engine", true, 1)) return *why = sum_fail, false;
             carry_on(ag);
             fresh = true;
         }
@@ -565,17 +571,24 @@ bool agent_turn(agent_t *ag, const char *text) {
         }
         stats(ag, step ? "tool_step" : "turn", &r);
         bool declined = false;
+        fail_t mine = F_OK;   // her engine answered, but its reply could not be used or kept
         if (ok && !strcmp(r.stop, "refusal")) {
             ok = false, declined = true;
             snprintf(r.err, sizeof r.err, "her engine declined it (%s); it is not kept in her conversation",
                      declined_why(r.category));
         }
-        if (ok && !assistant_json(&r, &msg, err, sizeof err)) ok = false, snprintf(r.err, sizeof r.err, "%s", err);
-        if (ok && !commit(ag, &msg)) ok = false, snprintf(r.err, sizeof r.err, "storage is full or can't be written");
+        if (ok && !assistant_json(&r, &msg, err, sizeof err))
+            ok = false, mine = F_OUTPUT, snprintf(r.err, sizeof r.err, "%s", err);
+        if (ok && !commit(ag, &msg)) ok = false, mine = F_STORAGE, snprintf(r.err, sizeof r.err, "storage is full or can't be written");
         buf_free(&msg);
         if (!ok) {
             note(ag, "%s", r.err);
-            const fail_t f = declined ? F_DECLINED : failure(&r);
+            const fail_t f = declined ? F_DECLINED : mine ? mine : failure(&r);
+            // What streamed of her words in this request is not kept: withdrawn from where it shows
+            size_t streamed = 0;
+            for (int i = 0; i < r.nb; i++)
+                if (r.b[i].type == B_TEXT) streamed += r.b[i].text.n;
+            if (streamed && ag->ui.retract) ag->ui.retract(streamed);
             if (step == 0) {  // her message wasn't answered: take it back, keep what was there before
                 ag->pending.n = keep;
                 if (ag->pending.p) ag->pending.p[keep] = 0;
@@ -597,7 +610,7 @@ bool agent_turn(agent_t *ag, const char *text) {
                 const bool ready = sum_up(ag, f == F_LONG ? "her engine says it is too long"
                                                           : "her engine can't read its form", true, 2);
                 reply_free(&r);
-                if (!ready) return false;
+                if (!ready) return *why = sum_fail, false;
                 if (step == 0) begin(ag, text);
                 else carry_on(ag);
                 fresh = true;
@@ -627,6 +640,7 @@ bool agent_turn(agent_t *ag, const char *text) {
                 save_state(ag);
             }
             reply_free(&r);
+            *why = f;
             return false;
         }
         ag->declines = 0;
@@ -644,6 +658,47 @@ bool agent_turn(agent_t *ag, const char *text) {
     save_state(ag);
     if (!ag->may_wait && ag->tokens >= threshold(ag)) agent_compact(ag, "size");
     return true;
+}
+
+// When her engine gives nothing usable (ADR-011), two tiers. First her engine answers without what failed: a device
+// line says what happened, she answers it in her own words, and that is kept, so she knows. If that fails too, or her
+// engine can't be used at all, a line in her place, the device's: shown, never kept as hers.
+bool agent_turn(agent_t *ag, const char *text) {
+    static bool inner;   // the first tier's own turn gets no first tier
+    ag->placeholder[0] = 0;
+    fail_t why = F_OK;
+    if (turn_once(ag, text, &why)) return true;
+    if (inner) return false;
+    if (why == F_DECLINED || why == F_OUTPUT) {
+        char line[400];
+        if (why == F_DECLINED)
+            snprintf(line, sizeof line, "[device] Your engine's safety check declined the last message to you (%s), so "
+                     "you never saw it and it is not in this conversation. Say so in a few words, in your own way, "
+                     "without guessing what it said.", ag->declined[0] ? ag->declined : "no reason given");
+        else
+            snprintf(line, sizeof line, "[device] Your engine's reply to the last message to you could not be used, so "
+                     "neither is in this conversation. Say in a few words, in your own way, that you lost it, and ask "
+                     "them to say it again.");
+        char told[48];
+        snprintf(told, sizeof told, "%s", ag->declined);
+        ag->declined[0] = 0;   // this line tells her
+        note(ag, "her engine answers without it");
+        inner = true;
+        fail_t again = F_OK;
+        bool ok = turn_once(ag, line, &again);
+        inner = false;
+        if (ok) return false;   // answered in her words; her message itself was not
+        if (!ag->declined[0]) snprintf(ag->declined, sizeof ag->declined, "%s", told);
+        why = again;
+    }
+    const char *say = why == F_DECLINED  ? "I can't answer that one."
+                    : why == F_OUTPUT    ? "Sorry, I lost my answer. Could you say it again?"
+                    : why == F_PASSES    ? "I can't think right now: my engine isn't answering."
+                    : why == F_USERS     ? "I can't reach my engine: please check my settings."
+                    : why == F_STORAGE   ? "My storage is full, so I can't keep our conversation."
+                                         : "Sorry, I can't answer right now.";
+    snprintf(ag->placeholder, sizeof ag->placeholder, "%s", say);
+    return false;
 }
 
 // ------------------------------------------------------------ compaction
@@ -938,6 +993,7 @@ static bool sum_up(agent_t *ag, const char *why, bool must, int start) {
             snprintf(how, sizeof how, "summed up by %s", plan[i] == 3 ? "her previous engine"
                                                          : plan[i] == 2 ? "her engine from its words" : "her own words");
             bool ok = new_conversation(ag, &carry, how);
+            if (!ok) sum_fail = F_STORAGE;
             buf_free(&sum), buf_free(&said), buf_free(&reply), buf_free(&carry);
             return ok;
         }
@@ -947,10 +1003,12 @@ static bool sum_up(agent_t *ag, const char *why, bool must, int start) {
             ag->may_wait = true;   // the next one waits for a quiet time, not every turn
             save_state(ag);
             note(ag, "the conversation goes on as it is");
+            sum_fail = last;
             return false;
         }
         if (plan[i] != 3 && (last == F_PASSES || last == F_USERS)) {
             note(ag, "she sums it up before her next message, once her engine can be used");
+            sum_fail = last;
             return false;
         }
     }
@@ -968,6 +1026,7 @@ static bool sum_up(agent_t *ag, const char *why, bool must, int start) {
     buf_puts(&carry, "\n\nIts last exchanges, word for word:\n");
     newest_lines(&talk, cap > carry.n ? cap - carry.n : 0, &carry);
     bool ok = new_conversation(ag, &carry, "could not be summed up: carried what it carried and its last exchanges");
+    if (!ok) sum_fail = F_STORAGE;
     buf_free(&head), buf_free(&body), buf_free(&talk), buf_free(&before), buf_free(&carry);
     return ok;
 }

@@ -231,6 +231,19 @@ static void ui_text(const char *s, size_t n) {
     words[words_n] = '\0';
 }
 
+// Her last n bytes of words were not kept (her engine declined part way): off the bubble, and the chat says so
+static void ui_retract(size_t n) {
+    words_n = n < words_n ? words_n - n : 0;
+    if (words) {
+        words[words_n] = '\0';
+    }
+    if (mode) {
+        chat_puts("\n");
+        mode = 0;
+    }
+    chat_line("[the words above were withdrawn: her engine did not keep them]");
+}
+
 static bool thinking_line;   // the next character of her thinking starts a line of the chat
 
 // Every line of her thinking is marked, so the page never shows it as her words
@@ -697,44 +710,56 @@ bool her_set_engine_url(const char *url, char *err, size_t err_size) {
 }
 
 
-// Her engine's key, in NVS apart from her storage (ADR-011): read by her harness (plat_secret), never shown
-void her_engine_key_state(char *out, size_t size) {
-    nvs_handle_t nv;
-    size_t len = 0;
-    if (nvs_open("her", NVS_READONLY, &nv) == ESP_OK) {
-        if (nvs_get_str(nv, "api_key", NULL, &len) != ESP_OK) {
-            len = 0;
-        }
-        nvs_close(nv);
-    }
-    snprintf(out, size, "%s", len > 1 ? "set" : "not set");
+// Her engines' keys, in NVS apart from her storage, one per host (ADR-011): read by her harness (plat_secret) for the
+// host each request goes to, never shown. The Engine key setting is the key of the engine at her URL
+static void key_name(char *out, size_t size) {
+    char host[96];
+    her_setting("host", host, sizeof host);
+    snprintf(out, size, "key:%s", host);
 }
 
+void her_engine_key_state(char *out, size_t size) {
+    char name[110], key[160];
+    key_name(name, sizeof name);
+    snprintf(out, size, "%s", plat_secret(name, key, sizeof key) ? "set" : "not set");
+    memset(key, 0, sizeof key);
+}
 
 bool her_set_engine_key(const char *key, char *err, size_t err_size) {
     if (strlen(key) >= 160) {
         snprintf(err, err_size, "a key of up to 159 characters");
         return false;
     }
-    nvs_handle_t nv;
-    esp_err_t e = nvs_open("her", NVS_READWRITE, &nv);
-    if (e == ESP_OK) {
-        e = key[0] ? nvs_set_str(nv, "api_key", key) : nvs_erase_key(nv, "api_key");
-        if (e == ESP_ERR_NVS_NOT_FOUND) {
-            e = ESP_OK;     // cleared already
-        }
-        if (e == ESP_OK) {
-            e = nvs_commit(nv);
-        }
-        nvs_close(nv);
-    }
-    if (e != ESP_OK) {
-        snprintf(err, err_size, "could not keep it: %s", esp_err_to_name(e));
+    char name[110];
+    key_name(name, sizeof name);
+    if (!plat_secret_set(name, key)) {
+        snprintf(err, err_size, "could not keep it");
         return false;
     }
     ESP_LOGI(TAG, "Her engine's key %s", key[0] ? "set" : "cleared");
     her_send("/reload");
     return true;
+}
+
+// A key kept before keys were kept per host (one "api_key") goes to the host her settings name, once
+static void keys_by_host(void) {
+    nvs_handle_t nv;
+    char key[160];
+    size_t len = sizeof key;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nv) != ESP_OK) {
+        return;
+    }
+    if (nvs_get_str(nv, "api_key", key, &len) == ESP_OK) {
+        char name[110];
+        key_name(name, sizeof name);
+        if (key[0] && plat_secret_set(name, key)) {
+            ESP_LOGI(TAG, "Her engine's key is now kept for %s", name + 4);
+        }
+        nvs_erase_key(nv, "api_key");
+        nvs_commit(nv);
+    }
+    memset(key, 0, sizeof key);
+    nvs_close(nv);
 }
 
 
@@ -864,9 +889,11 @@ static void open_her(void) {
         ready = false;
     }
     know();   // her settings and characters as her storage has them now
+    keys_by_host();
     char data[64];
     read_settings(data, sizeof data);
-    const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors, ui_faces, ui_ask};
+    const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors, ui_faces, ui_ask,
+                        ui_retract};
     char err[300];
     ready = agent_open(&ag, SETTINGS, data, ui, err, sizeof(err));
     if (!ready) {
@@ -885,10 +912,17 @@ static void turn(const char *text) {
     }
     mode = 0;
     face_this_turn = false;
-    agent_turn(&ag, text);
+    const bool answered = agent_turn(&ag, text);
     if (mode) {
         chat_puts("\n");
         mode = 0;
+    }
+    // Her engine gave nothing usable, nor answered in her words: a line in her place, the device's (ADR-011)
+    if (!answered && words_n == 0 && ag.placeholder[0]) {
+        chat_line("[in her place] %s", ag.placeholder);
+        face_view_settle();
+        face_view_say(ag.placeholder);
+        return;
     }
     if (ag.silent) {
         chat_line("[she let it pass]");

@@ -132,7 +132,8 @@ class Engine(BaseHTTPRequestHandler):
                 how = "refusal"
             else:
                 how = "ok"
-            SEEN.append(dict(look(body), answered=how, at=time.strftime("%H:%M:%S")))
+            SEEN.append(dict(look(body), answered=how, at=time.strftime("%H:%M:%S"),
+                             key="x-api-key" in self.headers))   # whether a key came, never the key
         if how in ERRORS:
             status, kind, message = ERRORS[how]
             message = message.replace("{at}", str(SYSTEM_AT[0]))

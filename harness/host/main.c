@@ -51,6 +51,11 @@ static void ui_tool(const char *name, const char *input) {
     line_break();
     printf(CYAN "[%s %.200s%s]" RESET "\n", name, input, strlen(input) > 200 ? "..." : "");
 }
+// What streamed of her words was not kept: said so, as a terminal can't take it back
+static void ui_retract(size_t n) {
+    printf("\n[the last %zu bytes of her words were withdrawn]\n", n);
+}
+
 static void ui_note(const char *s) {
     line_break();
     printf(YELLOW "[harness] %s" RESET "\n", s);
@@ -166,7 +171,7 @@ int main(int argc, char **argv) {
         fclose(f);
         faces_text = text;
     }
-    hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, NULL, ui_faces};
+    hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, NULL, ui_faces, NULL, ui_retract};
     char err[300];
     if (!agent_open(&ag, settings, data, ui, err, sizeof err)) return fprintf(stderr, "%s\n", err), 1;
     if (quiet >= 0) ag.set.quiet_s = quiet;
@@ -198,7 +203,7 @@ int main(int argc, char **argv) {
         } else if (msg[0] == '/') {
             printf("harness commands: /compact, /status, /wait SECONDS, /quit\n");
         } else {
-            agent_turn(&ag, msg);
+            if (!agent_turn(&ag, msg) && ag.placeholder[0]) printf("[in her place] %s\n", ag.placeholder);
             line_break();
         }
     }

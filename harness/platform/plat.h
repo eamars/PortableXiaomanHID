@@ -42,8 +42,10 @@ int plat_list_dir(const char *path, plat_dirent_t *out, int max);
 // Her storage being changed: on before a change, off after. A restart or power off waits for the changes in progress
 // (plat_writes_stop), so none is cut part way by a button (ADR-010)
 void plat_writing(bool on);
-// A secret the platform keeps apart from the files (her engine's key on the unit, ADR-011); false if it has none
+// Secrets the platform keeps apart from the files: her engines' keys on the unit, one per host, named "key:<host>"
+// (ADR-011). Read: false if there is none. Set: an empty value removes it.
 bool plat_secret(const char *name, char *out, size_t n);
+bool plat_secret_set(const char *name, const char *value);
 // Waits for the changes in progress, at most wait_ms, and holds any new one from then on: the unit is going down.
 // False if one was still going at the end of the wait
 bool plat_writes_stop(int wait_ms);

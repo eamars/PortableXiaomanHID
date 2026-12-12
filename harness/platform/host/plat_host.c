@@ -103,6 +103,7 @@ void plat_writing(bool on) { (void)on; }
 bool plat_writes_stop(int wait_ms) { (void)wait_ms; return true; }
 // The computer's harness reads her key from her settings file
 bool plat_secret(const char *name, char *out, size_t n) { (void)name; (void)out; (void)n; return false; }
+bool plat_secret_set(const char *name, const char *value) { (void)name; (void)value; return false; }
 
 bool plat_is_dir(const char *path) {
     DWORD a = GetFileAttributesA(path);

@@ -177,14 +177,36 @@ void plat_writing(bool on) {
     }
 }
 
-// Her engine's key, in NVS (namespace "her", key "api_key"): never in her storage, which the remote control reads
+// Her engines' keys, in NVS (namespace "her"), never in her storage, which the remote control reads. An NVS key's
+// name holds 15 letters: a secret's name is kept as "k" and its FNV-1a hash
+static void secret_nvs_name(const char *name, char out[16]) {
+    uint32_t h = 2166136261u;
+    for (const char *c = name; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    snprintf(out, 16, "k%08lx", (unsigned long)h);
+}
+
 bool plat_secret(const char *name, char *out, size_t n) {
+    char key[16];
+    secret_nvs_name(name, key);
     nvs_handle_t nv;
     if (nvs_open("her", NVS_READONLY, &nv) != ESP_OK) return false;
     size_t len = n;
-    const bool ok = nvs_get_str(nv, name, out, &len) == ESP_OK && out[0];
+    const bool ok = nvs_get_str(nv, key, out, &len) == ESP_OK && out[0];
     nvs_close(nv);
     return ok;
+}
+
+bool plat_secret_set(const char *name, const char *value) {
+    char key[16];
+    secret_nvs_name(name, key);
+    nvs_handle_t nv;
+    esp_err_t e = nvs_open("her", NVS_READWRITE, &nv);
+    if (e != ESP_OK) return false;
+    e = value[0] ? nvs_set_str(nv, key, value) : nvs_erase_key(nv, key);
+    if (e == ESP_ERR_NVS_NOT_FOUND) e = ESP_OK;   // removed already
+    if (e == ESP_OK) e = nvs_commit(nv);
+    nvs_close(nv);
+    return e == ESP_OK;
 }
 
 bool plat_writes_stop(int wait_ms) {

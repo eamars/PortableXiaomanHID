@@ -120,6 +120,8 @@ typedef struct {
     // with what to tell her in out, or false with why. NULL where there is no screen
     bool (*ask)(const char *question, const char *const *answers, int n, const char *preferred, int seconds, char *out,
                 size_t out_size);
+    // The last n bytes of her words, as they streamed, were not kept (her engine declined part way): not hers to say
+    void (*retract)(size_t n);
 } hx_ui_t;
 
 // ---- the agent ----
@@ -145,6 +147,7 @@ typedef struct {
     bool may_wait;        // a summing up she may do failed: the next one waits for a quiet time
     char summed[200];     // how her last summing up went, for her status
     bool no_display;      // her engine refused thinking.display: it is left out
+    char placeholder[120];// a turn that ended without her words: a line in her place, the device's, not kept
 } agent_t;
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);
 bool agent_turn(agent_t *ag, const char *user_text);

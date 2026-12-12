@@ -485,7 +485,6 @@ bool settings_load(settings_t *s, const char *file, char *err, size_t errn) {
     STR(path, "/v1/messages");
     STR(api_key, "");
     s->tls = jbool(jget(r, "tls"), false);
-    if (!s->api_key[0]) plat_secret("api_key", s->api_key, sizeof s->api_key);   // the unit keeps it apart (ADR-011)
     STR(model, "");
     NUM(max_tokens, 8000);
     STR(effort, "");

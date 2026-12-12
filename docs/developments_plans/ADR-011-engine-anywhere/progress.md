@@ -85,3 +85,18 @@ What was built and measured, in order.
   - On the computer, every case of the ladder again: an engine as strict as Anthropic's answers every request, with no `system` role stored.
   - On the unit, Sonnet 5.5 on the test character: two messages, no 400.
   - The refusal the owner sent before this (reasoning extraction, on Sonnet 5.5) was declined with its category, not kept, and counted.
+
+## The owner's refusal tests; an answer when her engine gives none; a key per engine (2026-12-12)
+
+- **The owner's tests on Sonnet 5.5** (test character):
+  - His reasoning-extraction message was declined (`reasoning_extraction`), not kept, and counted.
+  - His general one was not declined: Sonnet answered it.
+  - I could not write either test message myself: my own reply was stopped by a safety check while I wrote the first.
+- **Two tiers when her engine gives nothing usable** (the owner's direction):
+  1. When her engine declines a message, or its reply can't be used, it is asked once more without it: a `[device]` line says what happened, she answers in her own words, and that is kept. If that is declined too, the conversation is what is declined, and it is summed up.
+  2. Otherwise (no engine, the user's to fix, storage full, or tier 1 failing), a fixed line in her place goes in her bubble and chat, marked "[in her place]", never kept as hers.
+  - Words streamed before a decline part way are withdrawn from her bubble, and the chat says so.
+  - Checked with the stand-in on the computer and on the unit: one decline (answered without it), one part way (18 bytes withdrawn, then answered), two (summed up, "I can't answer that one." in her bubble, screenshot), a refused key ("I can't reach my engine: please check my settings.").
+- **A key per engine.** The first build sent her key only to the host in her settings. So going from Anthropic back to the stand-in, Anthropic, as the old engine summing up, got no key (401). Keys are now kept one per host in NVS, and a request carries its own host's key only. The key typed before was moved once to `api.anthropic.com`.
+  - Checked: Anthropic → stand-in (Sonnet summed up with its key; the stand-in got no key, as its record shows; the key setting said "not set" for it) and back (summed up by the stand-in, Sonnet answered).
+- **Back to Claude-chan on Haiku 5.5**, high effort, 1M window: she answered. Conversation 25 had been summed up first, in her own words.
