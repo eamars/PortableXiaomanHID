@@ -1,6 +1,6 @@
 # ADR-010: Her face and the pages over it as two planes; one owner of the screen; tasks by how soon they must answer; questions she can ask
 
-**Status: Proposed** (2026-12-12), for the owner's review. It opens once ADR-009 closes (one ADR open at a time).
+**Status: Approved** (2026-12-12), by the owner with the four recommendations (one compositor; fixed priorities; a question as an event; she is told when someone opens her settings). It opens once ADR-009 closes (one ADR open at a time).
 
 ## What we want
 
@@ -139,7 +139,7 @@ Each step ends on the unit with its measure.
 - She asks a question with a 30 s limit: answered on the screen, she hears the answer; answered in a browser, the card goes and she hears it; unanswered, she hears so at 30 s; asked while the menu is open, the card shows when it closes; during all of it she still answers a message.
 - Power off pressed during her compaction: the unit waits for the write, then powers off; her files read back whole.
 
-## Decisions for the owner
+## Decisions for the owner (taken 2026-12-12: each as recommended)
 
 - **One compositor or two.** Recommended: LVGL stays the only compositor, with each plane saying what it covers, so nothing is drawn unseen or twice. Its cost: her plane and the plane over her share one task's drawing, so section 3 is needed. The other way, each plane drawn by its own task and merged at the flush, draws overlapping pixels twice and is a merge we would own.
 - **Fixed or dynamic priorities.** Recommended: fixed, by how soon a task must answer (section 4). Its cost: a task that runs long at a high priority starves those below; the measures catch it. Dynamic priorities answer nothing more while the CPU is mostly idle, and add states.
