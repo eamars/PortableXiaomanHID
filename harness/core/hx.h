@@ -81,10 +81,11 @@ typedef struct {
     char model[96];
     int max_tokens;
     bool thinking;
+    char effort[16];      // her thinking effort (output_config.effort): low ... max, or "" for her engine's own
     int window;           // the model's context, tokens
     int budget;           // the conversation's ceiling, tokens
     double compact_ratio; // compact at the end of a turn past this share of the budget
-    int quiet_s;          // compact after this long quiet ...
+    int quiet_s;          // compact after this long quiet (0: never) ...
     int quiet_floor;      // ... if the conversation is longer than this, tokens
     int tool_steps;       // the most model calls in one turn
     size_t mem_cap;
@@ -144,6 +145,7 @@ typedef struct {
     int declines;         // her engine's declines in a row
     bool may_wait;        // a summing up she may do failed: the next one waits for a quiet time
     char summed[200];     // how her last summing up went, for her status
+    bool no_display;      // her engine refused thinking.display: it is left out
 } agent_t;
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);
 bool agent_turn(agent_t *ag, const char *user_text);

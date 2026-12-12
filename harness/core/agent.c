@@ -118,7 +118,13 @@ static void prefix_build_for(agent_t *ag, buf_t *p, const char *model, bool tool
     buf_puts(p, "{\"model\":");
     buf_json_str(p, model, strlen(model));
     buf_printf(p, ",\"max_tokens\":%d,\"stream\":true", s->max_tokens);
-    if (s->thinking) buf_puts(p, ",\"thinking\":{\"type\":\"adaptive\"}");
+    // Her thinking, summarized where her engine shows it only so (her chat page shows it), at her effort (ADR-011)
+    if (s->thinking) buf_printf(p, ",\"thinking\":{\"type\":\"adaptive\"%s}", ag->no_display ? "" : ",\"display\":\"summarized\"");
+    if (s->effort[0]) {
+        buf_puts(p, ",\"output_config\":{\"effort\":");
+        buf_json_str(p, s->effort, strlen(s->effort));
+        buf_puts(p, "}");
+    }
     // The top-level breakpoint follows the newest message; the explicit one keeps tools + her prompt.
     buf_puts(p, ",\"cache_control\":{\"type\":\"ephemeral\"},\"system\":[{\"type\":\"text\",\"text\":");
     buf_json_str(p, ag->system, strlen(ag->system));
@@ -572,6 +578,17 @@ bool agent_turn(agent_t *ag, const char *text) {
                 ag->pending.n = keep;
                 if (ag->pending.p) ag->pending.p[keep] = 0;
             }
+            // Her engine won't take thinking.display: left out from now on, and sent once more
+            if (!again && !declined && r.status == 400 && strstr(r.err, "display") && !ag->no_display) {
+                again = true;
+                ag->no_display = true;
+                buf_free(&prefix);
+                prefix_build(ag, &prefix);
+                reply_free(&r);
+                if (step == 0) begin(ag, text);
+                step--;
+                continue;
+            }
             // Too long, or a form her engine can't read: summed up (or only the form changed), and sent once more
             if (!again && (f == F_LONG || f == F_FORM)) {
                 again = true;
@@ -963,7 +980,7 @@ static bool sum_up(agent_t *ag, const char *why, bool must, int start) {
 bool agent_compact(agent_t *ag, const char *why) { return sum_up(ag, why, false, 1); }
 
 int agent_quiet_left_s(const agent_t *ag) {
-    if (conv_size(ag) == 0 || ag->tokens < ag->set.quiet_floor) return -1;
+    if (ag->set.quiet_s <= 0 || conv_size(ag) == 0 || ag->tokens < ag->set.quiet_floor) return -1;
     long left = ag->set.quiet_s - (long)(plat_epoch() - ag->last_active);
     return left < 0 ? 0 : (int)left;
 }

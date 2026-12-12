@@ -34,6 +34,8 @@ void face_view_nudge(float vx);
 
 // Asleep: the screen dark and her face still; awake: the screen lit, her face as it was
 void face_view_sleep(bool asleep);
+// The screen's brightness, kept, and shown at once unless she is lying face down (ADR-011)
+void face_view_brightness(uint8_t pct);
 
 // How the screen is turned now: 0, 90, 180 or 270
 int face_view_rotation(void);

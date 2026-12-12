@@ -1350,7 +1350,20 @@ static void do_sleep(void *arg) {
         return;
     }
     asleep = sleep;
-    set_display_brightness(&io_handle, sleep ? 0 : DISPLAY_BRIGHTNESS_PCT);
+    set_display_brightness(&io_handle, sleep ? 0 : display_brightness());
+}
+
+static void do_bright(void *arg) {
+    (void) arg;
+    if (!asleep) {
+        set_display_brightness(&io_handle, display_brightness());
+    }
+}
+
+void face_view_brightness(uint8_t pct) {
+    if (display_brightness_keep(pct)) {
+        screen_run(do_bright, NULL, 0);
+    }
 }
 
 void face_view_sleep(bool sleep) {

@@ -49,3 +49,18 @@ What was built and measured, in order.
   - a restart 10 s into a 30 s summary: the conversation whole and still current after the restart, then summed up normally.
   - Her own conversation, back on her own engine, went on without a needless summing up (the one after the update was her usual quiet-time one, logged as `quiet`).
 - **Not yet:** the real switch from the local engine to a cloud one (the owner's key).
+
+## Steps 4–7 and 11: her other settings (2026-12-12)
+
+- **Built.**
+  - Her page: Context window (her budget follows it; 16384 to 2000000 tokens, refused in words otherwise), Quiet time (Never, 5 minutes … 3 hours), Thinking effort (her engine's own: nothing sent; or Low … Max as `output_config.effort`), and Face (whose face the unit wears, and "until …'s face is uploaded" when it is not hers).
+  - Her thinking is asked for with `display: "summarized"`; an engine that refuses `display` gets it left out and the request sent again.
+  - The time zone is kept in NVS and set at start, before anything reads the clock; her settings file's `tz` and NVS are kept the same (the first start of this firmware took it from the file).
+  - Screen: Brightness, 30 to 100 %, kept in NVS, shown at once unless she lies face down.
+  - The time server: the one DHCP gives in the first place, `pool.ntp.org` kept in the second (ESP-IDF's `index_of_first_server`).
+- **On the unit.**
+  - Every new setting shows on her page with its old value carried over.
+  - Each was changed and set back: the values stored, a bad window refused in words, and she answered at Low effort (her local engine takes `effort` and `display` and ignores them).
+  - Quiet time Never → her status says no quiet compaction; back to 10 minutes → 587 s.
+  - The clock was set in local time 8 s and 21 s after starts.
+- **Not checked:** which time server set the clock (the log does not say); brightness as seen (the owner's eyes).

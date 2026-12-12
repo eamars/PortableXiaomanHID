@@ -14,6 +14,11 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "her.h"
+#include "face_pack.h"
+#include <ctype.h>
+#include <strings.h>
+#include "lvgl_display.h"
+#include <stdlib.h>
 #include "power.h"
 #include "wifi.h"
 
@@ -56,12 +61,112 @@ static void url_get(char *out, size_t size) { her_engine_url(out, size); }
 static bool url_set(const char *v, char *err, size_t n) { return her_set_engine_url(v, err, n); }
 static void key_get(char *out, size_t size) { her_engine_key_state(out, size); }
 static bool key_set(const char *v, char *err, size_t n) { return her_set_engine_key(v, err, n); }
+static void window_get(char *out, size_t size) { her_setting("window", out, size); }
+static bool window_set(const char *v, char *err, size_t n) { return her_set_window(v, err, n); }
+
+// Her quiet time before she sums up her conversation, by name
+static const struct {
+    const char *name;
+    int seconds;
+} QUIET[] = {{"Never", 0}, {"5 minutes", 300}, {"10 minutes", 600}, {"20 minutes", 1200}, {"30 minutes", 1800},
+             {"1 hour", 3600}, {"3 hours", 10800}};
+#define N_QUIET (sizeof QUIET / sizeof QUIET[0])
+
+static int quiet_choices(char *out, size_t size) {
+    const char *names[N_QUIET];
+    for (size_t i = 0; i < N_QUIET; i++) {
+        names[i] = QUIET[i].name;
+    }
+    return put_list(names, N_QUIET, out, size);
+}
+
+static void quiet_get(char *out, size_t size) {
+    char v[16];
+    her_setting("quiet_s", v, sizeof v);
+    const int s = v[0] ? atoi(v) : 600;
+    for (size_t i = 0; i < N_QUIET; i++) {
+        if (QUIET[i].seconds == s) {
+            snprintf(out, size, "%s", QUIET[i].name);
+            return;
+        }
+    }
+    snprintf(out, size, "%d minutes", s / 60);
+}
+
+static bool quiet_set(const char *v, char *err, size_t n) {
+    for (size_t i = 0; i < N_QUIET; i++) {
+        if (!strcmp(v, QUIET[i].name)) {
+            char s[12];
+            snprintf(s, sizeof s, "%d", QUIET[i].seconds);
+            return her_set_setting("quiet_s", s, err, n);
+        }
+    }
+    snprintf(err, n, "one of the times offered");
+    return false;
+}
+
+// Her thinking effort, by name; her engine's own when none is sent
+static const struct {
+    const char *name, *value;
+} EFFORT[] = {{"Her engine's own", ""}, {"Low", "low"}, {"Medium", "medium"}, {"High", "high"},
+              {"Extra high", "xhigh"}, {"Max", "max"}};
+#define N_EFFORT (sizeof EFFORT / sizeof EFFORT[0])
+
+static int effort_choices(char *out, size_t size) {
+    const char *names[N_EFFORT];
+    for (size_t i = 0; i < N_EFFORT; i++) {
+        names[i] = EFFORT[i].name;
+    }
+    return put_list(names, N_EFFORT, out, size);
+}
+
+static void effort_get(char *out, size_t size) {
+    char v[16];
+    her_setting("effort", v, sizeof v);
+    for (size_t i = 0; i < N_EFFORT; i++) {
+        if (!strcmp(v, EFFORT[i].value)) {
+            snprintf(out, size, "%s", EFFORT[i].name);
+            return;
+        }
+    }
+    snprintf(out, size, "%s", v);
+}
+
+static bool effort_set(const char *v, char *err, size_t n) {
+    for (size_t i = 0; i < N_EFFORT; i++) {
+        if (!strcmp(v, EFFORT[i].name)) {
+            return her_set_setting("effort", EFFORT[i].value, err, n);
+        }
+    }
+    snprintf(err, n, "one of the efforts offered");
+    return false;
+}
+
 static void model_get(char *out, size_t size) { her_setting("model", out, size); }
 static bool model_set(const char *v, char *err, size_t n) { return her_set_setting("model", v, err, n); }
 
 static int character_choices(char *out, size_t size) { return her_characters(out, size); }
 static void character_get(char *out, size_t size) { her_character(out, size); }
 static bool character_set(const char *v, char *err, size_t n) { return her_set_character(v, err, n); }
+
+// Whose face the unit wears (her face pack's name: "claude"), and whether it is her character's (ADR-011)
+static void face_get(char *out, size_t size) {
+    const char *pack = face_pack_text("name");
+    char who[48];
+    her_character(who, sizeof who);
+    if (pack == NULL || !pack[0]) {
+        snprintf(out, size, "No face uploaded");
+        return;
+    }
+    char face[32];
+    snprintf(face, sizeof face, "%s", pack);
+    face[0] = (char) toupper((unsigned char) face[0]);
+    if (!strncasecmp(who, pack, strlen(pack))) {
+        snprintf(out, size, "Hers (%s)", face);
+    } else {
+        snprintf(out, size, "%s's, until %s's face is uploaded", face, who);
+    }
+}
 
 // The time zones offered, by name, with the POSIX form her clock takes
 static const struct {
@@ -93,7 +198,7 @@ static int zone_choices(char *out, size_t size) {
 
 static void zone_get(char *out, size_t size) {
     char posix[64];
-    her_setting("tz", posix, sizeof posix);
+    her_zone(posix, sizeof posix);
     for (size_t i = 0; i < N_ZONES; i++) {
         if (!strcmp(posix, ZONES[i].posix)) {
             snprintf(out, size, "%s", ZONES[i].name);
@@ -106,7 +211,7 @@ static void zone_get(char *out, size_t size) {
 static bool zone_set(const char *value, char *err, size_t err_size) {
     for (size_t i = 0; i < N_ZONES; i++) {
         if (!strcmp(value, ZONES[i].name)) {
-            return her_set_setting("tz", ZONES[i].posix, err, err_size);
+            return her_set_zone(ZONES[i].posix, err, err_size);
         }
     }
     snprintf(err, err_size, "not a time zone in the list");
@@ -114,6 +219,24 @@ static bool zone_set(const char *value, char *err, size_t err_size) {
 }
 
 // ------------------------------------------------------------------------------------------------ screen
+static const char *const BRIGHTS[] = {"30 %", "40 %", "50 %", "60 %", "70 %", "80 %", "90 %", "100 %"};
+
+static int bright_choices(char *out, size_t size) {
+    return put_list(BRIGHTS, sizeof BRIGHTS / sizeof BRIGHTS[0], out, size);
+}
+
+static void bright_get(char *out, size_t size) { snprintf(out, size, "%u %%", (unsigned) display_brightness()); }
+
+static bool bright_set(const char *value, char *err, size_t err_size) {
+    const int pct = atoi(value);
+    if (pct < 30 || pct > 100) {
+        snprintf(err, err_size, "30 to 100 %%");
+        return false;
+    }
+    face_view_brightness((uint8_t) pct);
+    return true;
+}
+
 static const char *const TURNS[] = {"With gravity", "Portrait", "Landscape", "Portrait, upside down",
                                     "Landscape, upside down"};
 static const int TURN_DEG[] = {-1, 0, 90, 180, 270};
@@ -246,6 +369,8 @@ static const setting_t SETTINGS[] = {
      "answers them, for another agent to drive her", SETTING_SWITCH, false, NULL, agent_get, agent_set, NULL},
     {"her.character", "Her", "Character", "Whose character she runs (her face is uploaded with her)", SETTING_CHOICE,
      true, character_choices, character_get, character_set, NULL},
+    {"her.face", "Her", "Face", "Whose face the unit wears (uploaded with xh.py face)", SETTING_STATUS, false, NULL,
+     face_get, NULL, NULL},
     {"her.tz", "Her", "Time zone", "The local time she reads", SETTING_CHOICE, false, zone_choices, zone_get,
      zone_set, NULL},
     {"her.url", "Her", "Engine URL", "Where her engine answers, as Anthropic's Messages API: a computer at home "
@@ -254,6 +379,12 @@ static const setting_t SETTINGS[] = {
     {"her.key", "Her", "Engine key", "Her engine's API key, kept on the unit and never shown; empty clears it",
      SETTING_SECRET, true, NULL, key_get, key_set, "Change her engine's key?"},
     {"her.model", "Her", "Engine model", "The model she runs on", SETTING_TEXT, true, NULL, model_get, model_set, NULL},
+    {"her.window", "Her", "Context window", "How much her engine's model holds, in tokens: her conversation is summed "
+     "up before it would not fit", SETTING_NUMBER, true, NULL, window_get, window_set, NULL},
+    {"her.quiet", "Her", "Quiet time", "How long she waits, quiet, before she sums up her conversation (Never: only "
+     "when it is full or asked)", SETTING_CHOICE, false, quiet_choices, quiet_get, quiet_set, NULL},
+    {"her.effort", "Her", "Thinking effort", "How hard she thinks before she answers, if her engine takes it",
+     SETTING_CHOICE, false, effort_choices, effort_get, effort_set, NULL},
     {"wifi.state", "Wi-Fi", "Status", "Its network", SETTING_STATUS, false, NULL, wifi_state_get, NULL, NULL},
     {"wifi.name", "Wi-Fi", "Name", "Where a computer or phone on the network reaches it", SETTING_STATUS, false,
      NULL, wifi_name_get, NULL, NULL},
@@ -267,6 +398,8 @@ static const setting_t SETTINGS[] = {
      "Forget the network? She restarts waiting to be set up again with the QR code."},
     {"screen.turn", "Screen", "Turning", "With gravity, it stays upright as she is turned; or fixed one way",
      SETTING_CHOICE, false, turn_choices, turn_get, turn_set, NULL},
+    {"screen.bright", "Screen", "Brightness", "How bright the screen is", SETTING_CHOICE, false, bright_choices,
+     bright_get, bright_set, NULL},
     {"power.readings", "Power", "", "The battery, USB and system supply, and the board's temperature",
      SETTING_STATUS, false, NULL, readings_get, NULL, NULL},
     {"power.usb_limit", "Power", "USB current limit", "What it takes from USB, for itself and the charge", SETTING_CHOICE,

@@ -317,6 +317,65 @@ static void ui_stats(const char *json) {
 // ------------------------------------------------------------ her task
 // From her settings: the time zone ("tz", POSIX form), so wall-clock times she reads are local; and her data folder,
 // one per character (named by her character file), so each keeps her own transcripts, memories and mood
+// The unit's time zone (ADR-011), in NVS: set at start, before her storage is mounted or anything reads the clock
+#define NVS_TZ "tz"
+
+static void zone_apply(const char *posix) {
+    setenv("TZ", posix, 1);
+    tzset();
+}
+
+void her_zone_start(void) {
+    nvs_handle_t h;
+    char tz[64] = "";
+    size_t n = sizeof tz;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_str(h, NVS_TZ, tz, &n) != ESP_OK) {
+            tz[0] = '\0';
+        }
+        nvs_close(h);
+    }
+    if (tz[0]) {
+        zone_apply(tz);
+    }
+}
+
+void her_zone(char *out, size_t size) {
+    const char *tz = getenv("TZ");
+    snprintf(out, size, "%s", tz ? tz : "");
+}
+
+// Kept in NVS (unless it is there already) and used from now
+static bool zone_keep(const char *posix) {
+    char now[64];
+    her_zone(now, sizeof now);
+    if (!strcmp(now, posix)) {
+        return true;
+    }
+    zone_apply(posix);
+    nvs_handle_t h;
+    esp_err_t e = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (e == ESP_OK) {
+        e = nvs_set_str(h, NVS_TZ, posix);
+        if (e == ESP_OK) {
+            e = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "Time zone not kept: %s", esp_err_to_name(e));
+    }
+    return e == ESP_OK;
+}
+
+bool her_set_zone(const char *posix, char *err, size_t err_size) {
+    if (!zone_keep(posix)) {
+        snprintf(err, err_size, "could not keep it");
+        return false;
+    }
+    return her_set_setting("tz", posix, err, err_size);
+}
+
 static void read_settings(char *data, size_t size) {
     snprintf(data, size, "%s", SHARED_DATA);
     FILE *f = fopen(SETTINGS, "rb");
@@ -330,8 +389,7 @@ static void read_settings(char *data, size_t size) {
     const jv_t *s = json_parse(&a, text, n);
     const char *tz = jstr(jget(s, "tz"), NULL);
     if (tz != NULL) {
-        setenv("TZ", tz, 1);
-        tzset();
+        zone_keep(tz);   // her settings file and NVS agree (harness-setup writes the file)
     }
     const char *character = jstr(jget(s, "character"), "");
     const char *base = strrchr(character, '/');
@@ -534,11 +592,11 @@ static bool write_settings(const setting_kv_t *kv, int kv_n, char *err, size_t e
 
 
 bool her_set_setting(const char *key, const char *value, char *err, size_t err_size) {
-    const bool number = !strcmp(key, "port");
+    const bool number = !strcmp(key, "port") || !strcmp(key, "quiet_s");
     char *end = NULL;
     const double num = number ? strtod(value, &end) : 0;
-    if (number && (end == value || *end != '\0' || num < 1 || num > 65535)) {
-        snprintf(err, err_size, "the port is a number from 1 to 65535");
+    if (number && (end == value || *end != '\0' || num < 0 || num > 65535 || (num < 1 && !strcmp(key, "port")))) {
+        snprintf(err, err_size, "a number from %d to 65535", !strcmp(key, "port") ? 1 : 0);
         return false;
     }
     buf_t v = {0};
@@ -551,6 +609,21 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
     const bool ok = !v.oom && write_settings(&kv, 1, err, err_size);
     buf_free(&v);
     return ok;
+}
+
+
+// Her window, and her budget with it (her conversation's ceiling: the same, as it was set up)
+bool her_set_window(const char *value, char *err, size_t err_size) {
+    char *end = NULL;
+    const long w = strtol(value, &end, 10);
+    if (end == value || *end != '\0' || w < 16384 || w > 2000000) {
+        snprintf(err, err_size, "a number of tokens from 16384 to 2000000, as her engine's model takes");
+        return false;
+    }
+    char n[16];
+    snprintf(n, sizeof n, "%ld", w);
+    const setting_kv_t kv[] = {{"window", n}, {"budget", n}};
+    return write_settings(kv, 2, err, err_size);
 }
 
 
@@ -976,8 +1049,11 @@ void her_start(void) {
     ESP_LOGI(TAG, "Her agent is %s", on ? "on" : "off");
 
     // The wall clock, for the times she is told. NTP starts again each time the unit gets its address: started
-    // before that, its first try fails and it may not try again for long
+    // before that, its first try fails and it may not try again for long. The network's own time server (DHCP) is
+    // asked first, in the first place; pool.ntp.org stays in the second, put back after each new address (ADR-011)
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    sntp.server_from_dhcp = true;
+    sntp.index_of_first_server = 1;
     sntp.renew_servers_after_new_IP = true;
     sntp.ip_event_to_renew = IP_EVENT_STA_GOT_IP;
     sntp.sync_cb = clock_set;

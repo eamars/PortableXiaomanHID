@@ -47,4 +47,8 @@ void display_probe_touched(lv_indev_t *indev);
 
 extern esp_lcd_panel_io_handle_t io_handle;
 
+// The screen's brightness, in percent (30 to 100), kept in NVS (ADR-011); storing it does not light the panel
+uint8_t display_brightness(void);
+bool display_brightness_keep(uint8_t pct);
+
 #endif  // LVGL_DISPLAY_H_

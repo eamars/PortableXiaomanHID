@@ -39,6 +39,12 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
 // Her engine as one URL ("https://api.anthropic.com/v1/messages"), from and into her settings' host, port, path and
 // tls (ADR-011); "" if none
 void her_engine_url(char *out, size_t size);
+// The unit's time zone, POSIX form, kept in NVS: set at start (before anything reads the clock), read, changed
+void her_zone_start(void);
+void her_zone(char *out, size_t size);
+bool her_set_zone(const char *posix, char *err, size_t err_size);
+// Her window in tokens, her budget following it
+bool her_set_window(const char *value, char *err, size_t err_size);
 bool her_set_engine_url(const char *url, char *err, size_t err_size);
 // Her engine's key, kept in NVS, never in her storage nor shown: "set" or "not set"; an empty key clears it
 void her_engine_key_state(char *out, size_t size);

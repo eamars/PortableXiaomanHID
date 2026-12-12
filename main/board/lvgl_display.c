@@ -7,11 +7,45 @@
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "nvs.h"
 #include "src/indev/lv_indev_private.h"   // an input's own read (lv_indev_t.read_cb), which the probe wraps
 
 #define TAG "LVGLDisplay"
 
 esp_lcd_panel_io_handle_t io_handle = NULL;
+
+#define BRIGHT_NVS "screen"
+#define BRIGHT_KEY "bright"
+static uint8_t bright;   // 0 until read
+
+uint8_t display_brightness(void) {
+    if (bright == 0) {
+        uint8_t v = DISPLAY_BRIGHTNESS_PCT;
+        nvs_handle_t h;
+        if (nvs_open(BRIGHT_NVS, NVS_READONLY, &h) == ESP_OK) {
+            nvs_get_u8(h, BRIGHT_KEY, &v);
+            nvs_close(h);
+        }
+        bright = v >= 30 && v <= 100 ? v : DISPLAY_BRIGHTNESS_PCT;
+    }
+    return bright;
+}
+
+bool display_brightness_keep(uint8_t pct) {
+    nvs_handle_t h;
+    esp_err_t e = nvs_open(BRIGHT_NVS, NVS_READWRITE, &h);
+    if (e == ESP_OK) {
+        e = nvs_set_u8(h, BRIGHT_KEY, pct);
+        if (e == ESP_OK) {
+            e = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    if (e == ESP_OK) {
+        bright = pct;
+    }
+    return e == ESP_OK;
+}
 static esp_lcd_panel_handle_t panel_handle = NULL;
 static esp_lcd_touch_handle_t touch_handle = NULL;
 
@@ -259,7 +293,7 @@ void display_stats_take(display_stats_t *stats) {
 
 
 esp_err_t lvgl_display_init(i2c_master_bus_handle_t tp_i2c_handle, lv_display_t **disp) {
-    ESP_RETURN_ON_ERROR(display_init(&io_handle, &panel_handle, DISPLAY_BRIGHTNESS_PCT), TAG, "panel");
+    ESP_RETURN_ON_ERROR(display_init(&io_handle, &panel_handle, display_brightness()), TAG, "panel");
     ESP_RETURN_ON_ERROR(touchscreen_init(&touch_handle, tp_i2c_handle, DISP_H_RES_PIXEL, DISP_V_RES_PIXEL, 0),
                         TAG, "touch");
 
