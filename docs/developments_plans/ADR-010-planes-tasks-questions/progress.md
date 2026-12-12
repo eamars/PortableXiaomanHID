@@ -60,3 +60,18 @@
 - **The pages' own redraws:** their status corner was set every half second and redrawn each time: now only when it changes (a page left open, 20 refreshes in 10 s before, 1 after).
 - **On the unit:** a page open while her face's demo ran and her agent answered: nothing of her composed; closed, she was whole at once, and her speech went on from where it had waited. The screen turned to landscape under an open page, then closed: whole. Her bubble shown and gone: whole under it.
 - **The tap measure:** pages 4 / 179 ms to read a touch, answered 15 / 139 ms, 1046 refreshes in 2 minutes (1294); her face as before (answered 61 / 338 ms). The long stretches left are the screen's own drawing: a page change redraws the whole screen in 100–230 ms, and her move to and from the talk layout draws a scaled picture of all of her up to 330 ms a frame.
+
+## 2026-12-12: Flash erases no longer stop the screen (section 6)
+
+- **Measured first** (her agent off, nothing written): her move to and from the talk layout drew at most 34 ms a frame, a page change at most 55 ms (drawing; sending to the panel 2–3 ms a piece). Under load the same refreshes took 100–330 ms: the erases landing in them.
+- **Why an erase stopped the screen:** with code and constants in PSRAM (`SPIRAM_FETCH_INSTRUCTIONS`, `SPIRAM_RODATA`), ESP-IDF keeps the cache on during a flash write or erase unless some flash is still mapped (`spi1_start`, `flash_mmap_remain()`). Her face pack was read straight from flash through a mapping of its partition, so every erase switched the cache off, and PSRAM with it: her composing, LVGL's drawing and the screen's task stopped for each one, about 45 ms.
+- **Done:** her face pack (3.8 MB) is copied into PSRAM at start and its flash mapping let go (`main/common/face_pack.c`); a pack too large for PSRAM stays mapped, and the log says erases then stop the screen. PSRAM left free with everything running: 569–586 KB.
+- **On the unit:** three short turns, 9–13 erases each: the longest stretch 38–62 ms (57–121 ms before). Her composing is faster from PSRAM too: at most 18–20 ms a frame, 4–5 ms on average (26–31 and 8–10 from flash).
+- **The tap measure:**
+
+| | touch_wait mean / max | answer mean / max | stretch max | stretches over 20 ms |
+|---|---|---|---|---|
+| Taps on the settings pages | 3 / 25 ms (baseline 12 / 547) | 11 / 22 ms (43 / 172) | 75 ms (577) | 139 (587) |
+| Taps on her face | 4 / 96 ms (22 / 651) | 55 / 385 ms (73 / 621) | 95 ms (698) | 708 (823) |
+
+- **Against the ADR's marks:** a tap on a page is answered on the panel within 22 ms at worst (the mark: 50 ms). The screen's longest stretch without reading a touch is 75–95 ms (the mark: 20 ms): a page change draws the whole screen in one refresh (up to 55–80 ms), her move to the talk layout draws a scaled picture of her each frame (up to 34–60 ms), and her composing takes up to 20 ms. On her face, `answer` measures her next redraw, not an answer: a touch there changes nothing on the board (ADR-008).

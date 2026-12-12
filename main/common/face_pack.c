@@ -66,11 +66,10 @@ esp_err_t face_pack_init(void) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    // Her layers stay in flash: the compositor reads them row by row, as the cache reads best; they would fill PSRAM
     images = heap_caps_calloc(head->count, sizeof(pack_image_t), HEAPS_CAPS_ALLOC_DEFAULT_FLAGS);
     ESP_RETURN_ON_FALSE(images != NULL, ESP_ERR_NO_MEM, TAG, "table");
 
-    uint32_t bytes = 0;
+    uint32_t bytes = 0, end = sizeof(pack_header_t) + head->count * sizeof(pack_entry3_t);
     for (uint32_t i = 0; i < head->count; i++) {
         const pack_entry3_t e = ((const pack_entry3_t *) (head + 1))[i];
         const uint32_t px = (uint32_t) e.w * e.h;
@@ -103,8 +102,24 @@ esp_err_t face_pack_init(void) {
             .data = (const uint8_t *) map + e.offset,
         };
         bytes += e.size;
+        end = e.offset + e.size > end ? e.offset + e.size : end;
     }
-    ESP_LOGI(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB", image_count, bytes / 1024);
+
+    // Her face is copied into PSRAM and the flash let go: while any flash is mapped, every write to flash (her storage,
+    // settings) switches the cache off, PSRAM with it, and the screen stops for each erase (ADR-010). Kept in flash only
+    // if it does not fit
+    uint8_t *copy = heap_caps_malloc(end, MALLOC_CAP_SPIRAM);
+    if (copy != NULL) {
+        memcpy(copy, map, end);
+        for (uint32_t i = 0; i < image_count; i++) {
+            images[i].image.dsc.data = copy + (images[i].image.dsc.data - (const uint8_t *) map);
+        }
+        esp_partition_munmap(handle);
+        ESP_LOGI(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, in PSRAM", image_count, bytes / 1024);
+    } else {
+        ESP_LOGW(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, read from flash (no room in PSRAM): each flash erase "
+                 "stops the screen", image_count, bytes / 1024);
+    }
     return ESP_OK;
 }
 
