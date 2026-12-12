@@ -140,6 +140,7 @@ void her_storage_stop(void) {
     last_stop.ms = (int32_t) ((esp_timer_get_time() - start) / 1000);
     last_stop.writing = !quiet;
     last_stop.seen = STOP_SEEN;
+    ESP_LOGI(TAG, "Her storage %s after %d ms", quiet ? "is still" : "is still writing", (int) last_stop.ms);
 }
 
 
