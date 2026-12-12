@@ -14,7 +14,7 @@ Without --host it drives the one unit on the network (find).
   her on|off                  her own agent answers her events and the chat (on), or not: another agent drives her
   screen [file.png]           what the screen shows, as LVGL draws it
   log [--follow]              the unit's log
-  ota [firmware.bin]          upload build/XiaomanHID.bin and wait until the unit runs it
+  ota [firmware.bin]          upload build/XiaomanHID.bin and wait until the unit runs it and keeps it
   face [face.bin]             upload tools/face_bake/board/xiaoman.bin; the unit restarts
   restart
   touch <x> <y> [<to_x> <to_y>] [--ms 100]
@@ -323,11 +323,24 @@ def main():
         want = elf_sha() if not args else None
         t = time.time()
         print(unit.post("/ota", path.read_bytes(), timeout=120), f"({path.stat().st_size // 1024} KB, {time.time() - t:.0f} s)")
-        status = unit.wait_back()
-        print(f"running {status['elf_sha256']}" + ("" if want is None else
-              " (the new build)" if want.startswith(status["elf_sha256"]) else f" NOT the new build {want}"))
-        if want is not None and not want.startswith(status["elf_sha256"]):
-            sys.exit(1)
+        status = unit.wait_back(150)   # a firmware on trial that froze answers slowly, or not until it is replaced
+        new = status["elf_sha256"]
+        # A new firmware is kept once it shows it works (up to 90 s); else the unit goes back to the one before
+        end = time.time() + 150
+        while status.get("firmware_check", {}).get("state") == "checking" and time.time() < end:
+            time.sleep(3)
+            try:
+                status = unit.get_json("/status")
+            except (urllib.error.URLError, OSError, ValueError):
+                continue    # restarting: back to the one before
+        check = status.get("firmware_check", {})
+        if status["elf_sha256"] != new or check.get("state") == "checking":
+            sys.exit(f"the firmware {new} did not show it works: running {status['elf_sha256']}, the one before"
+                     if status["elf_sha256"] != new else f"the firmware {new} is still being checked")
+        if want is not None and not want.startswith(new):
+            sys.exit(f"running {new}, NOT the new build {want}" +
+                     (f" (firmware {check['failed']} failed and was replaced)" if check.get("failed") else ""))
+        print(f"running {new}" + ("" if want is None else " (the new build)") + ", kept")
     elif cmd == "face":
         path = pathlib.Path(args[0] if args else ROOT / "tools" / "face_bake" / "board" / "xiaoman.bin")
         t = time.time()

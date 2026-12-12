@@ -12,6 +12,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "firmware.h"
 #include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -136,7 +137,7 @@ static esp_err_t help_get(httpd_req_t *req) {
 
 static esp_err_t status_get(httpd_req_t *req) {
     char *buf = malloc(REPLY_SIZE);
-    char face[384], net[128], elf[17], upload[64] = "null";
+    char face[384], net[128], elf[17], upload[64] = "null", fw[160];
     if (upload_magic == UPLOAD_MAGIC) {
         snprintf(upload, sizeof(upload), "{\"bytes\":%lu,\"of\":%lu}", (unsigned long) upload_bytes,
                  (unsigned long) upload_total);
@@ -147,10 +148,11 @@ static esp_err_t status_get(httpd_req_t *req) {
     }
     face_view_status(face, sizeof(face));
     wifi_status(net, sizeof(net));
+    firmware_status(fw, sizeof(fw));
     snprintf(buf, REPLY_SIZE,
-             "{\"firmware\":\"%s\",\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"her\":%s,"
+             "{\"firmware\":\"%s\",\"firmware_check\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"her\":%s,"
              "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u}",
-             esp_app_get_description()->version, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), upload, net,
+             esp_app_get_description()->version, fw, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), upload, net,
              face,
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
@@ -891,6 +893,10 @@ static esp_err_t ota_post(httpd_req_t *req) {
     if (ret == ESP_OK) {
         ret = esp_ota_set_boot_partition(part);
     }
+    if (ret == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
+        return reply(req, "409 Conflict", "text/plain",
+                     "the firmware running is still showing it works (up to 90 s after it starts): send it again then\n");
+    }
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Firmware upload failed: %s", esp_err_to_name(ret));
         return reply(req, "500 Internal Server Error", "text/plain", esp_err_to_name(ret));
@@ -944,6 +950,10 @@ static esp_err_t face_post(httpd_req_t *req) {
 
 
 static httpd_handle_t server = NULL;
+
+bool remote_http_running(void) {
+    return server != NULL;
+}
 
 void *remote_http_server(void) {
     return &server;

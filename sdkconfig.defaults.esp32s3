@@ -78,3 +78,6 @@ CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
 
 # LVGL's two drawing tasks: their stacks are internal RAM; about 1.6 KB used at most (ADR-009, measured with /tasks)
 CONFIG_LV_DRAW_THREAD_STACK_SIZE=4096
+
+# A new firmware is kept once it shows it works, else the bootloader starts the one before (main/app/firmware.c)
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

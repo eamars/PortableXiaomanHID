@@ -19,6 +19,7 @@
 #include "face_view.h"
 #include "her.h"
 #include "power_menu.h"
+#include "firmware.h"
 #include "settings.h"
 #include "settings_view.h"
 #include "ui_theme.h"
@@ -112,6 +113,7 @@ void app_main(void) {
         settings_view_show_setup(true);   // offered at a start with no network; it closes once she is on one
         lvgl_port_unlock();
     }
+    firmware_check_start();   // a new firmware is kept once it shows it works, else the one before runs
 }
 
 
