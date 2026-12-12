@@ -19,6 +19,7 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-009](ADR-009-setup-and-settings/README.md) | Setting up a new unit, and her settings on the device | Built | |
 | [ADR-010](ADR-010-planes-tasks-questions/README.md) | Her face and the pages over it as two planes; one owner of the screen; tasks by how soon they must answer; questions she can ask | Built | |
 | [ADR-011](ADR-011-engine-anywhere/README.md) | Her engine anywhere, and the settings a user is missing | Built | |
+| [ADR-012](ADR-012-standby/README.md) | Standby: her screen dark and her processor slow while nobody is with her | Draft | All of it |
 
 ## Parked
 
@@ -27,6 +28,6 @@ Ideas set aside, each with what brings it back. Pick one up as an ADR.
 | Idea | From | Comes back when |
 |---|---|---|
 | Chinese line breaks: LVGL can start a line with a closing mark (。，！) | ADR-001 | The harness writes Chinese into the bubble on the unit (ADR-002's device stage) |
-| Burn-in: sleep when nobody is around, dim when idle, shift her picture by a pixel or two | ADR-001 | Before the unit runs for hours at a time (step 3, on the turret) |
+| Burn-in: shift her picture by a pixel or two (sleeping when nobody is around and dimming are ADR-012) | ADR-001 | Before the unit runs for hours at a time (step 3, on the turret) |
 | A gentle idle sway or breathing, through the layout move (about 27 frames a second) | ADR-001 | After the harness runs on the unit, if she looks too still |
 | The sprite engine (`face_part.c`) and the version 2 pack go: every girl now has a layer set (ADR-007) | ADR-001 | When the firmware is next trimmed, or a change to the face engine would have to keep both |
