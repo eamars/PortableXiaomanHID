@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_cfg.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
@@ -96,7 +97,7 @@ void firmware_check_start(void) {
     ESP_LOGI(TAG, "New firmware in %s: kept once it works for %d s, else the one before after %d s", running->label,
              KEEP_AFTER_S, GIVE_UP_S);
     screen_run(watch_screen, NULL, 0);
-    xTaskCreatePinnedToCoreWithCaps(check_task, "fw_check", TASK_STACK, NULL, 1, NULL, tskNO_AFFINITY,
+    xTaskCreatePinnedToCoreWithCaps(check_task, "fw_check", TASK_STACK, NULL, PRIO_BACKGROUND, NULL, tskNO_AFFINITY,
                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 

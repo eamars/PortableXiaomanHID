@@ -245,6 +245,8 @@ esp_err_t lvgl_display_init(i2c_master_bus_handle_t tp_i2c_handle, lv_display_t 
     lvgl_port_cfg_t lvgl_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     lvgl_cfg.task_stack_caps = HEAPS_CAPS_ALLOC_DEFAULT_FLAGS;
     lvgl_cfg.task_stack = 16384;
+    lvgl_cfg.task_priority = PRIO_SCREEN;
+    lvgl_cfg.task_affinity = CORE_SCREEN;
     ESP_RETURN_ON_ERROR(lvgl_port_init(&lvgl_cfg), TAG, "LVGL port");
 
     lv_display_t *d = NULL;

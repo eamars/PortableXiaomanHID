@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "app_cfg.h"
 #include "bno085.h"
 #include "board_cfg.h"
 #include "driver/i2c_master.h"
@@ -370,7 +371,7 @@ bool body_start(void) {
         ESP_LOGW(TAG, "The activity classifier did not start");
     }
     load_auto();
-    xTaskCreate(body_task, "body", 4096, NULL, 4, NULL);
+    xTaskCreate(body_task, "body", 4096, NULL, PRIO_BODY, NULL);
     ESP_LOGI(TAG, "Started; the screen %s", auto_rotate ? "turns with gravity" : "stays as set");
     return true;
 }

@@ -1089,6 +1089,7 @@ esp_err_t remote_http_start(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = REMOTE_HTTP_PORT;
     cfg.stack_size = REMOTE_HTTP_STACK;
+    cfg.task_priority = PRIO_REMOTE;
     cfg.max_uri_handlers = 48;   // ours, and the Wi-Fi set-up's while it runs
     cfg.recv_wait_timeout = 10;
     cfg.send_wait_timeout = 10;

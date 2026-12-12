@@ -344,7 +344,7 @@ static void settings_task(void *arg) {
 void settings_start(void) {
     changes = xQueueCreate(CHANGES, sizeof(change_t *));
     // Its stack in internal RAM (it writes flash); below the screen and the remote control (ADR-010)
-    xTaskCreatePinnedToCoreWithCaps(settings_task, "settings", TASK_STACK, NULL, 2, NULL, tskNO_AFFINITY,
+    xTaskCreatePinnedToCoreWithCaps(settings_task, "settings", TASK_STACK, NULL, PRIO_BACKGROUND, NULL, tskNO_AFFINITY,
                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 

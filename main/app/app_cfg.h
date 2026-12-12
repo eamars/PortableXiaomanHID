@@ -38,6 +38,18 @@
 #define REMOTE_HTTP_PORT 80
 #define REMOTE_HTTP_STACK 8192
 
+// Each task's priority by how soon it must answer, fixed (ADR-010). Above these: ESP-IDF's own (Wi-Fi, TCP/IP,
+// esp_timer, IPC: 18-24), the IMU's poller (8: it empties the IMU's buffer in time) and FreeRTOS's timer task (5,
+// CONFIG_FREERTOS_TIMER_TASK_PRIORITY: it carries a touch's interrupt to the screen). LVGL's drawing tasks run with the
+// screen (CONFIG_LV_DRAW_THREAD_PRIO 4, LVGL's highest): below it, the screen would wait on what runs above them
+#define PRIO_SCREEN 4       // LVGL's task: a finger answered at once (on core 1)
+#define CORE_SCREEN 1
+#define PRIO_BODY 3         // short and periodic: a fall, a knock, the power button answered soon
+#define PRIO_REMOTE 2       // a person or an agent over the network, never before a finger
+#define PRIO_HER 1          // her agent: long stretches (her JSON, compaction); everything above cuts in (on core 0)
+#define CORE_HER 0
+#define PRIO_BACKGROUND 1   // settings written to flash, the firmware's trial
+
 // The log kept for the remote control, in PSRAM
 #define LOG_RING_BYTES (64 * 1024)
 

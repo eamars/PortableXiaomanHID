@@ -818,7 +818,7 @@ void her_start(void) {
     }
     know();
     // Her stack is in internal RAM: tasks that write to flash can't have theirs in PSRAM
-    if (xTaskCreatePinnedToCore(her_task, "her", TASK_STACK, NULL, 3, NULL, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(her_task, "her", TASK_STACK, NULL, PRIO_HER, NULL, CORE_HER) != pdPASS) {
         ESP_LOGE(TAG, "Can't start her task");
         inbox = NULL;
     }

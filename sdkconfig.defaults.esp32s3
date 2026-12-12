@@ -84,3 +84,8 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
 # What is written to flash and how long it takes, in /stats (ADR-010: a write holds the screen)
 CONFIG_SPI_FLASH_ENABLE_COUNTERS=y
+
+# Priorities by how soon a task must answer (ADR-010, main/app/app_cfg.h): LVGL's drawing tasks with the screen; FreeRTOS's
+# timer task, which carries a touch's interrupt to the screen, above it
+CONFIG_LV_DRAW_THREAD_PRIO=4
+CONFIG_FREERTOS_TIMER_TASK_PRIORITY=5

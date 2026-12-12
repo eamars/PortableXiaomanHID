@@ -47,3 +47,8 @@
 | Taps on her face | 5 / 148 ms (7 / 232) | 59 / 315 ms (70 / 341) | 160 ms (317) | 851 (833) |
 
 - **What is left on her face:** each 10 s window's longest stretch follows its longest refresh (85–150 ms): the screen's own drawing (her move to and from the talk layout, a whole-screen scaled picture each frame), not another task. Flash: 10–21 erases in 10 s while she answers every tap, about 50 ms each. One stretch of 566 ms once, not seen again (her compaction writing, likely).
+
+## 2026-12-12: Step 3, priorities and cores
+
+- **In one table** (`main/app/app_cfg.h`), the ADR's order kept, its numbers scaled: LVGL's drawing tasks cannot go above 4 (`CONFIG_LV_DRAW_THREAD_PRIO`, LVGL's highest), and they run with the screen, so the screen is 4 too. The IMU's poller 8; FreeRTOS's timer task 5 (the ADR missed it: a touch's interrupt reaches the screen's task through it, and it was at 1, under every task); the screen 4 on core 1 and LVGL's two drawing tasks 4 (not pinned: LVGL creates them); her body and the power button 3; the remote control 2; her agent 1 on core 0, the settings task and the firmware's trial 1. Read back from `/tasks` on the unit.
+- **The tap measure** barely moves, as the ADR said it would while the CPU is mostly idle: pages 4 / 113 ms to read a touch (3 / 70), answered 14 / 135 ms (11 / 67); her face 5 / 154 ms (5 / 148), answered 55 / 320 ms (59 / 315). The longest stretches are the screen's own refreshes, now up to 150 ms on her face and 290 ms on a page change: what steps 4 and 5 are for.

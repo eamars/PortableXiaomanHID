@@ -2,6 +2,7 @@
 // Weapon Mount Computer's PMIC service)
 #include "board_cfg.h"   // XPOWERS_CHIP_AXP2101, before the library
 #include "power.h"
+#include "app_cfg.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -289,7 +290,7 @@ bool power_start(i2c_master_bus_handle_t bus) {
     read_level();
     ready = true;
     // Its stack in PSRAM: internal RAM is the scarce one (ADR-009)
-    xTaskCreatePinnedToCoreWithCaps(power_task, "power", 3072, NULL, 4, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(power_task, "power", 3072, NULL, PRIO_BODY, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "Started");
     return true;
 }
