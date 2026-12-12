@@ -1,6 +1,6 @@
 # ADR-012: Her screen dark while nobody is with her, and how fast she answers in every state
 
-**Status: Draft** (2026-12-13), proposed to the owner, not approved. Picks up the parked idea "Burn-in: sleep when nobody is around, dim when idle" (ADR-001).
+**Status: Open** (2026-12-13): the owner approved step 1, measuring her round trip on today's firmware; the decisions below are confirmed before step 3. Picks up the parked idea "Burn-in: sleep when nobody is around, dim when idle" (ADR-001).
 
 ## What we want
 
@@ -16,6 +16,7 @@ And we know how fast she answers: from anything that happens to her, to her firs
 - While the screen is blank and her agent is doing nothing, the processor can run slower, if that does not affect performance.
 - Account for the web interface.
 - Characterize the response across state transitions, and the time from any event to her first response (not only text: her emotion and the rest) as a round trip, in every state and during the transitions.
+- Every state transition is told to her agent and to any external agent. The sleep event is truly a sleep event: it must not encourage her to over-react.
 
 ## What we know (2026-12-13, measured on the unit and checked in the code)
 
@@ -102,9 +103,15 @@ It is a step of its own, and it stays only if the round trip below shows no diff
 - **The remote control:** the commands that show something light it (above); `/status`, `/screen` (a picture of what LVGL would draw), `/events`, `/log`, `/files` and the rest do not. `/status` and the settings page say which state the screen is in and why it last changed.
 - An agent driving the unit over the network (her own agent off, ADR-008) lights the screen the same way: through what it shows.
 
-### What she is told
+### What she is told, and any other agent
 
-The screen going dark and lighting reach her agent as events, as her sleep face down does today: "Nobody has touched or moved you for 5 minutes, so your screen went dark. You still hear messages, and speaking to someone at the unit lights it." "Your screen lit: someone touched your left cheek." The touch that lights the screen is also the touch she is told of, as now. Going dark is the board's (ADR-008: what happens without a thought); she is told, and decides what it means to her.
+Every change of state is an event in her feed (`events.c`), the one feed her own agent and any agent driving the unit over the network read (`/events`, ADR-008). So both learn of it the same way, at the same moment.
+
+**Going dark is quiet:** it goes into the feed but does not start her turn by itself (today every event does, `events_on_add`). She reads it with whatever happens next, as news, so there is nothing to answer when it happens and no turn spent on it. Its words say what happened and that nothing is asked of her: "your screen went dark: nobody has been with you for 5 minutes" (or "you were laid face down, and your screen went dark"). No feeling is put into it.
+
+**Lighting starts her turn,** because someone is there: "your screen lit: someone touched your left cheek", "you were lifted after 12 minutes dark, and your screen lit". The touch or the lift that lit it is the event she answers; the screen lighting is said beside it, once.
+
+Whether the screen goes dark is the board's (ADR-008: what happens without a thought); what it means to her is hers.
 
 ### The setting
 
