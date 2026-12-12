@@ -1,116 +1,155 @@
-# ADR-012: Standby: her screen dark and her processor slow while nobody is with her
+# ADR-012: Her screen dark while nobody is with her, and how fast she answers in every state
 
 **Status: Draft** (2026-12-13), proposed to the owner, not approved. Picks up the parked idea "Burn-in: sleep when nobody is around, dim when idle" (ADR-001).
 
 ## What we want
 
-While nobody is with her, the unit spends less: her screen goes dark and her processor runs slower. Everything else goes on as if the screen were on: she stays on the network, her agent keeps hearing messages and can answer, her sensors keep reporting at their rates, and every event still reaches her. When someone comes back (a touch, the button, picking her up) or she has something to show, the screen lights at once.
+Her screen is dark while nobody is with her, so the AMOLED does not burn in and the panel does not heat the unit. Everything else goes on as if it were on: she stays on the network, her web pages and the remote control work, her sensors report at their rates, every event reaches her, and her agent can answer. When someone comes back, or she has something to show them, the screen lights at once. While the screen is dark and nothing is working, the processor runs slower, only where that costs no speed.
+
+And we know how fast she answers: from anything that happens to her, to her first visible response (a face, a look, words), in every state and while the state changes.
 
 ## The owner's direction (2026-12-13)
 
-- The next ADR: standby power saving, by shutting down the screen and slowing down the processor.
-- The policy can follow the Open Weapon Mount Computer's (its ADR-009), but while the screen is off, Wi-Fi and the other sensors are unaffected.
+- Standby by shutting down the screen and slowing down the processor; the policy can follow the Open Weapon Mount Computer's (its ADR-009). While the screen is off, Wi-Fi and the other sensors are unaffected.
 - The key to the design is the definition of the low-power state, and the state machine between the states.
-- Research first, then propose what fits this project.
+- Power saving is not the worry: **screen burn-in and the heat from the screen are.** The states are about the screen first.
+- While the screen is blank and her agent is doing nothing, the processor can run slower, if that does not affect performance.
+- Account for the web interface.
+- Characterize the response across state transitions, and the time from any event to her first response (not only text: her emotion and the rest) as a round trip, in every state and during the transitions.
 
 ## What we know (2026-12-13, measured on the unit and checked in the code)
 
-### How the unit spends power today
+### The screen today
 
-- **The processor runs at a fixed 240 MHz.** Power management is not built in (`CONFIG_PM_ENABLE` is off; `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240`).
-- **At rest it is mostly idle:** with her face showing and nobody touching her, both cores are idle 94% of the time over 5 s (`/tasks`). The largest users are the sensor's driver (3.1%), LVGL (1.2%) and her body task (0.5%).
-- **The screen is never off.** Face down, she "falls asleep" (`body.c`, `sleep_tick`: 1 s face down and still), but that only sets the panel's brightness to 0 (`face_view.c`, `do_sleep`). LVGL keeps refreshing, her face clock keeps running (blinks, glances), and her layers are still composed for a panel showing nothing.
-- **Wi-Fi never saves power** (`wifi.c`: `esp_wifi_set_ps(WIFI_PS_NONE)`, since the first commit, "the remote control's answers and uploads come in at once, not at the next beacon"). Its receiver listens all the time.
-- **The sensor reports at 100 Hz** (motion and gravity; stillness at 5 Hz, the activity classifier at 1 Hz, the tap and shake detectors), each report read by the driver's task on its interrupt. Her body task ticks every 10 ms.
-- **Nothing on the board measures current.** The PMIC (AXP2101) reads the battery's voltage and its charge in %, not the current (as the Open Weapon Mount Computer found, its ADR-009).
+- **It is never off.** Face down, she "falls asleep" (`body.c`, `sleep_tick`: 1 s face down and still), but that only sets the panel's brightness to 0 (`face_view.c`, `do_sleep`). LVGL keeps refreshing, her face clock keeps running (blinks, glances), and her layers are still composed for a panel showing nothing.
+- **Burn-in:** her face is the same picture for hours, with only her eyes and mouth moving. The panel is an AMOLED: what stays lit longest ages first.
+- **The panel** (the Open Weapon Mount Computer's ADR-009, from the DO0164 datasheet, the same panel): about 55 mA showing full white at 350 nits, which is its heat; about 0.6 mA in its sleep-in. Coming back from sleep-in needs sleep-out and at least 50 ms; that project measured its panel on 66 ms after a wake request. In sleep-in **the panel stops its tearing-effect pulses**; our flush already treats the gap as a gap (`display_flush.c`), the fix that project needed.
+- **The touch controller** runs whatever the panel does: a touch is read with the screen dark.
 
-### The figures we can rely on
+### The processor today
 
-- **ESP-IDF's guide** ("Low Power Mode in Wi-Fi Scenarios", v6.1.1, ESP32-S3, station, 160 MHz): with modem sleep (`WIFI_PS_MIN_MODEM`), 38–40 mA with a fixed clock and 20–21 mA with the clock scaled; with automatic light sleep, 1–2.5 mA. It gives no figure for `WIFI_PS_NONE`, and no figure for how much later a packet arrives in modem sleep. Its own words: a longer interval means "slower response times".
-- **The panel** (the Open Weapon Mount Computer's ADR-009, from the DO0164 datasheet, the same panel): about 55 mA showing full white at 350 nits; about 0.6 mA in its sleep-in. Display off alone is not given. Coming back from sleep-in needs sleep-out and at least 50 ms; that project measured its panel on 66 ms after a wake request.
-- **The touch controller** (FT3168): 1.5 mA scanning, 30 µA in its monitor mode, and it runs whatever the panel does.
-- The ESP32-S3 datasheet's own current tables could not be read for this ADR (the PDF did not render here). No figure from it is quoted.
+- **A fixed 240 MHz.** Power management is not built in (`CONFIG_PM_ENABLE` off).
+- **At rest it is mostly idle:** her face showing, nobody touching her, both cores idle 94% over 5 s (`/tasks`). The largest users are the sensor's driver (3.1%), LVGL (1.2%) and her body task (0.5%).
+- **What needs speed:** composing her face (18–20 ms a frame at most, ADR-010), the TLS handshake of a cloud engine (about 1.4 s of processor time, ADR-011), the web server's replies. None of these runs while the screen is dark and nothing happens, except a reply to the web.
 
-### What the Open Weapon Mount Computer does (its ADR-009, `low_power_mode.c`)
+### Her round trip today, from the code
 
-- Three states: **Active** (screen on, 80–240 MHz scaled by load), **Idle** after no activity for a set time (screen off and the panel in sleep-in, 80 MHz, **Wi-Fi off**, the sensor down to its stability detector, automatic light sleep), and **Off** (the PMIC powers off) after hours of idle.
-- Activity: a touch, the button, the power key, USB in or out, and the sensor saying it moved. Work that must not be interrupted (an update, a calibration) holds idle off. Its rule: never go dark during use.
-- Lessons it paid for: in sleep-in **the panel stops its tearing-effect pulses**, and the flush once took the 10 s gap for the panel's refresh period and stalled. Our flush has that fix (`display_flush.c`, a rise-to-rise over 1.5 periods is a gap). Light sleep needed every pin held and the wake lines set up level-triggered.
+From an event to her first visible response:
 
-### What does not carry over
+1. The event is put into words and queued (`events.c`): a touch, a knock, a pick-up, a question answered.
+2. **Her service gathers events for 3 s** before it starts her turn (`her.c`, `EVENT_GATHER_MS`), so a burst of them is one message. A message from her chat page starts her turn at once.
+3. Her turn sends the conversation to her engine; the engine thinks and answers. The local engine's first token came in 0.2–0.6 s in this week's turns, the whole answer in 0.5–2.8 s.
+4. Her first visible response: a face or look tool carried out (`ui_face`), or her first words in the bubble (`ui_text`), whichever comes first.
+5. The screen draws it: her face moves to the new expression over its own transition (ADR-006), the bubble appears.
 
-Its Idle switches off Wi-Fi and most of the sensor; here they stay as they are, so its light sleep cannot carry over either. Light sleep needs Wi-Fi in power save and a processor with nothing to do for a while; the 100 Hz reports wake it a hundred times a second. Its Off is not wanted here: she is reached over the network.
+Nothing measures this today. The turn's stats give only the engine's part (first token, whole answer).
+
+### The web interface today
+
+- Her chat page (`/chat`), her settings in a browser (`/settings`), and the remote control (`/status`, `/screen`, `/say`, `/touch`, `/press`, `/ui`, `/ota`, `/face`, ...), all served by the unit's web server.
+- Her words go both to the chat page and to her bubble (`her.c`, `ui_text`).
+- A firmware upload is kept only after 30 s of its screen drawing (ADR-001), so an upload must find the screen on.
+- `/touch` and `/press` put a touch in as a real one, and `/event` an event in words: most events can be driven from the computer, for a measurement nobody has to sit through.
+
+### The Open Weapon Mount Computer (its ADR-009, `low_power_mode.c`)
+
+Three states: Active (screen on, 80–240 MHz scaled by load), Idle after no activity for a set time (screen off with the panel in sleep-in, 80 MHz, Wi-Fi off, the sensor down to its stability detector, light sleep), and Off (powered off) after hours. Activity: a touch, the button, the power key, USB, the sensor saying it moved; an update holds idle off; its rule is never to go dark during use. Here its shape carries over and its savings do not: Wi-Fi and the sensor stay as they are, so light sleep cannot happen (the sensor's 100 reports a second wake it), and Off is not wanted (she is reached over the network).
 
 ## What we do
 
-### The states
+### The states: the screen's
 
-| State | Screen | Processor | Wi-Fi, sensor, her agent |
-|---|---|---|---|
-| **Awake** | on, at her brightness, her face moving | 240 MHz, as today | as today |
-| **Dimming** | at the lowest brightness (30 %), her face moving | 240 MHz | as today |
-| **Dark** | panel in display off and sleep-in; LVGL draws nothing; her face clock stopped (her expression kept, shown as it stands when she wakes) | 80 MHz | as today: Wi-Fi without power save, the sensor at its rates, her agent hearing messages and events, touch read |
+| State | Screen | Her face |
+|---|---|---|
+| **Awake** | on, at her brightness | moving |
+| **Dimming** | the lowest brightness (30 %), for the last 10 s before Dark: someone still in front sees it coming | moving |
+| **Dark** | the panel in display off and sleep-in: no light, no heat | her clock stopped, LVGL drawing nothing; her expression kept, shown as it stands when she lights |
 
-Dimming is the last 10 s before Dark: a person still in front sees it coming, and any touch or movement keeps the screen on.
+Wi-Fi, the sensor, her agent, the web interface and touch are the same in every state.
 
-The processor's speed comes from ESP-IDF's power management: built in, one configuration while Awake or Dimming (240 MHz fixed, as today) and another while Dark (80 MHz fixed), as the Open Weapon Mount Computer switches its own. No light sleep in any state. 80 MHz is the lowest the Wi-Fi driver keeps while it is running without power save.
+### The processor, apart from the states
 
-### Between them
+The processor runs at 240 MHz as today, and drops to 80 MHz only while **all** of these hold: the screen is Dark, her agent is not in a turn (nor summing up), and the web server is not answering a request. Anything else asks for full speed back, which ESP-IDF gives in microseconds: each of the three (the screen on, her turn, a web request) holds a lock on full speed while it lasts. 80 MHz is the lowest the Wi-Fi driver keeps without power save.
+
+It is a step of its own, and it stays only if the round trip below shows no difference from 240 MHz. If it costs speed anywhere, the processor stays at 240 MHz: the screen is the point of this ADR.
+
+### Between the states
 
 | From | To | When |
 |---|---|---|
-| Awake | Dimming | No activity for the "Screen off after" time, less 10 s |
-| Dimming | Awake | Any activity |
+| Awake | Dimming | No one with her for the "Screen off after" time, less 10 s |
+| Dimming | Awake | Someone with her, or something to show |
 | Dimming | Dark | 10 s pass |
 | Awake, Dimming | Dark, face down | Laid face down and still for 1 s (her sleep today, now with the screen really off) |
-| Dark | Awake | Activity, or something to show (below) |
+| Dark | Awake | Someone with her, or something to show |
 | Dark, face down | Awake | Lifted for 300 ms (as today). Nothing else lights a screen facing the table |
 
-**Activity** is someone with her: a touch on her screen; the power button; her body's own events of being picked up, knocked, shaken, tapped, or moved to another pose; the remote control's commands that show something (`say`, her face, a question, `record`). Raw sensor readings are not activity: a desk's vibration must not keep her awake.
+**Someone with her:** a touch on her screen; the power button; her body's own events of being picked up, knocked, shaken, tapped or moved to another pose. Raw sensor readings are not: a desk's vibration must not keep her awake.
 
-**Something to show** lights the screen and counts as activity: she speaks (her bubble), a question goes up, the power button's menu or her settings open, a firmware upload starts (its trial needs the screen drawing for 30 s, ADR-001).
+**Something to show:** she speaks to someone at the unit (her bubble); a question goes up; the power button's menu or her settings open on the device; the remote control shows something (`/say`, `/express`, `/look`, `/ui`, `/ask`, `/demo`, `/touch`, `/press`, a recording); a firmware upload starts (its trial needs the screen drawing).
 
-**Never Dark while** her bubble is up or her words are streaming, a question is open, the menu or her settings are open, or a firmware upload or its trial is running. Each holds the state where it is, as the Open Weapon Mount Computer's update holds idle off.
+**Never Dark while** her bubble is up or her words are streaming to it, a question is open, the menu or her settings are open on the device, a firmware upload or its trial runs, or her demo runs. Each holds the state where it is.
 
-**Not activity:** her agent changing her expression or her look without speaking, her summing up after a quiet spell, a message from the network that she answers silently. She can live her inner life in the dark.
+**Not someone with her:** her agent changing her expression or look without speaking, her summing up after a quiet spell, her mood fading each minute. She lives her inner life in the dark.
 
-**At start** the unit is Awake. Nothing about the state is kept across a restart; "Screen off after" is a setting and is kept.
+**At start** the unit is Awake. "Screen off after" is a setting and is kept; the state is not.
+
+### The web interface
+
+- **Her chat page works in every state**, at full speed while it waits for her (her turn holds it).
+- **A message from her chat page does not light the screen** (recommended): whoever typed it reads her answer in the browser. Her words go to the chat page; the bubble shows them only if the screen is lit, or someone lights it while she is still speaking. A message from the chat page is not someone at the unit either: it does not keep the screen on.
+- **Her settings in a browser** change values without lighting the screen, except the Screen page's brightness and turn, which light it so the change is seen.
+- **The remote control:** the commands that show something light it (above); `/status`, `/screen` (a picture of what LVGL would draw), `/events`, `/log`, `/files` and the rest do not. `/status` and the settings page say which state the screen is in and why it last changed.
+- An agent driving the unit over the network (her own agent off, ADR-008) lights the screen the same way: through what it shows.
 
 ### What she is told
 
-The screen going dark and lighting reach her agent as events, as her sleep face down does today:
-
-- "Nobody has touched or moved you for 5 minutes, so your screen went dark. You still hear messages, and speaking lights it."
-- "Your screen lit: someone touched your left cheek." The touch that lights the screen is also the touch she is told of, as now.
-- Face down and lifted: as today ("laid face down, and you fell asleep", "lifted after 12 minutes asleep, and you woke").
-
-Whether to go to sleep is the board's (ADR-008: what happens without a thought). She is told, and decides what it means to her.
+The screen going dark and lighting reach her agent as events, as her sleep face down does today: "Nobody has touched or moved you for 5 minutes, so your screen went dark. You still hear messages, and speaking to someone at the unit lights it." "Your screen lit: someone touched your left cheek." The touch that lights the screen is also the touch she is told of, as now. Going dark is the board's (ADR-008: what happens without a thought); she is told, and decides what it means to her.
 
 ### The setting
 
-"Screen off after" on the Screen page, on the device and in a browser (one line in `settings.c`): Never, 1, 2, 5, 10, 30 minutes, 1 hour. Default 5 minutes. The same on battery and on USB: an AMOLED showing one face for hours burns in, whatever powers it.
+"Screen off after" on the Screen page, on the device and in a browser (one line in `settings.c`): Never, 1, 2, 5, 10, 30 minutes, 1 hour. Default 5 minutes. The same on battery and on USB: burn-in and heat come from the panel, whatever powers it.
+
+### Measuring her round trip
+
+The unit times each stage of her answer, so the numbers come from the unit itself, not from a stopwatch on the computer:
+
+- when the event happened (the touch read, the body's event, the chat message received), and the screen's state then;
+- when her turn started, and when her engine's first token came;
+- her first visible response, and what it was (a face, a look, words);
+- the first frame on the panel that shows it; for a wake, also when the panel lit.
+
+One line per answer, readable over the network (`/rtt`). A script on the computer drives the events (`/touch`, `/press`, `/event`, the chat page) and gathers the lines into a table: per kind of event and per state, the median and the slowest of each stage. The physical ones it cannot drive (a knock, lifting her from face down) are done by hand a few times each.
+
+It runs:
+
+- in each state: Awake, Dimming, Dark, Dark face down;
+- **across the transitions:** an event during Dimming; an event in the same moment the screen goes Dark; a second event while the screen is still lighting from the first; an event while her previous answer is still on its way;
+- before and after each step below, so each step's cost or gain is a number.
+
+The transitions themselves are timed too: from the cause to the panel lit and the first frame; from the last activity to Dimming and to Dark (should be the setting's time, to within the body task's tick).
 
 ### Steps
 
 One at a time, each built and checked on the unit before the next.
 
-1. **Dark, on her sleep face down.** The panel's display off and sleep-in, LVGL's refresh and her face clock stopped while dark, and back on lifting. The state shown in `/status`: the state, the processor's speed, time in each state since start, the last wake and its cause.
-2. **The processor's speed.** Power management built in; 240 MHz Awake as today, 80 MHz Dark. ADR-010's responsiveness measured again Awake, against its numbers (a tap answered on the panel within 21 ms; the longest stretch without reading a touch 39 ms on the pages and 83 ms on her face).
-3. **Standby when nobody is with her.** The activity rules, Dimming, the setting, the holds, the events.
+1. **Her round trip, measured** (the timing and the script), on today's firmware, before anything changes. This is the baseline every later number is compared with.
+2. **Dark, on her sleep face down:** the panel's display off and sleep-in, LVGL and her face clock stopped while dark, back on lifting. The state in `/status`.
+3. **Dark when nobody is with her:** the rules above, Dimming, the setting, the holds, the web interface, the events.
+4. **The slower processor while Dark and idle,** kept only if the round trip shows no cost.
 
 ## How the unit shows it works
 
-- **Wi-Fi unaffected:** the remote control's reply time (`/status`, 20 times) and ping, Awake and Dark, the same within their spread. A chat message answered while Dark. A firmware upload while Dark lights the screen and passes its trial.
-- **Sensors unaffected:** the reports counted per second, Awake and Dark, the same. A knock, a pick-up and a tap while Dark each reach her as events.
-- **Dark costs nothing on the screen's side:** in `/tasks` while Dark, LVGL and her face's composing near zero; `/status` says 80 MHz.
-- **Each wake works**, with the time from its cause to the first frame (expected near 70 ms, the panel's sleep-out): a touch, the button, picking her up, lifting her from face down, her speaking, a question, the menu.
-- **Never dark during use**, with "Screen off after" at 1 minute: a question left open, the menu left open, and a long answer streaming each keep the screen on past the minute.
+- **The screen:** with "Screen off after" at 1 minute, it dims at 50 s and goes dark at 60 s; the panel stops its refresh pulses while dark (the flush's counter), which is the panel asleep, not just black.
+- **Each way of lighting it works,** with its time from cause to first frame: a touch, the button, picking her up, lifting her from face down, her speaking, a question, the menu, the remote control.
+- **Never dark during use:** a question left open, the menu left open and a long answer streaming each keep the screen on past the minute.
+- **Nothing else is affected:** the web server's reply time (`/status`, 20 times), her chat page answered while Dark, a firmware upload while Dark lighting the screen and passing its trial, the sensor's reports per second the same Awake and Dark, a knock, a pick-up and a tap while Dark each reaching her.
+- **Her round trip:** the table, per event and state, against step 1's baseline. The goal: no state and no transition makes her answer later, beyond the panel's own wake when the screen was dark.
 - **No wake without a cause** over 10 minutes Dark on a desk.
-- **The owner's eye:** the picture after a wake, no garbage or black panel; the dimming before dark.
-- **What it saves:** without a current meter on the board, one hour on battery Awake and one hour Dark, the battery's % before and after each. Coarse, but it shows the direction.
+- **The owner's eye:** the picture after a wake, the dimming, and whether the screen goes dark at the right moments in daily use.
 
 ## Decisions for the owner
 
-1. **Wi-Fi while Dark stays as it is now (recommended, your direction).** The other way is modem sleep while Dark: the connection kept, her answers still go out at once, but whatever comes in waits for the next beacon (ESP-IDF gives no number; typically a tenth to a third of a second). The receiver is probably the largest draw left once the screen is dark, but with no current meter that is a guess. If the battery check shows Dark saving too little, modem sleep is the next thing to measure, in its own ADR.
-2. **"Screen off after" 5 minutes by default, dimming for its last 10 s (recommended).** The cost of a shorter time: the screen goes dark on someone sitting with her but not touching her. Longer: more hours of one picture on the AMOLED.
-3. **The proof of what it saves:** if you have a USB power meter, it reads the unit's current Awake and Dark directly and replaces the battery's coarse %. Without one, the battery check above.
+1. **A message from the chat page does not light the screen (recommended).** The other way: every answer lights it, which is simpler to explain, but lights an empty room whenever she is talked to from another one.
+2. **"Screen off after" 5 minutes by default, dimming for its last 10 s (recommended).** Shorter: the screen goes dark on someone sitting with her but not touching her. Longer: more hours of one picture on the AMOLED.
+3. **The round trip measured first, on today's firmware (recommended).** It makes the 3 s her service waits to gather events visible next to the engine's own time; whether to shorten that wait is a decision for after the numbers, not part of this ADR.
