@@ -28,6 +28,10 @@ typedef struct {
 
 void questions_start(void);
 
+// What says whether a question fits where it is shown (the card on the screen, in either orientation): false, with
+// why in err, refuses it when asked. Set by the screen's card; none, every question within the sizes above is taken
+void questions_set_fit_check(bool (*fits)(const question_t *q, char *err, size_t err_size));
+
 // Asks a question: its answers to choose from (none for a typed answer), the one she would pick herself (one of them,
 // needed with answers: it stands if nobody answers in time) and how long it stays open (10 to 600 s; 0 for 60).
 // Returns its id, or 0 with why in err

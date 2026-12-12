@@ -5,6 +5,7 @@
 
 #include "display_shape.h"
 #include "esp_log.h"
+#include "esp_lvgl_port.h"
 #include "esp_timer.h"
 #include "planes.h"
 #include "questions.h"
@@ -38,9 +39,9 @@ static void answer_cb(lv_event_t *e) {
 }
 
 
-// The card for question q, at the bottom of the screen as it is turned: her question and its answers, two a row in
-// landscape; for a typed answer, where to give it
-static void build(const question_t *q, int32_t w, int32_t h) {
+// The card for question q, at the bottom of a screen w x h: her question and its answers, two a row in landscape; for
+// a typed answer, where to give it. Returns its time's bar
+static lv_obj_t *build_into(lv_obj_t *card, const question_t *q, int32_t w, int32_t h) {
     lv_obj_clean(card);
     lv_obj_set_width(card, w - 2 * DISPLAY_MARGIN_PX);
     lv_obj_t *text = lv_label_create(card);
@@ -67,7 +68,7 @@ static void build(const question_t *q, int32_t w, int32_t h) {
         lv_obj_add_event_cb(b, answer_cb, LV_EVENT_SHORT_CLICKED, NULL);
     }
     // Its time, running out: full when asked, empty when it ends
-    bar = lv_bar_create(card);
+    lv_obj_t *bar = lv_bar_create(card);
     lv_obj_set_size(bar, lv_pct(100), BAR_H);
     lv_bar_set_range(bar, 0, BAR_STEPS);
     lv_obj_set_style_bg_color(bar, lv_color_hex(0xe4e0dc), LV_PART_MAIN);
@@ -77,6 +78,70 @@ static void build(const question_t *q, int32_t w, int32_t h) {
     lv_obj_update_layout(card);
     lv_obj_align(card, LV_ALIGN_BOTTOM_MID, 0, -DISPLAY_MARGIN_PX);
     lv_obj_update_layout(card);
+    return bar;
+}
+
+static void build(const question_t *q, int32_t w, int32_t h) {
+    bar = build_into(card, q, w, h);
+}
+
+
+static void style_card(lv_obj_t *c) {
+    lv_obj_remove_style_all(c);
+    lv_obj_set_height(c, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(c, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(c, RADIUS, 0);
+    lv_obj_set_style_pad_all(c, PAD, 0);
+    lv_obj_set_style_pad_row(c, GAP, 0);
+    lv_obj_set_style_pad_column(c, GAP, 0);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_scrollable(c, false);
+}
+
+
+// Whether q's card fits the screen turned either way (it may turn while q is open): built off the screen, as it would
+// be shown, its height and each answer's words measured. Called by the questions service when she asks
+static bool fits(const question_t *q, char *err, size_t err_size) {
+    if (!lvgl_port_lock(2000)) {
+        return true;                     // the screen too busy to measure: taken, as before this check
+    }
+    lv_display_t *d = lv_display_get_default();
+    const int32_t a = lv_display_get_horizontal_resolution(d), b = lv_display_get_vertical_resolution(d);
+    const int32_t wide = a > b ? a : b, narrow = a > b ? b : a;
+    lv_obj_t *trial = lv_obj_create(lv_obj_get_parent(card));
+    style_card(trial);
+    bool ok = true;
+    for (int turn = 0; turn < 2 && ok; turn++) {
+        const int32_t w = turn == 0 ? wide : narrow, h = turn == 0 ? narrow : wide;
+        const char *how = turn == 0 ? "landscape" : "portrait";
+        build_into(trial, q, w, h);
+        lv_obj_set_pos(trial, -2 * wide, 0);          // never drawn
+        lv_obj_update_layout(trial);
+        for (uint32_t i = 0; i < lv_obj_get_child_count(trial) && ok; i++) {
+            lv_obj_t *button = lv_obj_get_child(trial, (int32_t) i);
+            if (!lv_obj_check_type(button, &lv_button_class)) {
+                continue;
+            }
+            lv_obj_t *words = lv_obj_get_child(button, 0);
+            if (lv_obj_get_height(words) > lv_obj_get_height(button)) {     // two lines, over its padding
+                snprintf(err, err_size, "the answer \"%s\" is too long for its button with the screen turned %s: "
+                         "two short lines fit", lv_label_get_text(words), how);
+                ok = false;
+            }
+        }
+        const int32_t over = lv_obj_get_height(trial) - (h - 2 * DISPLAY_MARGIN_PX);
+        if (ok && over > 0) {
+            const int32_t line = lv_font_get_line_height(&font_bubble_20);
+            const int lines = (int) ((over + line - 1) / line);
+            snprintf(err, err_size, "the card is %d line%s too tall for the screen turned %s: shorten the question",
+                     lines, lines == 1 ? "" : "s", how);
+            ok = false;
+        }
+    }
+    lv_obj_delete(trial);
+    lvgl_port_unlock();
+    return ok;
 }
 
 
@@ -118,17 +183,9 @@ static void tick_cb(lv_timer_t *t) {
 
 void question_card_create(lv_obj_t *screen) {
     card = lv_obj_create(screen);
-    lv_obj_remove_style_all(card);
-    lv_obj_set_height(card, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_color(card, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(card, RADIUS, 0);
-    lv_obj_set_style_pad_all(card, PAD, 0);
-    lv_obj_set_style_pad_row(card, GAP, 0);
-    lv_obj_set_style_pad_column(card, GAP, 0);
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_scrollable(card, false);
+    style_card(card);
     lv_obj_set_clickable(card, true);    // a tap on the card is not a touch on her
     lv_obj_set_hidden(card, true);
     lv_timer_create(tick_cb, TICK_MS, NULL);
+    questions_set_fit_check(fits);
 }

@@ -69,8 +69,17 @@ static void questions_task(void *arg) {
 }
 
 
+static bool (*fit_check)(const question_t *q, char *err, size_t err_size);
+static SemaphoreHandle_t trial_lock;     // the question tried by fit_check; not `lock`, which the card takes under LVGL's
+
+void questions_set_fit_check(bool (*fits)(const question_t *q, char *err, size_t err_size)) {
+    fit_check = fits;
+}
+
+
 void questions_start(void) {
     lock = xSemaphoreCreateMutex();
+    trial_lock = xSemaphoreCreateMutex();
     // Its stack in PSRAM: it never writes to flash, and internal RAM is kept for the tasks that do
     if (lock == NULL || xTaskCreatePinnedToCoreWithCaps(questions_task, "questions", TASK_STACK, NULL, PRIO_BACKGROUND,
                                                         &task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM) != pdPASS) {
@@ -109,6 +118,22 @@ uint32_t questions_ask(const char *text, const char *const *answers, int n, cons
     if (n > 0 && choice < 0) {
         snprintf(err, err_size, "default: one of its answers, the one she would pick (it stands if nobody answers)");
         return 0;
+    }
+    if (fit_check != NULL && trial_lock != NULL) {
+        static question_t trial;     // her task's and the web server's stacks are small; asks are rare
+        xSemaphoreTake(trial_lock, portMAX_DELAY);
+        memset(&trial, 0, sizeof trial);
+        snprintf(trial.text, sizeof trial.text, "%s", text);
+        for (int i = 0; i < n; i++) {
+            snprintf(trial.answers[i], sizeof trial.answers[i], "%s", answers[i]);
+        }
+        trial.n = n;
+        trial.preferred = choice;
+        const bool fits = fit_check(&trial, err, err_size);
+        xSemaphoreGive(trial_lock);
+        if (!fits) {
+            return 0;
+        }
     }
     seconds = seconds == 0 ? SECONDS_DEFAULT : seconds < SECONDS_MIN ? SECONDS_MIN
               : seconds > SECONDS_MAX ? SECONDS_MAX : seconds;
