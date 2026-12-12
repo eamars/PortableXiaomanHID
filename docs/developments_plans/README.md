@@ -16,7 +16,7 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-006](ADR-006-expression-transitions/README.md) | Her face moves from one expression to the next | Built | |
 | [ADR-007](ADR-007-face-pipeline/README.md) | Her face, from her pictures to the board, in stages | Closed | |
 | [ADR-008](ADR-008-more-emotions/README.md) | More emotions for every girl; every event something she feels; one interface for any agent | Built | |
-| [ADR-009](ADR-009-setup-and-settings/README.md) | Setting up a new unit, and her settings on the device | Open | All of it |
+| [ADR-009](ADR-009-setup-and-settings/README.md) | Setting up a new unit, and her settings on the device | Built | |
 | [ADR-010](ADR-010-planes-tasks-questions/README.md) | Her face and the pages over it as two planes; one owner of the screen; tasks by how soon they must answer; questions she can ask | Approved | |
 
 ## Parked

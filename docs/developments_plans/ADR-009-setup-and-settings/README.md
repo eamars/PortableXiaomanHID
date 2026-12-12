@@ -1,6 +1,6 @@
 # ADR-009: Setting up a new unit, and her settings on the device
 
-**Status: Open** (2026-12-12), approved by the owner with the three recommendations (Wi-Fi by the QR code and Espressif's app; her skin follows her face; `xiaoman-<n>` on the network). Copies the Open Weapon Mount Computer firmware's settings pages and girls' skins (its ADR-008, ADR-026), its power button's menu and its Wi-Fi set-up (its ADR-013), on the same board.
+**Status: Built** (2026-12-12), closed by the owner once its checks passed: every setting changed from the device and the browser and read back, a new unit set up by the QR code from the owner's phone, the power button's menu, power off and on, the pages' feel (`progress.md`). Approved by the owner with the three recommendations (Wi-Fi by the QR code and Espressif's app; her skin follows her face; `xiaoman-<n>` on the network). Copies the Open Weapon Mount Computer firmware's settings pages and girls' skins (its ADR-008, ADR-026), its power button's menu and its Wi-Fi set-up (its ADR-013), on the same board.
 
 ## What we want
 
