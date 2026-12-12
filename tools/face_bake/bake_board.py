@@ -143,7 +143,7 @@ def cut_edges(spec, folder):
 
 def fit(spec, folder, f, off, layouts):
     """Her own size and place for one orientation's layouts (they share it: the board moves between them by the layouts'
-    own numbers): her eyes where Xiaoman's are (f, off), made smaller if her head is wider than a layout's panel (her
+    own numbers): her eyes where Xiaoman's are (f, off), in portrait made smaller if her head is wider than its panel (her
     eyes kept where they are: her head's widest things may be on one side only, as Claude-chan's flower), and larger and moved where a cut side of her picture would show. Where, made smaller, her eyes'
     place would leave a band above her head in the layout that shows the most of her, she is placed by her head
     instead: its top HEAD_ROOM below that layout's top (a closer layout crops it), and made larger, her head's sides
@@ -158,7 +158,12 @@ def fit(spec, folder, f, off, layouts):
     mid = eye_frame(spec)[0]
     eyes = mid * f + off                                 # where her eyes are on the canvas
     widest = max(layouts, key=lambda l: l["s"] / l["panel"][0])
-    g = min(f, widest["panel"][0] / (widest["s"] * (hx1 - hx0)))
+    # In portrait her whole head's width fits; in landscape every girl's face is as wide as Xiaoman's, her head's sides
+    # cropped where wider (the owner, 2026-12-12: DeepSeek-chan made smaller for her ears looked smaller than the others)
+    if widest["panel"] == LANDSCAPE:
+        g = face_wide() / L["face"][2] if "face" in L else f
+    else:
+        g = min(f, widest["panel"][0] / (widest["s"] * (hx1 - hx0)))
     most = min(layouts, key=lambda l: l["s"])            # the layout that shows the most of her
     for _ in range(200):
         # Each cut side off the panel by what a turn moves her picture: an interval of off per axis
@@ -179,7 +184,7 @@ def fit(spec, folder, f, off, layouts):
         off = np.minimum(np.maximum(off, lo), hi)
         # Where the top of her head is in the layout that shows the most of her (panel y = (y * g + off - cy) * s + h / 2)
         head_top = (top * g + off[1] - most["cy"]) * most["s"] + most["panel"][1] / 2
-        if g >= f or head_top <= HEAD_ROOM:
+        if g >= f or head_top <= HEAD_ROOM or most["panel"] == LANDSCAPE:
             return g, off
         # A band above her head: placed by her head instead, made larger until her picture reaches past the panel
         off[1] = (HEAD_ROOM - most["panel"][1] / 2) / most["s"] + most["cy"] - top * g
@@ -187,6 +192,12 @@ def fit(spec, folder, f, off, layouts):
             return g, off
         g = min(g * 1.01, f)
     raise ValueError("no size hides the cut sides of her picture")
+
+
+def face_wide():
+    """How wide Xiaoman's face (her `face` layer) is on the canvas, where her eyes are EYES_APART apart"""
+    spec = json.loads((CHARACTERS / "xiaoman" / "layers" / "layers.json").read_text(encoding="utf-8"))
+    return spec["layers"]["face"][2] * EYES_APART / eye_frame(spec)[1]
 
 
 def eye_frame(spec):
