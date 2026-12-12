@@ -1,6 +1,6 @@
 # ADR-012: Her screen dark while nobody is with her, and how fast she answers in every state
 
-**Status: Open** (2026-12-13): the owner approved step 1, measuring her round trip on today's firmware; the decisions below are confirmed before step 3. Picks up the parked idea "Burn-in: sleep when nobody is around, dim when idle" (ADR-001).
+**Status: Built** (2026-12-13): all four steps, on the recommended decisions below (the owner asked for the work to go on without stopping for approval). What was measured, and what is left for the owner's hands and eyes: [progress.md](progress.md). Picks up the parked idea "Burn-in: sleep when nobody is around, dim when idle" (ADR-001).
 
 ## What we want
 

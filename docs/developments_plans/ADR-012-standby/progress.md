@@ -39,3 +39,72 @@ Not measured yet: the screen dark (face down) is done by hand, and the transitio
 - Lighting: the panel on 59–60 ms after the cause, the first frame 81–88 ms, in each of 17 wakes; 20 dark/light cycles in a row, some 50 ms apart, without a stall or a restart.
 - The picture after a wake drawn whole, with what she said while she was being lifted.
 - Her round trip while dark, against the lit baseline (median / max, `logs/rtt_step2_dark.jsonl`): a knock's turn begins at 3000 / 5417 ms, first token 3629 / 6207; a chat message's first token 724 / 737. Nothing is drawn while dark (no frames), as it should be.
+
+## Step 3: dark when nobody is with her (2026-12-13)
+
+**Built:** standby has three states (Awake, Dimming, Dark) and a tick on the screen's task every 200 ms.
+- **Someone with her** (`standby_activity`): a touch (pressed and released), the power button (pressed or held: its short press is now reported by the power chip too), and each of her body's events (`body.c`, the one funnel her events go through).
+- **Something to show** (`standby_show`): the remote control's show commands (`/say`, `/express`, `/look`, `/demo`, `/rotate`, `/nudge`, `/touch`, `/clock`, `/press`, `/ui`, `/ota`, `/face`); her words, unless her turn came from the chat page; the Screen page's brightness and turn changed.
+- **Holds**, polled each tick: her words or her demo on the screen, a question open, the menu or her settings open, an upload coming in. Each lights the screen from Dark and starts the time again when it ends.
+- **"Screen off after"** on the Screen page (Never, 1, 2, 5, 10, 30 minutes, 1 hour; default 5 minutes; kept in NVS under `screen`). Resetting the settings puts it back to 5 minutes.
+- Going dark from nobody is a quiet event ("your screen went dark: nobody has been with you for 1 minute"); lighting from dark is a quiet one too ("your screen lit: someone touched it"), beside the touch or pick-up that lit it, which starts her turn.
+- With her turn from the chat page and the screen dark, her words go to the chat page only; the bubble keeps what it showed.
+- `/status` gives the setting, the seconds left before dark and the last activity; `GET /standby` records Dimming too.
+
+**Found on the way:** her round trip from dark was timed from the quiet "your screen went dark" event, the first in the batch her turn read, so a tap after a minute dark looked 69 s late. Her turn is now timed from the first event that started it (`events_told_at_us`); the step 3 runs below are measured that way (step 4's table).
+
+**On the unit,** "Screen off after" at 1 minute, her agent on:
+
+- **Dims at 50 s, dark at 60 s** from the last activity; Dimming to Dark 9.8–10.1 s in each of 20 (the time is counted in whole seconds on a 200 ms tick).
+- **Lights:** a touch (16 times), her speaking after an event (6), a question (`/ask`) from dark, the menu (`/ui`), words put in the bubble (`/say`). From the cause: the panel lit 59–102 ms, the first frame 81–124 ms (22 wakes; the slow ones are a touch arriving while the screen's task was busy). The button, a pick-up and lifting her from face down need hands: the owner's check.
+- **Never dark during use:** a question open kept the screen on 74 s, past the minute, and it went dark 60 s after the question ended; the menu open 70 s kept it on.
+- **A chat message while dark** is answered on the chat page and does not light the screen (6 times).
+- **No wake without a cause:** dark 24 minutes on the desk (the heat run below), no change until the setting was changed.
+- **Nothing else affected:** `/status` answers in 65 ms median, 95 ms at most, lit, and 65 / 74 ms dark (20 each). A firmware upload started while dark lit the screen ("a firmware upload began") and passed its trial.
+
+## Step 4: 80 MHz when dark and idle (2026-12-13)
+
+**Built:** ESP-IDF's power management on (`CONFIG_PM_ENABLE`, no light sleep), 240 MHz at most and 80 MHz at least. `main/services/speed.c` holds full speed for three reasons, each with its own lock: the screen not dark (standby), her agent in a turn or summing up (`her.c`, where it marks itself busy), and a web request being answered (every handler of the remote control runs through one wrapper). With none held, the processor may slow. `POST /speed?slow=0` keeps it at full speed until the next restart, to compare on the same firmware; `GET /pm` shows ESP-IDF's locks and the time at each speed; `/status` gives which reasons hold.
+
+**Found on the way:**
+- Holding a lock for each open web connection kept it at full speed forever: a browser or a client keeps its connection open long after its last request. The hold is per request now.
+- ESP-IDF also holds full speed whenever a core is not idle (its own locks per core), so 80 MHz is the speed between pieces of work: in a quiet dark minute, about half the time (52 s of 111 s).
+
+**Her round trip, slowed and not** (`logs/rtt_s4_*.jsonl`, 3 each, median / max, ms from the event; the same firmware, `/speed?slow=0` for the full-speed runs):
+
+| When | | begin | first token | first shown | turn ended |
+|---|---|---|---|---|---|
+| a tap, lit | slow allowed | 2999 / 2999 | 3578 / 4424 | 4461 / 5642 | 6315 / 8883 |
+| | full speed | 2999 / 2999 | 3641 / 3691 | 3669 / 3707 | 5750 / 6211 |
+| a tap while dimming | slow allowed | 2999 / 3000 | 3653 / 3709 | 3681 / 3736 | 6941 / 7672 |
+| | full speed | 2999 / 3000 | 3722 / 3745 | 3747 / 3779 | 6203 / 6391 |
+| a tap the moment it goes dark | slow allowed | 3000 / 3000 | 3758 / 3917 | 3790 / 3942 | 6503 / 6721 |
+| | full speed | 2999 / 3000 | 3747 / 3786 | 3786 / 3819 | 6358 / 6458 |
+| a tap while dark | slow allowed | 3000 / 3000 | 3661 / 3770 | 3692 / 3807 | 5893 / 6031 |
+| | full speed | 3000 / 3000 | 3786 / 3788 | 3813 / 3815 | 6918 / 7054 |
+| two taps 50 ms apart while dark | slow allowed | 2999 / 2999 | 3687 / 3721 | 3713 / 3747 | 6375 / 7025 |
+| | full speed | 3000 / 3000 | 3734 / 3753 | 3766 / 3781 | 5921 / 6558 |
+| an event told while dark (`/event`) | slow allowed | 3001 / 3001 | 3634 / 3784 | 11721 (once) | 5330 / 11587 |
+| | full speed | 3000 / 3001 | 3734 / 3793 | 5310 / 5786 | 5175 / 5643 |
+| a chat message while dark | slow allowed | 0 / 1 | 577 / 666 | not shown | 1981 / 2386 |
+| | full speed | 0 / 1 | 652 / 1049 | not shown | 2434 / 2913 |
+
+What it says:
+
+- **The processor's speed costs nothing measurable.** With the screen lit, both rows run at 240 MHz (the screen holds it), so their difference, up to 0.8 s in the first frame, is her engine's own spread. Dark, where the slow speed applies, the slowed rows are no later than the full-speed ones.
+- **Each transition answers as the lit screen does:** her thinking face 3.7–3.8 s after a tap, whether the tap came while dimming, at the moment of going dark, while dark, or as a second tap while the screen was still lighting from the first (one turn for both).
+- **The wake itself is inside that:** the panel lit 59–92 ms after the touch, its first frame 81–116 ms (11 wakes), while her turn begins 3 s after the touch in any case.
+- **An event told by another agent (`/event`) does not light the screen** (it is not someone with her); her answer does, when she speaks: so its first frame is her words, after her whole turn. A real knock comes through her body and lights it at once; that needs hands (the owner's check).
+- **The thinking face not drawn** (step 1's finding) did not happen in any of 66 turns here.
+
+**Heat:** the board's temperature (the power chip's), the unit on its stand, 12 minutes each, read every 30 s (`logs/heat_s4.jsonl`): dark and slowed, falling from 40.6 to settle at 39.0 °C; dark at full speed, 39.2 °C; lit, 39.3 rising to 39.8 °C and still rising. So the slower processor is worth about 0.2 °C there, the panel lit at least 0.6 °C. The power chip is not on the panel: the panel's own heat, which is the point of the ADR, is not measured by this.
+
+**Kept:** no cost found, and a small gain.
+
+## Closed (2026-12-13)
+
+Built as planned, in four steps. For the owner's hands and eyes:
+
+- the power button, a pick-up, a knock and lifting her from face down each light the screen from dark;
+- the dimming and the picture after a wake;
+- whether 5 minutes is the right default in daily use, and whether the screen goes dark at the right moments.
