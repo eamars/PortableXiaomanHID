@@ -399,25 +399,106 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
 }
 
 
-int her_characters(char *out, size_t size) {
-    int count = 0;
-    size_t at = 0;
+// A character's name, from the first line of her file ("You are Claude-chan: ..."), or the file's own name
+static void character_name(const char *file, char *name, size_t size) {
+    char path[96], line[120] = "";
+    snprintf(path, sizeof path, HER_ROOT "/%s", file);
+    FILE *f = fopen(path, "rb");
+    const size_t n = f ? fread(line, 1, sizeof line - 1, f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    line[n] = '\0';
+    const char *from = !strncmp(line, "You are ", 8) ? line + 8 : NULL;
+    const size_t len = from ? strcspn(from, ":,.\n") : 0;
+    if (len > 0 && len < size) {
+        snprintf(name, size, "%.*s", (int) len, from);
+    } else {
+        const char *dot = strrchr(file, '.');
+        snprintf(name, size, "%.*s", dot ? (int) (dot - file) : (int) strlen(file), file);
+    }
+}
+
+
+// Each character file on her storage, by name: `visit` stops the walk by returning true
+static void each_character(bool (*visit)(const char *file, const char *name, void *ctx), void *ctx) {
     DIR *d = opendir(HER_ROOT);
     for (struct dirent *e = d ? readdir(d) : NULL; e != NULL; e = readdir(d)) {
         const size_t len = strlen(e->d_name);
-        if (len > 3 && !strcasecmp(e->d_name + len - 3, ".md") && at + len + 2 < size) {
-            memcpy(out + at, e->d_name, len + 1);
-            at += len + 1;
-            count++;
+        if (len > 3 && !strcasecmp(e->d_name + len - 3, ".md")) {
+            char name[48];
+            character_name(e->d_name, name, sizeof name);
+            if (visit(e->d_name, name, ctx)) {
+                break;
+            }
         }
     }
     if (d != NULL) {
         closedir(d);
     }
-    if (size) {
-        out[at < size ? at : size - 1] = '\0';
+}
+
+
+typedef struct {
+    char *out;
+    size_t size, at;
+    int count;
+} names_t;
+
+static bool add_name(const char *file, const char *name, void *ctx) {
+    (void) file;
+    names_t *l = ctx;
+    const size_t len = strlen(name);
+    if (l->at + len + 2 <= l->size) {
+        memcpy(l->out + l->at, name, len + 1);
+        l->at += len + 1;
+        l->count++;
     }
-    return count;
+    return false;
+}
+
+int her_characters(char *out, size_t size) {
+    names_t l = {out, size, 0, 0};
+    each_character(add_name, &l);
+    if (size) {
+        out[l.at < size ? l.at : size - 1] = '\0';
+    }
+    return l.count;
+}
+
+
+void her_character(char *out, size_t size) {
+    char file[64];
+    her_setting("character", file, sizeof file);
+    out[0] = '\0';
+    if (file[0]) {
+        character_name(file, out, size);
+    }
+}
+
+
+typedef struct {
+    const char *name;
+    char file[64];
+} find_t;
+
+static bool match_name(const char *file, const char *name, void *ctx) {
+    find_t *f = ctx;
+    if (!strcmp(name, f->name)) {
+        snprintf(f->file, sizeof f->file, "%s", file);
+        return true;
+    }
+    return false;
+}
+
+bool her_set_character(const char *name, char *err, size_t err_size) {
+    find_t f = {name, ""};
+    each_character(match_name, &f);
+    if (!f.file[0]) {
+        snprintf(err, err_size, "no character %s on her storage", name);
+        return false;
+    }
+    return her_set_setting("character", f.file, err, err_size);
 }
 
 

@@ -26,6 +26,10 @@
 // 270 landscape. LVGL turns the picture (the panel's controller cannot)
 #define FACE_ROTATION_DEFAULT 90
 
+// Where the settings pages put their rows and pages (ADR-009, as the Open Weapon Mount Computer): PSRAM
+#define HEAPS_CAPS_ALLOC_DEFAULT_FLAGS MALLOC_CAP_SPIRAM
+#define HEAPS_CAPS_ATTR EXT_RAM_BSS_ATTR
+
 // The unit's network name, with its number (ADR-009): xiaoman-<n>.local; its set-up access point XIAOMAN_<n>
 #define WIFI_HOSTNAME_PREFIX "xiaoman-"
 #define WIFI_SETUP_AP_PREFIX "XIAOMAN_"

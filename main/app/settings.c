@@ -55,19 +55,8 @@ static void model_get(char *out, size_t size) { her_setting("model", out, size);
 static bool model_set(const char *v, char *err, size_t n) { return her_set_setting("model", v, err, n); }
 
 static int character_choices(char *out, size_t size) { return her_characters(out, size); }
-static void character_get(char *out, size_t size) { her_setting("character", out, size); }
-
-static bool character_set(const char *value, char *err, size_t err_size) {
-    char list[512];
-    const int n = her_characters(list, sizeof list);
-    for (const char *c = list; n && *c; c += strlen(c) + 1) {
-        if (!strcmp(c, value)) {
-            return her_set_setting("character", value, err, err_size);
-        }
-    }
-    snprintf(err, err_size, "no character file %s on her storage", value);
-    return false;
-}
+static void character_get(char *out, size_t size) { her_character(out, size); }
+static bool character_set(const char *v, char *err, size_t n) { return her_set_character(v, err, n); }
 
 // The time zones offered, by name, with the POSIX form her clock takes
 static const struct {
@@ -164,8 +153,13 @@ static void version_get(char *out, size_t size) {
     snprintf(out, size, "%s", esp_app_get_description()->version);
 }
 
+// The battery's sentence of the power's description: "Battery 21% (3.66 V), charging"
 static void battery_get(char *out, size_t size) {
     power_describe(out, size);
+    char *end = strstr(out, ". ");
+    if (end != NULL) {
+        *end = '\0';
+    }
 }
 
 static void restart_task(void *arg) {

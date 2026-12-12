@@ -390,6 +390,8 @@ def bake_layers(name, preview):
             touch_map.picture(places, cells, size).save(OUT / f"{name}_{layout}_touch.png")
         if sheet is not None:
             sheet.convert("RGB").save(OUT / f"{name}_{layout}.png")
+    # Who she is, for the skin her settings pages wear (ADR-009)
+    images.append(("name", 0, 0, 0, 0, FORMAT_TEXT, 0, name.encode()))
     # Her animation, compiled (ADR-007): her expressions, and how she blinks, looks, talks and changes
     for key, text in animation.compile_pack(anim).items():
         images.append((key, 0, 0, 0, 0, FORMAT_TEXT, 0, text.encode()))

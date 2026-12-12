@@ -32,8 +32,12 @@ bool her_on(void);
 void her_setting(const char *key, char *out, size_t size);
 // Change one (a number for "port"), keeping the rest of the file, and reload her. False, with why in err, if not
 bool her_set_setting(const char *key, const char *value, char *err, size_t err_size);
-// The character files on her storage ("claude_chan.md", ...), each followed by a NUL, the list ending with "";
-// returns how many
+// The characters on her storage by name ("Claude-chan", from her file's "You are Claude-chan: ..."), each followed by
+// a NUL, the list ending with ""; returns how many
 int her_characters(char *out, size_t size);
+// The character she runs, by name ("" if none)
+void her_character(char *out, size_t size);
+// Run the character of that name (her settings' "character" becomes its file), and reload her
+bool her_set_character(const char *name, char *err, size_t err_size);
 
 #endif  // HER_H

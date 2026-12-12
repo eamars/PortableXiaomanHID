@@ -30,6 +30,9 @@
 #include "body.h"
 #include "wifi.h"
 #include "settings.h"
+#include "settings_ui.h"
+#include "settings_view.h"
+#include "power_menu.h"
 #include "hx.h"
 
 #define TAG "RemoteHTTP"
@@ -77,6 +80,9 @@ static const char HELP[] =
     "POST /restart\n"
     "POST /her?on=0                  her own agent off: nothing on the unit answers her events or the chat, for\n"
     "                                another agent to drive her (on=1: on again; kept across restarts). GET: on or off\n"
+    "POST /ui?show=menu              what is over her face, to look at it (GET /screen): menu (the power button's),\n"
+    "                                settings (page=Her opens a page; row=N opens its row N), or face (both closed).\n"
+    "                                It changes no setting\n"
     "GET  /settings                  a page of her settings, the same as on the device (ADR-009)\n"
     "GET  /settings/list             every setting as JSON: key, page, label, about, kind, careful, value, choices\n"
     "POST /settings?key=her.agent    the body is the new value (\"on\", a choice's label, typed text); an action is done\n"
@@ -482,6 +488,29 @@ static esp_err_t receive(httpd_req_t *req, sink_t write, void *ctx);
 #define CHAT_MAX 2048
 #define FILE_PUT_MAX (256 * 1024)
 
+static esp_err_t ui_post(httpd_req_t *req) {
+    char show[16], page[24], row[8];
+    if (!query(req, "show", show, sizeof show)) {
+        return reply(req, "400 Bad Request", "text/plain", "ui?show=menu|settings|face\n");
+    }
+    const bool has_page = query(req, "page", page, sizeof page), has_row = query(req, "row", row, sizeof row);
+    if (!lvgl_port_lock(1000)) {
+        return httpd_resp_send_500(req);
+    }
+    bool ok = true;
+    power_menu_show(!strcmp(show, "menu"));
+    settings_view_show(!strcmp(show, "settings"));
+    if (!strcmp(show, "settings") && has_page) {
+        ok = settings_ui_test_open(page);
+    }
+    if (ok && !strcmp(show, "settings") && has_row) {
+        ok = settings_ui_test_row(atoi(row));
+    }
+    lvgl_port_unlock();
+    return ok ? reply(req, "200 OK", "text/plain", "ok\n") : reply(req, "404 Not Found", "text/plain", "no such page or row\n");
+}
+
+
 extern const char settings_page_start[] asm("_binary_settings_page_html_start");
 extern const char settings_page_end[] asm("_binary_settings_page_html_end");
 
@@ -839,6 +868,7 @@ esp_err_t remote_http_start(void) {
         {.uri = "/restart", .method = HTTP_POST, .handler = restart_post},
         {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
         {.uri = "/face", .method = HTTP_POST, .handler = face_post},
+        {.uri = "/ui", .method = HTTP_POST, .handler = ui_post},
         {.uri = "/settings", .method = HTTP_GET, .handler = settings_page_get},
         {.uri = "/settings/list", .method = HTTP_GET, .handler = settings_list_get},
         {.uri = "/settings", .method = HTTP_POST, .handler = settings_post},

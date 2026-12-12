@@ -1,7 +1,7 @@
 # Sources by role (AGENTS.md): app wiring, board bring-up, shared helpers, services (no UI), the UI (its core and
 # its views), test and diagnostic tools, generated fonts.
 file(GLOB_RECURSE SRC_FILES "*.c" "*.cpp")  # a new file needs `idf.py reconfigure`
-set(MAIN_INCLUDE_DIRS app board common services ui/core ui/views tools fonts)
+set(MAIN_INCLUDE_DIRS app board common services ui/core ui/views tools fonts skins)
 
 set(ALL_DEPS
     freertos
@@ -34,7 +34,10 @@ idf_component_register(
     SRCS ${SRC_FILES}
     INCLUDE_DIRS ${MAIN_INCLUDE_DIRS}
     REQUIRES ${ALL_DEPS}
-    EMBED_TXTFILES tools/chat_page.html tools/settings_page.html)
+    EMBED_TXTFILES tools/chat_page.html tools/settings_page.html
+    # The skins' button trims (ADR-009, from the Open Weapon Mount Computer: skins/README.md)
+    EMBED_FILES skins/claude_action.bin skins/claude_confirm.bin skins/claude_pressed.bin skins/deepseek_action.bin
+                skins/deepseek_confirm.bin skins/deepseek_neutral.bin skins/deepseek_pressed.bin)
 
 # Her face, baked by tools/face_bake/bake_board.py: `idf.py flash` writes it to the `face` partition when it is there
 # (over Wi-Fi: POST it to the remote control's /face)

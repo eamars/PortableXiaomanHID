@@ -17,6 +17,10 @@
 #include "face_pack.h"
 #include "face_view.h"
 #include "her.h"
+#include "power_menu.h"
+#include "settings_view.h"
+#include "ui_theme.h"
+#include <string.h>
 #include "log_ring.h"
 #include "lvgl_display.h"
 #include "remote_http.h"
@@ -37,6 +41,23 @@ static i2c_master_bus_handle_t i2c0_init(void) {
     };
     ESP_ERROR_CHECK(i2c_new_master_bus(&cfg, &bus));
     return bus;
+}
+
+
+// The power button held: its menu over her face (again: it closes)
+static void power_button_held(void) {
+    if (lvgl_port_lock(0)) {
+        power_menu_show(!power_menu_shown());
+        lvgl_port_unlock();
+    }
+}
+
+
+// The skin her settings wear (ADR-009): the girl whose face is on the unit, by her pack's name
+static void wear_her_skin(void) {
+    const char *name = face_pack_text("name");
+    ui_theme_use_skin(name && !strcmp(name, "claude") ? UI_SKIN_CLAUDE
+                      : name && !strcmp(name, "deepseek") ? UI_SKIN_DEEPSEEK : UI_SKIN_STANDARD);
 }
 
 
@@ -61,14 +82,18 @@ void app_main(void) {
     lv_display_t *disp = NULL;
     i2c_master_bus_handle_t i2c0 = i2c0_init();
     ESP_ERROR_CHECK(lvgl_display_init(i2c0, &disp));
-    power_start(i2c0);   // the battery and USB power, read only (ADR-004)
+    power_start(i2c0);   // the battery and USB power (ADR-004), the power button (ADR-009)
+    wear_her_skin();
     // Each changed area is sent at once, not after the panel's scan has passed it: the face changes a few small areas
     // a refresh, and waiting for the scan before each one cost more than half of the refresh (ADR-001)
     display_flush_set_tear_free(DISPLAY_TEAR_FREE);
     if (lvgl_port_lock(0)) {
         face_view_create(lv_screen_active());   // turns the screen as it was set
+        settings_view_create(lv_screen_active());
+        power_menu_create(lv_screen_active());
         lvgl_port_unlock();
     }
+    power_on_long_press(power_button_held);
     body_start();   // the IMU: her hair follows motion, she feels knocks, sleeps face down (ADR-004)
 
     if (wifi_init() == ESP_OK) {

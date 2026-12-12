@@ -1187,8 +1187,14 @@ static void build(lv_obj_t *screen, int deg) {
 }
 
 
+// Her face on its own object filling the screen: building her again (a turn of the screen) clears only it, and what
+// is drawn over her (the power button's menu, the settings) stays
 void face_view_create(lv_obj_t *screen) {
-    build(screen, load_rotation());
+    lv_obj_t *host = lv_obj_create(screen);
+    lv_obj_remove_style_all(host);
+    lv_obj_set_size(host, lv_pct(100), lv_pct(100));
+    lv_obj_set_clickable(host, true);   // her touches
+    build(host, load_rotation());
 }
 
 
