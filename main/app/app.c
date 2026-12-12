@@ -21,6 +21,7 @@
 #include "her.h"
 #include "power_menu.h"
 #include "firmware.h"
+#include "screen.h"
 #include "settings.h"
 #include "settings_view.h"
 #include "ui_theme.h"
@@ -49,11 +50,27 @@ static i2c_master_bus_handle_t i2c0_init(void) {
 
 
 // The power button held: its menu over her face (again: it closes)
+static void toggle_menu(void *arg) {
+    (void) arg;
+    power_menu_show(!power_menu_shown());
+}
+
 static void power_button_held(void) {
-    if (lvgl_port_lock(0)) {
-        power_menu_show(!power_menu_shown());
-        lvgl_port_unlock();
-    }
+    screen_run(toggle_menu, NULL, 0);
+}
+
+
+static void build_views(void *arg) {
+    (void) arg;
+    face_view_create(lv_screen_active());   // turns the screen as it was set
+    settings_view_create(lv_screen_active());
+    power_menu_create(lv_screen_active());
+}
+
+
+static void offer_setup(void *arg) {
+    (void) arg;
+    settings_view_show_setup(true);   // offered at a start with no network; it closes once she is on one
 }
 
 
@@ -101,21 +118,16 @@ void app_main(void) {
     // a refresh, and waiting for the scan before each one cost more than half of the refresh (ADR-001)
     display_flush_set_tear_free(DISPLAY_TEAR_FREE);
     settings_start();   // the task that makes every change of a setting
-    if (lvgl_port_lock(0)) {
-        face_view_create(lv_screen_active());   // turns the screen as it was set
-        settings_view_create(lv_screen_active());
-        power_menu_create(lv_screen_active());
-        lvgl_port_unlock();
-    }
+    screen_start();     // from here, only the screen's task changes the screen: the rest send it commands
+    screen_run_wait(build_views, NULL, 0, 5000);
     power_on_long_press(power_button_held);
     body_start();   // the IMU: her hair follows motion, she feels knocks, sleeps face down (ADR-004)
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());   // first: the Wi-Fi set-up serves its pages on it
     ESP_ERROR_CHECK_WITHOUT_ABORT(wifi_init());   // or its set-up, by the QR code (ADR-009)
     her_start();   // her agent harness (ADR-003)
-    if (wifi_setting_up() && lvgl_port_lock(0)) {
-        settings_view_show_setup(true);   // offered at a start with no network; it closes once she is on one
-        lvgl_port_unlock();
+    if (wifi_setting_up()) {
+        screen_run(offer_setup, NULL, 0);
     }
     firmware_check_start();   // a new firmware is kept once it shows it works, else the one before runs
 }

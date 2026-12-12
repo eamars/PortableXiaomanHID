@@ -32,3 +32,18 @@
 | Taps on the settings pages | 4 / 114 ms (12 / 547) | 12 / 120 ms (43 / 172) | 155 ms (577) | 228 (587) |
 
 - **Left for the steps after:** on her face, the long stretches are her composing and the screen's refresh (a refresh up to 246 ms); a flash erase (about 50 ms) still stops the screen, now a few times a turn.
+
+## 2026-12-12: Step 2, one owner of the screen
+
+- **Commands** (`main/ui/core/screen.h`): every task but the screen's asks it by a command, a function and a copied argument on one queue, run by the screen's task within 10 ms in the order sent; the sender returns at once. A sender that must know it is done, or what it found, waits for it (`screen_run_wait`: her face taken off the screen before its flash is rewritten, the remote control's page and finger).
+- **Her face's functions are commands:** her expression, mood, settling, look, speech, sleep, demo, a touch from the remote control, her bangs' nudge, the turn of the screen (its saving to flash stays on the caller's task: the screen's must not write flash). Each checks what it is given before it is queued, so a wrong name is still refused at once. Her state for `/status` is a copy the screen's task takes at each tick of her clock.
+- **The rest:** the power button's menu, the start-up building the views and offering the Wi-Fi set-up, the firmware's trial watching the screen, the remote control's pages and finger: all commands.
+- **The check:** every call to LVGL's lock outside esp_lvgl_port goes through a wrapper (`-Wl,--wrap=lvgl_port_lock`) that names a task other than the screen's; `/status` lists them (`screen_lock_takers`). The remote control's screen picture and its stopped clock (recording) stand in for the screen and pass. After expressions, looks, speech, touches, the menu, the pages, a turn of the screen, an agent turn and both tap runs: none.
+- **The tap measure** (the screen fixed in portrait for it: the unit lay on its side, and a tap meant for a portrait row missed in landscape):
+
+| | touch_wait mean / max | answer mean / max | stretch max | stretches over 20 ms |
+|---|---|---|---|---|
+| Taps on the settings pages | 3 / 70 ms (4 / 114) | 11 / 67 ms (12 / 120) | 221 ms (155) | 230 (228) |
+| Taps on her face | 5 / 148 ms (7 / 232) | 59 / 315 ms (70 / 341) | 160 ms (317) | 851 (833) |
+
+- **What is left on her face:** each 10 s window's longest stretch follows its longest refresh (85–150 ms): the screen's own drawing (her move to and from the talk layout, a whole-screen scaled picture each frame), not another task. Flash: 10–21 erases in 10 s while she answers every tap, about 50 ms each. One stretch of 566 ms once, not seen again (her compaction writing, likely).

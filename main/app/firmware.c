@@ -16,6 +16,7 @@
 #include "freertos/task.h"
 
 #include "remote_http.h"
+#include "screen.h"
 #include "wifi.h"
 
 #define TAG "Firmware"
@@ -32,6 +33,12 @@ static char failed[64];   // its version and its build's hash, as /status names 
 static void screen_ran_cb(lv_timer_t *timer) {
     screen_ran = true;
     lv_timer_delete(timer);
+}
+
+
+static void watch_screen(void *arg) {
+    (void) arg;
+    lv_timer_create(screen_ran_cb, 500, NULL);
 }
 
 
@@ -88,10 +95,7 @@ void firmware_check_start(void) {
     state = "checking";
     ESP_LOGI(TAG, "New firmware in %s: kept once it works for %d s, else the one before after %d s", running->label,
              KEEP_AFTER_S, GIVE_UP_S);
-    if (lvgl_port_lock(0)) {
-        lv_timer_create(screen_ran_cb, 500, NULL);
-        lvgl_port_unlock();
-    }
+    screen_run(watch_screen, NULL, 0);
     xTaskCreatePinnedToCoreWithCaps(check_task, "fw_check", TASK_STACK, NULL, 1, NULL, tskNO_AFFINITY,
                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }

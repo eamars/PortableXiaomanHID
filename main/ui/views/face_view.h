@@ -9,7 +9,7 @@
 // Her face on the whole screen: the base picture, the eyes and the mouth over it, and the speech bubble. She blinks
 // and looks around by herself, and changes expression and talks when told to. A touch changes nothing on her face: it
 // goes into her events in words (events.h), for whichever agent answers it (ADR-008).
-// Every function but face_view_create takes the LVGL lock itself, so any task may call it.
+// Any task may call these: each but face_view_create and face_view_cover is a command the screen's task runs (screen.h).
 
 // Build the view on the screen, turned as the remote control last set it. With no face in flash it says so
 void face_view_create(lv_obj_t *screen);

@@ -28,6 +28,7 @@
 #include "freertos/task.h"
 #include "log_ring.h"
 #include "lvgl_display.h"
+#include "screen.h"
 #include "display_flush.h"
 #include "her.h"
 #include "face_pack.h"
@@ -141,7 +142,7 @@ static esp_err_t help_get(httpd_req_t *req) {
 
 
 static esp_err_t status_get(httpd_req_t *req) {
-    char *buf = malloc(REPLY_SIZE);
+    char *buf = malloc(2 * REPLY_SIZE);
     char face[384], net[128], elf[17], upload[64] = "null", fw[160];
     if (upload_magic == UPLOAD_MAGIC) {
         snprintf(upload, sizeof(upload), "{\"bytes\":%lu,\"of\":%lu}", (unsigned long) upload_bytes,
@@ -154,10 +155,12 @@ static esp_err_t status_get(httpd_req_t *req) {
     face_view_status(face, sizeof(face));
     wifi_status(net, sizeof(net));
     firmware_status(fw, sizeof(fw));
-    snprintf(buf, REPLY_SIZE,
-             "{\"firmware\":\"%s\",\"firmware_check\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"her\":%s,"
+    char takers[160];
+    screen_lock_takers(takers, sizeof takers);
+    snprintf(buf, 2 * REPLY_SIZE,
+             "{\"firmware\":\"%s\",\"firmware_check\":%s,\"screen_lock_takers\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"her\":%s,"
              "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u}",
-             esp_app_get_description()->version, fw, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), upload, net,
+             esp_app_get_description()->version, fw, takers, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), upload, net,
              face,
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
@@ -273,10 +276,12 @@ static esp_err_t log_get(httpd_req_t *req) {
 // The screen as LVGL draws it, as a 24-bit BMP. Drawn again for the picture, so it costs one full render
 static esp_err_t screen_get(httpd_req_t *req) {
     lv_draw_buf_t *shot = NULL;
+    screen_read_lock(true);
     if (lvgl_port_lock(1000)) {
         shot = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
         lvgl_port_unlock();
     }
+    screen_read_lock(false);
     if (shot == NULL) {
         return reply(req, "500 Internal Server Error", "text/plain", "no snapshot\n");
     }
@@ -504,7 +509,10 @@ static bool clock_stopped;
 
 static esp_err_t clock_post(httpd_req_t *req) {
     char v[12];
+    screen_read_lock(true);     // it stands in for the screen's clock: what it asks of her runs here, now
     if (query(req, "run", v, sizeof(v))) {
+        char seed[12];
+        const bool seeded = v[0] == '0' && query(req, "seed", seed, sizeof(seed));
         if (lvgl_port_lock(1000)) {
             if (v[0] == '0' && !clock_stopped) {
                 lvgl_port_stop();
@@ -513,11 +521,9 @@ static esp_err_t clock_post(httpd_req_t *req) {
                 lvgl_port_resume();
                 clock_stopped = false;
             }
+            face_view_fix(seeded ? strtoul(seed, NULL, 10) : 0);
             lvgl_port_unlock();
         }
-        char seed[12];
-        const bool seeded = v[0] == '0' && query(req, "seed", seed, sizeof(seed));
-        face_view_fix(seeded ? strtoul(seed, NULL, 10) : 0);
     } else if (query(req, "step", v, sizeof(v)) && clock_stopped) {
         const uint32_t ms = strtoul(v, NULL, 10);
         if (lvgl_port_lock(1000)) {
@@ -530,8 +536,10 @@ static esp_err_t clock_post(httpd_req_t *req) {
             lvgl_port_unlock();
         }
     } else {
+        screen_read_lock(false);
         return reply(req, "400 Bad Request", "text/plain", "clock?run=0|1, or clock?step=ms when stopped\n");
     }
+    screen_read_lock(false);
     char buf[48];
     snprintf(buf, sizeof(buf), "{\"stopped\":%s,\"ms\":%lu}", clock_stopped ? "true" : "false",
              (unsigned long) lv_tick_get());
@@ -567,6 +575,13 @@ static struct {
     lv_point_t from, to;
     int64_t start_us, end_us;   // pressed from start to end
 } finger;
+
+typedef struct {
+    lv_point_t from, to;
+    uint32_t hold_ms;
+} finger_t;
+
+static void put_finger(void *arg);
 
 static void finger_report(void *arg) {
     (void) arg;
@@ -609,9 +624,18 @@ static esp_err_t press_post(httpd_req_t *req) {
     }
     const bool to = query(req, "to_x", tx, sizeof(tx)) && query(req, "to_y", ty, sizeof(ty));
     const uint32_t hold = query(req, "ms", ms, sizeof(ms)) ? LV_CLAMP(20, strtoul(ms, NULL, 10), 5000) : 80;
-    if (!lvgl_port_lock(1000)) {
+    finger_t f = {.from = {atoi(x), atoi(y)}, .hold_ms = hold};
+    f.to = to ? (lv_point_t) {atoi(tx), atoi(ty)} : f.from;
+    if (!screen_run_wait(put_finger, &f, sizeof f, 1000)) {
         return reply(req, "503 Service Unavailable", "text/plain", "busy\n");
     }
+    vTaskDelay(pdMS_TO_TICKS(hold + 120));            // answered once it is lifted
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+static void put_finger(void *arg) {
+    const finger_t *f = arg;
     if (finger.indev == NULL) {
         finger.indev = lv_indev_create();
         lv_indev_set_type(finger.indev, LV_INDEV_TYPE_POINTER);
@@ -622,40 +646,52 @@ static esp_err_t press_post(httpd_req_t *req) {
         esp_timer_create(&args, &finger.reports);
     }
     esp_timer_stop(finger.reports);
-    finger.from = (lv_point_t) {atoi(x), atoi(y)};
-    finger.to = to ? (lv_point_t) {atoi(tx), atoi(ty)} : finger.from;
+    finger.from = f->from;
+    finger.to = f->to;
     finger.start_us = esp_timer_get_time() + 30000;   // released first, so a press starts cleanly
-    finger.end_us = finger.start_us + hold * 1000LL;
+    finger.end_us = finger.start_us + f->hold_ms * 1000LL;
     esp_timer_start_periodic(finger.reports, FINGER_REPORT_MS * 1000);
-    lvgl_port_unlock();
-    vTaskDelay(pdMS_TO_TICKS(hold + 120));            // answered once it is lifted
-    return reply(req, "200 OK", "text/plain", "ok\n");
 }
 
 
-static esp_err_t ui_post(httpd_req_t *req) {
-    char show[16], page[24], row[8];
-    if (!query(req, "show", show, sizeof show)) {
-        return reply(req, "400 Bad Request", "text/plain", "ui?show=menu|settings|face\n");
-    }
-    const bool has_page = query(req, "page", page, sizeof page), has_row = query(req, "row", row, sizeof row);
-    if (!lvgl_port_lock(1000)) {
-        return httpd_resp_send_500(req);
-    }
-    bool ok = true;
-    power_menu_show(!strcmp(show, "menu"));
-    settings_view_show(!strcmp(show, "settings"));
-    if (!strcmp(show, "setup")) {
+typedef struct {
+    char show[10], page[24];
+    int8_t row;     // -1: none
+    bool ok;
+} ui_ask_t;
+
+static void ui_show(void *arg) {
+    ui_ask_t *u = arg;
+    u->ok = true;
+    power_menu_show(!strcmp(u->show, "menu"));
+    settings_view_show(!strcmp(u->show, "settings"));
+    if (!strcmp(u->show, "setup")) {
         settings_view_show_setup(false);   // the Wi-Fi set-up's page, as a start with no network offers it
     }
-    if (!strcmp(show, "settings") && has_page) {
-        ok = settings_ui_test_open(page);
+    if (!strcmp(u->show, "settings") && u->page[0]) {
+        u->ok = settings_ui_test_open(u->page);
     }
-    if (ok && !strcmp(show, "settings") && has_row) {
-        ok = settings_ui_test_row(atoi(row));
+    if (u->ok && !strcmp(u->show, "settings") && u->row >= 0) {
+        u->ok = settings_ui_test_row(u->row);
     }
-    lvgl_port_unlock();
-    return ok ? reply(req, "200 OK", "text/plain", "ok\n") : reply(req, "404 Not Found", "text/plain", "no such page or row\n");
+}
+
+static esp_err_t ui_post(httpd_req_t *req) {
+    ui_ask_t u = {.row = -1};
+    char row[8];
+    if (!query(req, "show", u.show, sizeof u.show)) {
+        return reply(req, "400 Bad Request", "text/plain", "ui?show=menu|settings|face\n");
+    }
+    if (!query(req, "page", u.page, sizeof u.page)) {
+        u.page[0] = '\0';
+    }
+    if (query(req, "row", row, sizeof row)) {
+        u.row = (int8_t) atoi(row);
+    }
+    if (!screen_run_wait(ui_show, &u, sizeof u, 2000)) {
+        return httpd_resp_send_500(req);
+    }
+    return u.ok ? reply(req, "200 OK", "text/plain", "ok\n") : reply(req, "404 Not Found", "text/plain", "no such page or row\n");
 }
 
 

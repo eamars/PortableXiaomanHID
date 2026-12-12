@@ -16,11 +16,11 @@
 #include "bsp.h"
 #include "lvgl_display.h"
 #include "nvs.h"
+#include "screen.h"
 
 #define TAG "FaceView"
 
 #define TICK_MS 10
-#define LOCK_MS 1000
 
 // Where the face sits on the screen in each layout: the face's centre on the baked canvas and its scale on the panel.
 // The same numbers as tools/face_bake/bake_board.py (LAYOUTS), which baked the pictures for them
@@ -996,9 +996,12 @@ static void begin_emotion(const expression_t *e, uint32_t now) {
 }
 
 
+static void take_snapshot(void);
+
 static void tick_cb(lv_timer_t *t) {
     (void) t;
     const uint32_t now = lv_tick_get();
+    take_snapshot();
     if (fv.taps.n > 0 && now - fv.taps.last >= TAPS_GAP_MS) {
         tell_taps();
     }
@@ -1213,21 +1216,31 @@ void face_view_create(lv_obj_t *screen) {
 }
 
 
+// ---- What other tasks ask of her face: each a command, run on the screen's task (screen.h, ADR-010). A function
+// checks what it is given and returns at once; the change happens there within 10 ms ----
+
+#define NAME_MAX_LEN 24
+
+static void do_express(void *arg) {
+    const expression_t *e = find_expression(arg);
+    if (e != NULL && fv.ready) {
+        begin_emotion(e, lv_tick_get());
+    }
+}
+
 bool face_view_express(const char *name) {
-    const expression_t *e = find_expression(name);
-    if (e == NULL || !fv.ready || !lvgl_port_lock(LOCK_MS)) {
+    char n[NAME_MAX_LEN];
+    if (find_expression(name) == NULL || snprintf(n, sizeof n, "%s", name) >= (int) sizeof n) {
         return false;
     }
-    begin_emotion(e, lv_tick_get());
-    lvgl_port_unlock();
-    return true;
+    return screen_run(do_express, n, sizeof n);
 }
 
 
-bool face_view_mood(const char *name) {
-    const expression_t *e = find_expression(name);
-    if (e == NULL || !fv.ready || !lvgl_port_lock(LOCK_MS)) {
-        return false;
+static void do_mood(void *arg) {
+    const expression_t *e = find_expression(arg);
+    if (e == NULL || !fv.ready) {
+        return;
     }
     e = holdable(e);
     const bool changed = fv.mood != e;
@@ -1238,13 +1251,20 @@ bool face_view_mood(const char *name) {
             show_expression(e);
         }
     }
-    lvgl_port_unlock();
-    return true;
+}
+
+bool face_view_mood(const char *name) {
+    char n[NAME_MAX_LEN];
+    if (find_expression(name) == NULL || snprintf(n, sizeof n, "%s", name) >= (int) sizeof n) {
+        return false;
+    }
+    return screen_run(do_mood, n, sizeof n);
 }
 
 
-void face_view_settle(void) {
-    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
+static void do_settle(void *arg) {
+    (void) arg;
+    if (!fv.ready) {
         return;
     }
     fv.emotion_until = 0;
@@ -1254,7 +1274,10 @@ void face_view_settle(void) {
             show_expression(fv.expr);
         }
     }
-    lvgl_port_unlock();
+}
+
+void face_view_settle(void) {
+    screen_run(do_settle, NULL, 0);
 }
 
 
@@ -1267,22 +1290,28 @@ void face_view_motion(float ax, float hang) {
 }
 
 
-void face_view_nudge(float vx) {
-    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
-        return;
+static void do_nudge(void *arg) {
+    if (fv.ready) {
+        fv.hair_v += *(float *) arg;
     }
-    fv.hair_v += vx;
-    lvgl_port_unlock();
+}
+
+void face_view_nudge(float vx) {
+    screen_run(do_nudge, &vx, sizeof vx);
 }
 
 
-void face_view_sleep(bool sleep) {
-    if (fv.screen == NULL || sleep == asleep || !lvgl_port_lock(LOCK_MS)) {
+static void do_sleep(void *arg) {
+    const bool sleep = *(bool *) arg;
+    if (fv.screen == NULL || sleep == asleep) {
         return;
     }
     asleep = sleep;
     set_display_brightness(&io_handle, sleep ? 0 : DISPLAY_BRIGHTNESS_PCT);
-    lvgl_port_unlock();
+}
+
+void face_view_sleep(bool sleep) {
+    screen_run(do_sleep, &sleep, sizeof sleep);
 }
 
 
@@ -1306,35 +1335,48 @@ uint32_t face_view_touch_ago_ms(void) {
 }
 
 
-bool face_view_look(const char *direction, uint32_t hold_ms) {
-    const char *gaze;
-    if (strcmp(direction, "centre") == 0 || strcmp(direction, "center") == 0) {
-        gaze = NULL;
-    } else {
-        gaze = NULL;
-        for (size_t i = 0; i < anim.looks_n && gaze == NULL; i++) {
-            if (strcmp(direction, anim.looks[i].name) == 0) {
-                gaze = anim.looks[i].name;
-            }
-        }
-        if (gaze == NULL) {
-            return false;
+typedef struct {
+    char direction[NAME_MAX_LEN];   // empty: at you
+    uint32_t hold_ms;
+} look_ask_t;
+
+static const char *look_named(const char *direction) {
+    for (size_t i = 0; i < anim.looks_n; i++) {
+        if (strcmp(direction, anim.looks[i].name) == 0) {
+            return anim.looks[i].name;
         }
     }
-    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
-        return false;
+    return NULL;
+}
+
+static void do_look(void *arg) {
+    const look_ask_t *l = arg;
+    const char *gaze = l->direction[0] ? look_named(l->direction) : NULL;
+    if (!fv.ready || (l->direction[0] && gaze == NULL)) {
+        return;
     }
     fv.gaze = gaze;
     fv.gaze_held = true;
-    fv.gaze_until = lv_tick_get() + hold_ms;
+    fv.gaze_until = lv_tick_get() + l->hold_ms;
     apply_rest();
-    lvgl_port_unlock();
-    return true;
+}
+
+bool face_view_look(const char *direction, uint32_t hold_ms) {
+    look_ask_t l = {.hold_ms = hold_ms};
+    const bool centre = strcmp(direction, "centre") == 0 || strcmp(direction, "center") == 0;
+    if (!centre) {
+        if (look_named(direction) == NULL || snprintf(l.direction, sizeof l.direction, "%s", direction) >=
+                                                     (int) sizeof l.direction) {
+            return false;
+        }
+    }
+    return screen_run(do_look, &l, sizeof l);
 }
 
 
-void face_view_fix(uint32_t seed) {
-    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
+static void do_fix(void *arg) {
+    const uint32_t seed = *(uint32_t *) arg;
+    if (!fv.ready) {
         return;
     }
     fixed_rng = seed;
@@ -1363,77 +1405,134 @@ void face_view_fix(uint32_t seed) {
         fv.next_glance = now + rand_between(anim.glance_rest[0], anim.glance_rest[1]);
         layers_show(true);
     }
-    lvgl_port_unlock();
 }
 
+void face_view_fix(uint32_t seed) {
+    screen_run(do_fix, &seed, sizeof seed);
+}
+
+
+static void do_say(void *arg) {
+    char *text = *(char **) arg;
+    if (fv.ready) {
+        say(text);
+    }
+    free(text);
+}
 
 void face_view_say(const char *text) {
-    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
-        return;
+    char *copy = strdup(text);
+    if (copy != NULL && !screen_run(do_say, &copy, sizeof copy)) {
+        free(copy);
     }
-    say(text);
-    lvgl_port_unlock();
 }
 
+
+static void do_demo(void *arg) {
+    if (fv.ready) {
+        fv.demo = *(bool *) arg;
+        fv.next_demo = lv_tick_get();
+    }
+}
 
 void face_view_demo(bool on) {
-    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
-        return;
-    }
-    fv.demo = on;
-    fv.next_demo = lv_tick_get();
-    lvgl_port_unlock();
+    screen_run(do_demo, &on, sizeof on);
 }
 
+
+static void do_rotate(void *arg) {
+    if (fv.screen != NULL) {
+        lv_obj_t *screen = fv.screen;
+        teardown();
+        build(screen, *(int *) arg);
+    }
+}
 
 bool face_view_rotate(int degrees) {
-    if ((degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) || fv.screen == NULL ||
-        !lvgl_port_lock(LOCK_MS)) {
+    if (degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) {
         return false;
     }
-    lv_obj_t *screen = fv.screen;
-    teardown();
-    build(screen, degrees);
-    lvgl_port_unlock();
-    save_rotation(degrees);
+    if (!screen_run(do_rotate, &degrees, sizeof degrees)) {
+        return false;
+    }
+    save_rotation(degrees);     // on the caller's task: the screen's must not write flash
     return true;
 }
 
+
+static void do_stop(void *arg) {
+    if (fv.screen != NULL) {
+        teardown();
+        show_message(*(const char **) arg);
+    }
+}
 
 void face_view_stop(const char *message) {
-    if (fv.screen == NULL || !lvgl_port_lock(LOCK_MS)) {
-        return;
+    if (!screen_run_wait(do_stop, &message, sizeof message, 2000)) {
+        ESP_LOGW(TAG, "Her face not taken off the screen in 2 s");
     }
-    teardown();
-    show_message(message);
-    lvgl_port_unlock();
 }
 
+
+typedef struct {
+    lv_point_t from, to;
+    uint32_t ms;
+} touch_t;
+
+static void do_touch(void *arg) {
+    const touch_t *t = arg;
+    if (fv.ready) {
+        touched(t->from, t->to, LV_MAX(abs(t->to.x - t->from.x), abs(t->to.y - t->from.y)), t->ms, lv_tick_get());
+    }
+}
 
 bool face_view_touch(int32_t x, int32_t y, int32_t to_x, int32_t to_y, uint32_t ms) {
-    if (!fv.ready || !lvgl_port_lock(LOCK_MS)) {
-        return false;
-    }
-    const lv_point_t from = {x, y}, to = {to_x, to_y};
-    touched(from, to, LV_MAX(abs(to_x - x), abs(to_y - y)), ms, lv_tick_get());
-    lvgl_port_unlock();
-    return true;
+    const touch_t t = {.from = {x, y}, .to = {to_x, to_y}, .ms = ms};
+    return fv.ready && screen_run(do_touch, &t, sizeof t);
 }
 
 
+// Her state for other tasks, copied by the screen's task at each tick of her clock
+typedef struct {
+    bool face, asleep, landscape, moving, typing, bubble, demo;
+    char mood[NAME_MAX_LEN], expr[NAME_MAX_LEN], shown[NAME_MAX_LEN], gaze[NAME_MAX_LEN], layout[NAME_MAX_LEN];
+} snapshot_t;
+
+static snapshot_t snap;
+static portMUX_TYPE snap_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static void take_snapshot(void) {
+    snapshot_t s = {.face = fv.ready};
+    if (fv.ready) {
+        s.asleep = asleep;
+        s.landscape = fv.orient == &LANDSCAPE;
+        s.moving = fv.moving;
+        s.typing = fv.typing;
+        s.bubble = fv.bubble_shown;
+        s.demo = fv.demo;
+        snprintf(s.mood, sizeof s.mood, "%s", fv.mood->name);
+        snprintf(s.expr, sizeof s.expr, "%s", fv.expr->name);
+        snprintf(s.shown, sizeof s.shown, "%s", fv.shown->name);
+        snprintf(s.gaze, sizeof s.gaze, "%s", fv.gaze ? fv.gaze : "centre");
+        snprintf(s.layout, sizeof s.layout, "%s", fv.layout->name);
+    }
+    taskENTER_CRITICAL(&snap_lock);
+    snap = s;
+    taskEXIT_CRITICAL(&snap_lock);
+}
+
 size_t face_view_status(char *buf, size_t size) {
-    if (!fv.ready) {
+    taskENTER_CRITICAL(&snap_lock);
+    const snapshot_t s = snap;
+    taskEXIT_CRITICAL(&snap_lock);
+    if (!s.face) {
         return snprintf(buf, size, "{\"face\":false}");
     }
-    size_t n = 0;
-    if (lvgl_port_lock(LOCK_MS)) {
-        n = snprintf(buf, size,
+    const size_t n = snprintf(buf, size,
                      "{\"face\":true,\"asleep\":%s,\"orientation\":\"%s\",\"mood\":\"%s\",\"expression\":\"%s\",\"shown\":\"%s\",\"gaze\":\"%s\",\"layout\":\"%s\","
                      "\"moving\":%s,\"talking\":%s,\"bubble\":%s,\"demo\":%s}",
-                     asleep ? "true" : "false", fv.orient == &LANDSCAPE ? "landscape" : "portrait", fv.mood->name, fv.expr->name, fv.shown->name, fv.gaze ? fv.gaze : "centre", fv.layout->name,
-                     fv.moving ? "true" : "false", fv.typing ? "true" : "false", fv.bubble_shown ? "true" : "false",
-                     fv.demo ? "true" : "false");
-        lvgl_port_unlock();
-    }
+                     s.asleep ? "true" : "false", s.landscape ? "landscape" : "portrait", s.mood, s.expr, s.shown, s.gaze, s.layout,
+                     s.moving ? "true" : "false", s.typing ? "true" : "false", s.bubble ? "true" : "false",
+                     s.demo ? "true" : "false");
     return n < size ? n : size - 1;
 }
