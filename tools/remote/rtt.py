@@ -104,14 +104,14 @@ def table(recs):
     for r in recs:
         if r.get("n", -1) >= 0:
             groups.setdefault((r.get("label", ""), r["kind"], "dark" if r["dark"] else "lit"), []).append(r)
-    print(f"{'label':<14}{'kind':<8}{'screen':<7}{'n':>3}  " + "".join(f"{c:>15}" for c, _ in cols))
-    print(f"{'':<34}" + "".join(f"{'median / max':>15}" for _ in cols))
+    print(f"{'label':<18}{'kind':<8}{'screen':<7}{'n':>3}  " + "".join(f"{c:>15}" for c, _ in cols))
+    print(f"{'':<38}" + "".join(f"{'median / max':>15}" for _ in cols))
     for (label, kind, screen), rs in sorted(groups.items()):
         cells = []
         for _, get in cols:
             v = [get(r) for r in rs if get(r) >= 0]
             cells.append(f"{int(statistics.median(v)):>7} /{max(v):>6}" if v else f"{'-':>15}")
-        print(f"{label:<14}{kind:<8}{screen:<7}{len(rs):>3}  " + "".join(f"{c:>15}" for c in cells))
+        print(f"{label:<18}{kind:<8}{screen:<7}{len(rs):>3}  " + "".join(f"{c:>15}" for c in cells))
     print("\nms from the event (a chat message: from its arrival). begin: her turn starts (events wait 3 s to "
           "gather); token: her engine's first token; think/face/words: first frame showing the thinking face, her "
           "own face, her words; first: the first of them; end: her turn ends. Medians and maxima over the turns "
