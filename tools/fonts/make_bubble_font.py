@@ -1,4 +1,4 @@
-"""Make the speech bubble's font: Noto Sans SC at 20 px, 4 bits a pixel, with ASCII and every character of GB2312
+"""Make the speech bubble's font: Noto Sans SC at 20 px, 2 bits a pixel (4 shades: half the PSRAM of 16, which her face pack needs), with ASCII and every character of GB2312
 (6,763 hanzi, and the punctuation and symbols in common Chinese text).
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\fonts\\make_bubble_font.py [path to NotoSansSC]
@@ -22,6 +22,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FONT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else r"C:\Windows\Fonts\NotoSansSC-VF.ttf")
 SIZE = 20
+BPP = 2
 NAME = f"font_bubble_{SIZE}"
 
 
@@ -39,7 +40,7 @@ def gb2312(rows):
 def convert(name, symbols):
     out = ROOT / "main" / "fonts" / f"{name}.c"
     out.parent.mkdir(parents=True, exist_ok=True)
-    args = ["--font", str(FONT), "--size", str(SIZE), "--bpp", "4", "--format", "lvgl", "--no-compress",
+    args = ["--font", str(FONT), "--size", str(SIZE), "--bpp", str(BPP), "--format", "lvgl", "--no-compress",
             "--symbols", symbols, "--lv-include", "lvgl.h", "--lv-font-name", name, "-o", str(out)]
     args_file = HERE / "args.json"
     args_file.write_text(json.dumps(args, ensure_ascii=False), encoding="utf-8")
