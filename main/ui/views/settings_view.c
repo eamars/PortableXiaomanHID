@@ -111,7 +111,11 @@ static void status_text(char *buf, size_t size, void *ctx) {
     const setting_t *s = ctx;
     char v[VALUE_MAX];
     value_of(s, v, sizeof v);
-    snprintf(buf, size, "%s\n%s", s->label, v[0] ? v : "not set");
+    if (s->label[0]) {
+        snprintf(buf, size, "%s\n%s", s->label, v[0] ? v : "not set");
+    } else {
+        snprintf(buf, size, "%s", v);
+    }
 }
 
 static void typed_here(char *buf, size_t size, void *ctx) {
@@ -149,13 +153,16 @@ static void add_row(settings_page_t *page, const setting_t *s, size_t index) {
             if (c != NULL && c->count > 0) {
                 settings_row_choice(page, s->label, c->options, c->count, choice_get, choice_set, c);
                 if (s->careful) {
-                    settings_row_asks(page, question("%s: %%s?", s->label, index), "Change");
+                    settings_row_asks(page, s->ask ? s->ask : question("%s: %%s?", s->label, index), "Change");
                 }
             }
             break;
         }
         case SETTING_ACTION:
-            if (!strcmp(s->key, "unit.reset")) {
+            if (!strcmp(s->key, "power.reset")) {
+                settings_row_reset(page, s->label, "Reset the Power settings? Charging goes back to its defaults.",
+                                   action_run, (void *) s);
+            } else if (!strcmp(s->key, "unit.reset")) {
                 settings_row_reset(page, s->label, "Reset the settings? Her agent goes on and the screen turns "
                                    "with gravity; her engine and character stay.", action_run, (void *) s);
             } else {

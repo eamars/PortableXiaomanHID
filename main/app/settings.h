@@ -20,7 +20,7 @@ typedef enum {
 typedef struct {
     const char *key;      // "her.agent"
     const char *page;     // "Her"
-    const char *label;    // "Her agent"
+    const char *label;    // "Her agent"; a status may have none, when its value names each line itself
     const char *about;    // one line on what it does
     setting_kind_t kind;
     bool careful;         // asks before it is done or changed
@@ -28,6 +28,7 @@ typedef struct {
     int (*choices)(char *out, size_t size);
     void (*get)(char *out, size_t size);
     bool (*set)(const char *value, char *err, size_t err_size);
+    const char *ask;      // a careful choice's question, %s its new value (otherwise "<label>: <value>?")
 } setting_t;
 
 // Every setting, in page order

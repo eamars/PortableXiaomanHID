@@ -85,7 +85,8 @@ static const char HELP[] =
     "                                code), or face (all closed).\n"
     "                                It changes no setting\n"
     "GET  /settings                  a page of her settings, the same as on the device (ADR-009)\n"
-    "GET  /settings/list             every setting as JSON: key, page, label, about, kind, careful, value, choices\n"
+    "GET  /settings/list             every setting as JSON: key, page, label, about, kind, careful (ask: its\n"
+    "                                question, %s the new value), value, choices\n"
     "POST /settings?key=her.agent    the body is the new value (\"on\", a choice's label, typed text); an action is done\n"
     "GET  /chat                      a page to talk to her (her agent harness)\n"
     "POST /chat                      the body is a message for her, or /status, /compact, /reload\n"
@@ -541,6 +542,10 @@ static esp_err_t settings_list_get(httpd_req_t *req) {
         buf_json_str(&b, s->label, strlen(s->label));
         buf_puts(&b, ",\"about\":");
         buf_json_str(&b, s->about, strlen(s->about));
+        if (s->ask != NULL) {
+            buf_puts(&b, ",\"ask\":");
+            buf_json_str(&b, s->ask, strlen(s->ask));
+        }
         buf_printf(&b, ",\"kind\":\"%s\",\"careful\":%s,\"value\":", KINDS[s->kind], s->careful ? "true" : "false");
         buf_json_str(&b, value, strlen(value));
         buf_puts(&b, ",\"choices\":[");

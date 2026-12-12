@@ -176,12 +176,45 @@ static void version_get(char *out, size_t size) {
 }
 
 // The battery's sentence of the power's description: "Battery 21% (3.66 V), charging"
-static void battery_get(char *out, size_t size) {
-    power_describe(out, size);
-    char *end = strstr(out, ". ");
-    if (end != NULL) {
-        *end = '\0';
+// ------------------------------------------------------------------------------------------------ power
+static void readings_get(char *out, size_t size) { power_readings(out, size); }
+
+static int power_choices_of(power_setting_t which, char *out, size_t size) {
+    const char *const *c = power_choices(which);
+    size_t at = 0;
+    int n = 0;
+    for (; c[n] != NULL && at + strlen(c[n]) + 2 <= size; n++) {
+        at += snprintf(out + at, size - at, "%s", c[n]) + 1;
     }
+    out[at] = '\0';
+    return n;
+}
+
+static bool power_set_label(power_setting_t which, const char *value, char *err, size_t err_size) {
+    const char *const *c = power_choices(which);
+    for (int i = 0; c[i] != NULL; i++) {
+        if (!strcmp(c[i], value)) {
+            return power_set(which, i);
+        }
+    }
+    snprintf(err, err_size, "not one of its choices");
+    return false;
+}
+
+#define POWER_CHOICE(name, which)                                                                                  \
+    static int name##_choices(char *out, size_t size) { return power_choices_of(which, out, size); }              \
+    static void name##_get(char *out, size_t size) { snprintf(out, size, "%s", power_choices(which)[power_get(which)]); } \
+    static bool name##_set(const char *value, char *err, size_t err_size) {                                        \
+        return power_set_label(which, value, err, err_size);                                                       \
+    }
+POWER_CHOICE(usb_limit, POWER_USB_LIMIT)
+POWER_CHOICE(charge_current, POWER_CHARGE_CURRENT)
+POWER_CHOICE(charge_voltage, POWER_CHARGE_VOLTAGE)
+
+static bool power_reset_set(const char *value, char *err, size_t err_size) {
+    (void) value, (void) err, (void) err_size;
+    power_reset();
+    return true;
 }
 
 static void restart_task(void *arg) {
@@ -206,31 +239,43 @@ static bool reset_set(const char *value, char *err, size_t err_size) {
 // ------------------------------------------------------------------------------------------------ the table
 static const setting_t SETTINGS[] = {
     {"her.agent", "Her", "Her agent", "On: she answers what happens to her and the chat. Off: nothing on the unit "
-     "answers them, for another agent to drive her", SETTING_SWITCH, false, NULL, agent_get, agent_set},
+     "answers them, for another agent to drive her", SETTING_SWITCH, false, NULL, agent_get, agent_set, NULL},
     {"her.character", "Her", "Character", "Whose character she runs (her face is uploaded with her)", SETTING_CHOICE,
-     true, character_choices, character_get, character_set},
+     true, character_choices, character_get, character_set, NULL},
     {"her.tz", "Her", "Time zone", "The local time she reads", SETTING_CHOICE, false, zone_choices, zone_get,
-     zone_set},
+     zone_set, NULL},
     {"her.host", "Her", "Engine address", "The computer that runs her engine", SETTING_TEXT, true, NULL, host_get,
-     host_set},
-    {"her.port", "Her", "Engine port", "Its port", SETTING_NUMBER, true, NULL, port_get, port_set},
-    {"her.model", "Her", "Engine model", "The model she runs on", SETTING_TEXT, true, NULL, model_get, model_set},
-    {"wifi.state", "Wi-Fi", "Status", "Its network", SETTING_STATUS, false, NULL, wifi_state_get, NULL},
+     host_set, NULL},
+    {"her.port", "Her", "Engine port", "Its port", SETTING_NUMBER, true, NULL, port_get, port_set, NULL},
+    {"her.model", "Her", "Engine model", "The model she runs on", SETTING_TEXT, true, NULL, model_get, model_set, NULL},
+    {"wifi.state", "Wi-Fi", "Status", "Its network", SETTING_STATUS, false, NULL, wifi_state_get, NULL, NULL},
     {"wifi.name", "Wi-Fi", "Name", "Where a computer or phone on the network reaches it", SETTING_STATUS, false,
-     NULL, wifi_name_get, NULL},
+     NULL, wifi_name_get, NULL, NULL},
     {"wifi.address", "Wi-Fi", "Address", "Its address on the network", SETTING_STATUS, false, NULL, wifi_address_get,
-     NULL},
+     NULL, NULL},
     {"wifi.on", "Wi-Fi", "Wi-Fi", "Off: no agent and no remote control until it is on again (on the device)",
-     SETTING_SWITCH, true, NULL, wifi_on_get, wifi_on_set},
+     SETTING_SWITCH, true, NULL, wifi_on_get, wifi_on_set, NULL},
     {"wifi.forget", "Wi-Fi", "Forget network", "Restarts waiting to be set up again with the QR code",
-     SETTING_ACTION, true, NULL, NULL, forget_set},
+     SETTING_ACTION, true, NULL, NULL, forget_set, NULL},
     {"screen.turn", "Screen", "Turning", "With gravity, it stays upright as she is turned; or fixed one way",
-     SETTING_CHOICE, false, turn_choices, turn_get, turn_set},
-    {"unit.version", "Unit", "Version", "The firmware running", SETTING_STATUS, false, NULL, version_get, NULL},
-    {"unit.battery", "Unit", "Battery", "Its charge, and the charger", SETTING_STATUS, false, NULL, battery_get, NULL},
-    {"unit.restart", "Unit", "Restart", "Starts the unit again", SETTING_ACTION, true, NULL, NULL, restart_set},
+     SETTING_CHOICE, false, turn_choices, turn_get, turn_set, NULL},
+    {"unit.version", "Unit", "Version", "The firmware running", SETTING_STATUS, false, NULL, version_get, NULL, NULL},
+    {"power.readings", "Power", "", "The battery, USB and system supply, and the board's temperature",
+     SETTING_STATUS, false, NULL, readings_get, NULL, NULL},
+    {"power.usb_limit", "Power", "USB current limit", "What it takes from USB, for itself and the charge", SETTING_CHOICE,
+     true, usb_limit_choices, usb_limit_get, usb_limit_set,
+     "USB limit %s? Too low, it may not charge; too high can overload a weak port."},
+    {"power.charge_current", "Power", "Charge current", "The battery's charging current", SETTING_CHOICE, true,
+     charge_current_choices, charge_current_get, charge_current_set,
+     "Charge at %s? More than the cell is made for can damage it."},
+    {"power.charge_voltage", "Power", "Charge voltage", "What the battery is charged to", SETTING_CHOICE, true,
+     charge_voltage_choices, charge_voltage_get, charge_voltage_set,
+     "Charge to %s? Only for a cell made for it: more can damage it."},
+    {"power.reset", "Power", "Reset Power", "Charging back to its defaults: 1000 mA from USB, 500 mA to 4.2 V",
+     SETTING_ACTION, true, NULL, NULL, power_reset_set, NULL},
+    {"unit.restart", "Unit", "Restart", "Starts the unit again", SETTING_ACTION, true, NULL, NULL, restart_set, NULL},
     {"unit.reset", "Unit", "Reset settings", "Her agent on, the screen turning with gravity; her engine and "
-     "character stay", SETTING_ACTION, true, NULL, NULL, reset_set},
+     "character stay", SETTING_ACTION, true, NULL, NULL, reset_set, NULL},
 };
 
 const setting_t *settings_all(size_t *count) {
