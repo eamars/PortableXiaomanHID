@@ -16,6 +16,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_lvgl_port.h"
 #include "lvgl.h"
 #include "face_view.h"
@@ -52,6 +53,7 @@ static const char HELP[] =
     "XiaomanHID remote control\n"
     "GET  /status                    the firmware, Wi-Fi, memory and her state\n"
     "GET  /stats                     what the display did since the previous /stats (refreshes, time, pixels)\n"
+    "GET  /tasks?ms=2000             every task over a window: its share of both cores, priority, core, stack left\n"
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
     "GET  /events?from=N             what happened to her from position N, in words, a line each \"HH:MM:SS what\"\n"
     "                                (header X-Events-Next: where the next read starts): touches, knocks, pickups...\n"
@@ -176,6 +178,51 @@ static esp_err_t stats_get(httpd_req_t *req) {
              (unsigned long) screen, (unsigned long) t.frames, (unsigned long) t.write_avg_us,
              (unsigned long) t.write_max_us, (unsigned long) t.te_wait_avg_us, (unsigned long) t.te_wait_max_us);
     return reply_json(req, buf);
+}
+
+
+// Every task over a window: its share of the two cores, priority, core and the stack it never used. Waits the window
+#define TASKS_MAX 48
+
+static int task_by_handle(const TaskStatus_t *a, int n, TaskHandle_t h) {
+    for (int i = 0; i < n; i++) {
+        if (a[i].xHandle == h) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static esp_err_t tasks_get(httpd_req_t *req) {
+    char value[16];
+    const uint32_t ms = query(req, "ms", value, sizeof(value)) ? LV_CLAMP(100, strtoul(value, NULL, 10), 10000) : 2000;
+    TaskStatus_t *a = heap_caps_malloc(2 * TASKS_MAX * sizeof(TaskStatus_t), HEAPS_CAPS_ALLOC_DEFAULT_FLAGS);
+    buf_t b = {0};
+    if (a == NULL) {
+        return reply(req, "500 Internal Server Error", "text/plain", "no memory\n");
+    }
+    TaskStatus_t *before = a, *after = a + TASKS_MAX;
+    configRUN_TIME_COUNTER_TYPE t0, t1;
+    const int n0 = (int) uxTaskGetSystemState(before, TASKS_MAX, &t0);
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    const int n1 = (int) uxTaskGetSystemState(after, TASKS_MAX, &t1);
+    const double total = (double) (t1 - t0) * portNUM_PROCESSORS;
+    buf_printf(&b, "{\"window_ms\":%lu,\"tasks\":[", (unsigned long) ms);
+    for (int i = 0; i < n1; i++) {
+        const int j = task_by_handle(before, n0, after[i].xHandle);
+        const configRUN_TIME_COUNTER_TYPE run = after[i].ulRunTimeCounter - (j >= 0 ? before[j].ulRunTimeCounter : 0);
+        const BaseType_t pinned = xTaskGetCoreID(after[i].xHandle);
+        const int core = pinned == tskNO_AFFINITY ? -1 : (int) pinned;
+        buf_printf(&b, "%s{\"name\":\"%s\",\"cpu_pct\":%.1f,\"prio\":%u,\"base_prio\":%u,\"core\":%d,"
+                   "\"stack_free\":%lu}", i ? "," : "", after[i].pcTaskName, total > 0 ? run * 100.0 / total : 0.0,
+                   (unsigned) after[i].uxCurrentPriority, (unsigned) after[i].uxBasePriority, core,
+                   (unsigned long) after[i].usStackHighWaterMark);
+    }
+    buf_puts(&b, "]}");
+    free(a);
+    const esp_err_t r = reply_json(req, b.p ? b.p : "{}");
+    buf_free(&b);
+    return r;
 }
 
 
@@ -862,6 +909,7 @@ esp_err_t remote_http_start(void) {
         {.uri = "/", .method = HTTP_GET, .handler = help_get},
         {.uri = "/status", .method = HTTP_GET, .handler = status_get},
         {.uri = "/stats", .method = HTTP_GET, .handler = stats_get},
+        {.uri = "/tasks", .method = HTTP_GET, .handler = tasks_get},
         {.uri = "/log", .method = HTTP_GET, .handler = log_get},
         {.uri = "/events", .method = HTTP_GET, .handler = events_get},
         {.uri = "/her", .method = HTTP_GET, .handler = her_get},
