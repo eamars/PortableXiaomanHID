@@ -52,10 +52,10 @@ static bool agent_set(const char *value, char *err, size_t err_size) {
     return true;
 }
 
-static void host_get(char *out, size_t size) { her_setting("host", out, size); }
-static bool host_set(const char *v, char *err, size_t n) { return her_set_setting("host", v, err, n); }
-static void port_get(char *out, size_t size) { her_setting("port", out, size); }
-static bool port_set(const char *v, char *err, size_t n) { return her_set_setting("port", v, err, n); }
+static void url_get(char *out, size_t size) { her_engine_url(out, size); }
+static bool url_set(const char *v, char *err, size_t n) { return her_set_engine_url(v, err, n); }
+static void key_get(char *out, size_t size) { her_engine_key_state(out, size); }
+static bool key_set(const char *v, char *err, size_t n) { return her_set_engine_key(v, err, n); }
 static void model_get(char *out, size_t size) { her_setting("model", out, size); }
 static bool model_set(const char *v, char *err, size_t n) { return her_set_setting("model", v, err, n); }
 
@@ -248,9 +248,11 @@ static const setting_t SETTINGS[] = {
      true, character_choices, character_get, character_set, NULL},
     {"her.tz", "Her", "Time zone", "The local time she reads", SETTING_CHOICE, false, zone_choices, zone_get,
      zone_set, NULL},
-    {"her.host", "Her", "Engine address", "The computer that runs her engine", SETTING_TEXT, true, NULL, host_get,
-     host_set, NULL},
-    {"her.port", "Her", "Engine port", "Its port", SETTING_NUMBER, true, NULL, port_get, port_set, NULL},
+    {"her.url", "Her", "Engine URL", "Where her engine answers, as Anthropic's Messages API: a computer at home "
+     "(http://192.168.1.10:1919/v1/messages) or a service (https://api.anthropic.com/v1/messages)", SETTING_TEXT, true,
+     NULL, url_get, url_set, NULL},
+    {"her.key", "Her", "Engine key", "Her engine's API key, kept on the unit and never shown; empty clears it",
+     SETTING_SECRET, true, NULL, key_get, key_set, "Change her engine's key?"},
     {"her.model", "Her", "Engine model", "The model she runs on", SETTING_TEXT, true, NULL, model_get, model_set, NULL},
     {"wifi.state", "Wi-Fi", "Status", "Its network", SETTING_STATUS, false, NULL, wifi_state_get, NULL, NULL},
     {"wifi.name", "Wi-Fi", "Name", "Where a computer or phone on the network reaches it", SETTING_STATUS, false,

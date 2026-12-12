@@ -15,6 +15,7 @@ typedef enum {
     SETTING_NUMBER,   // typed digits
     SETTING_ACTION,   // done when set (any value); `careful` ones ask first
     SETTING_STATUS,   // read only
+    SETTING_SECRET,   // typed (in a browser), never shown back: its get says "set" or "not set"
 } setting_kind_t;
 
 typedef struct {

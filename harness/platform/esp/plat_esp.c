@@ -11,6 +11,10 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_littlefs.h"
+#include "esp_tls.h"
+#include "esp_crt_bundle.h"
+#include "mbedtls/x509.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "plat.h"
@@ -20,6 +24,7 @@ void plat_free(void *p) { heap_caps_free(p); }
 
 int64_t plat_ms(void) { return esp_timer_get_time() / 1000; }
 int64_t plat_epoch(void) { return (int64_t)time(NULL); }
+void plat_sleep_ms(int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
 // The calling task's own run time (FreeRTOS run-time statistics, in microseconds)
 int64_t plat_cpu_ms(void) {
@@ -39,24 +44,80 @@ void plat_local_time(int64_t epoch, char *out, size_t n) {
     strftime(out, n, "%Y-%m-%d %H:%M, %A", &tm);
 }
 
-int plat_tcp_connect(const char *host, int port) {
+// A handle is a slot: a plain socket, or TLS over one (esp-tls, the certificate bundle: ADR-011). Her task alone
+// opens connections, one at a time
+#define CONNS 2
+static struct {
+    bool used;
+    int sock;
+    esp_tls_t *tls;
+} conns[CONNS];
+static char tcp_error[96];
+
+const char *plat_tcp_error(void) { return tcp_error; }
+
+int plat_tcp_connect(const char *host, int port, bool tls) {
+    int slot = -1;
+    for (int i = 0; i < CONNS && slot < 0; i++)
+        if (!conns[i].used) slot = i;
+    if (slot < 0) {
+        snprintf(tcp_error, sizeof tcp_error, "too many connections open");
+        return -1;
+    }
+    if (tls) {
+        esp_tls_cfg_t cfg = {.crt_bundle_attach = esp_crt_bundle_attach, .timeout_ms = 20000};
+        esp_tls_t *t = esp_tls_init();
+        if (!t) {
+            snprintf(tcp_error, sizeof tcp_error, "no memory for HTTPS");
+            return -1;
+        }
+        if (esp_tls_conn_new_sync(host, (int)strlen(host), port, &cfg, t) != 1) {
+            esp_tls_error_handle_t e = NULL;
+            int code = 0, flags = 0;
+            if (esp_tls_get_error_handle(t, &e) == ESP_OK && e) esp_tls_get_and_clear_last_error(e, &code, &flags);
+            // esp-tls keeps mbedTLS's error as a positive number
+            const bool cert = flags || code == -MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+            snprintf(tcp_error, sizeof tcp_error, "HTTPS to %s:%d failed: %s", host, port,
+                     cert ? "its certificate is not one the unit trusts" : "no connection, or no handshake");
+            esp_tls_conn_destroy(t);
+            return cert ? -2 : -1;
+        }
+        int fd = -1;
+        esp_tls_get_conn_sockfd(t, &fd);
+        conns[slot].used = true;
+        conns[slot].sock = fd;
+        conns[slot].tls = t;
+        return slot;
+    }
     char ps[16];
     snprintf(ps, sizeof ps, "%d", port);
     struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *res = NULL;
-    if (getaddrinfo(host, ps, &hints, &res) || !res) return -1;
+    if (getaddrinfo(host, ps, &hints, &res) || !res) {
+        snprintf(tcp_error, sizeof tcp_error, "no address for %s", host);
+        return -1;
+    }
     int s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (s >= 0 && connect(s, res->ai_addr, res->ai_addrlen)) {
         close(s);
         s = -1;
     }
     freeaddrinfo(res);
-    return s;
+    if (s < 0) {
+        snprintf(tcp_error, sizeof tcp_error, "no connection to %s:%d", host, port);
+        return -1;
+    }
+    conns[slot].used = true;
+    conns[slot].sock = s;
+    conns[slot].tls = NULL;
+    return slot;
 }
 
 int plat_tcp_send(int h, const void *p, size_t n) {
+    if (h < 0 || h >= CONNS || !conns[h].used) return -1;
     const char *c = p;
     while (n) {
-        int k = send(h, c, n, 0);
+        int k = conns[h].tls ? (int)esp_tls_conn_write(conns[h].tls, c, n) : send(conns[h].sock, c, n, 0);
+        if (conns[h].tls && (k == ESP_TLS_ERR_SSL_WANT_READ || k == ESP_TLS_ERR_SSL_WANT_WRITE)) continue;
         if (k <= 0) return -1;
         c += k;
         n -= (size_t)k;
@@ -65,13 +126,19 @@ int plat_tcp_send(int h, const void *p, size_t n) {
 }
 
 int plat_tcp_recv(int h, void *p, size_t n, int timeout_ms) {
+    if (h < 0 || h >= CONNS || !conns[h].used) return -1;
     struct timeval tv = {.tv_sec = timeout_ms / 1000, .tv_usec = (timeout_ms % 1000) * 1000};
-    setsockopt(h, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    int k = recv(h, p, n, 0);
+    setsockopt(conns[h].sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    int k = conns[h].tls ? (int)esp_tls_conn_read(conns[h].tls, p, n) : recv(conns[h].sock, p, n, 0);
     return k < 0 ? -1 : k;
 }
 
-void plat_tcp_close(int h) { close(h); }
+void plat_tcp_close(int h) {
+    if (h < 0 || h >= CONNS || !conns[h].used) return;
+    if (conns[h].tls) esp_tls_conn_destroy(conns[h].tls);
+    else close(conns[h].sock);
+    conns[h].used = false;
+}
 
 // Her storage (the `harness` partition, the only volume), less room for the files beside her data and for LittleFS
 // to write a changed block anew before freeing the old
@@ -85,7 +152,15 @@ size_t plat_volume_bytes(const char *path) {
 bool plat_mkdir(const char *path) { return mkdir(path, 0777) == 0 || errno == EEXIST; }
 bool plat_remove_file(const char *path) { return unlink(path) == 0; }
 bool plat_remove_dir(const char *path) { return rmdir(path) == 0; }
-bool plat_rename(const char *from, const char *to) { return rename(from, to) == 0; }   // LittleFS replaces `to`
+// LittleFS replaces `to` in one step, but not while another task has it open (EBUSY): a reader (her settings read
+// at a reload, the remote control's /file) holds it for milliseconds, so the change waits for it, up to 2 s
+bool plat_rename(const char *from, const char *to) {
+    for (int waited = 0;; waited += 10) {
+        if (rename(from, to) == 0) return true;
+        if (errno != EBUSY || waited >= 2000) return false;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
 
 static portMUX_TYPE writes_lock = portMUX_INITIALIZER_UNLOCKED;
 static int writes;          // changes in progress
@@ -100,6 +175,16 @@ void plat_writing(bool on) {
         if (go) return;
         vTaskDelay(portMAX_DELAY);
     }
+}
+
+// Her engine's key, in NVS (namespace "her", key "api_key"): never in her storage, which the remote control reads
+bool plat_secret(const char *name, char *out, size_t n) {
+    nvs_handle_t nv;
+    if (nvs_open("her", NVS_READONLY, &nv) != ESP_OK) return false;
+    size_t len = n;
+    const bool ok = nvs_get_str(nv, name, out, &len) == ESP_OK && out[0];
+    nvs_close(nv);
+    return ok;
 }
 
 bool plat_writes_stop(int wait_ms) {

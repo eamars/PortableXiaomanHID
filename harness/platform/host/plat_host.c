@@ -14,6 +14,7 @@ void plat_free(void *p) { free(p); }
 
 int64_t plat_ms(void) { return (int64_t)GetTickCount64(); }
 int64_t plat_epoch(void) { return (int64_t)time(NULL); }
+void plat_sleep_ms(int ms) { Sleep((DWORD)ms); }
 
 int64_t plat_cpu_ms(void) {
     FILETIME c, e, k, u;
@@ -32,7 +33,16 @@ void plat_local_time(int64_t epoch, char *out, size_t n) {
 
 static bool wsa_up;
 
-int plat_tcp_connect(const char *host, int port) {
+static char tcp_error[96];
+const char *plat_tcp_error(void) { return tcp_error; }
+
+// The computer's harness reaches the local engine: plain HTTP only
+int plat_tcp_connect(const char *host, int port, bool tls) {
+    if (tls) {
+        snprintf(tcp_error, sizeof tcp_error, "HTTPS is on the unit only, not in the computer's harness");
+        return -1;
+    }
+    snprintf(tcp_error, sizeof tcp_error, "no connection to %s:%d", host, port);
     if (!wsa_up) {
         WSADATA w;
         if (WSAStartup(MAKEWORD(2, 2), &w)) return -1;
@@ -91,6 +101,8 @@ bool plat_rename(const char *from, const char *to) { return MoveFileExA(from, to
 // The computer's harness is stopped by its own user: nothing to wait for
 void plat_writing(bool on) { (void)on; }
 bool plat_writes_stop(int wait_ms) { (void)wait_ms; return true; }
+// The computer's harness reads her key from her settings file
+bool plat_secret(const char *name, char *out, size_t n) { (void)name; (void)out; (void)n; return false; }
 
 bool plat_is_dir(const char *path) {
     DWORD a = GetFileAttributesA(path);

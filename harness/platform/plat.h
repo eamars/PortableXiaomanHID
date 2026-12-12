@@ -11,12 +11,15 @@ void plat_free(void *p);
 int64_t plat_ms(void);        // monotonic milliseconds
 int64_t plat_epoch(void);     // seconds since 1970
 int64_t plat_cpu_ms(void);    // CPU time this process has used
+void plat_sleep_ms(int ms);
 // Local wall-clock time, e.g. "2026-12-10 19:40, Thursday".
 void plat_local_time(int64_t epoch, char *out, size_t n);
 
-// TCP. connect returns a handle >= 0 or -1. send sends all or returns -1.
+// TCP, or TLS over it (HTTPS: the server's certificate checked against the platform's trusted roots). connect
+// returns a handle >= 0, or -1 with why in plat_tcp_error (-2: trying again won't help, as an untrusted certificate). send sends all or returns -1.
 // recv returns bytes read, 0 at the end of the stream, -1 on error or timeout.
-int plat_tcp_connect(const char *host, int port);
+int plat_tcp_connect(const char *host, int port, bool tls);
+const char *plat_tcp_error(void);   // why the last connect failed, in words
 int plat_tcp_send(int h, const void *p, size_t n);
 int plat_tcp_recv(int h, void *p, size_t n, int timeout_ms);
 void plat_tcp_close(int h);
@@ -39,6 +42,8 @@ int plat_list_dir(const char *path, plat_dirent_t *out, int max);
 // Her storage being changed: on before a change, off after. A restart or power off waits for the changes in progress
 // (plat_writes_stop), so none is cut part way by a button (ADR-010)
 void plat_writing(bool on);
+// A secret the platform keeps apart from the files (her engine's key on the unit, ADR-011); false if it has none
+bool plat_secret(const char *name, char *out, size_t n);
 // Waits for the changes in progress, at most wait_ms, and holds any new one from then on: the unit is going down.
 // False if one was still going at the end of the wait
 bool plat_writes_stop(int wait_ms);

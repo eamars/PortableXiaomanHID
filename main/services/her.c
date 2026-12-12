@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <dirent.h>
+#include <errno.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -455,14 +456,13 @@ static void put_value(buf_t *b, const jv_t *v) {
 }
 
 
-bool her_set_setting(const char *key, const char *value, char *err, size_t err_size) {
-    const bool number = !strcmp(key, "port");
-    char *end = NULL;
-    const double num = number ? strtod(value, &end) : 0;
-    if (number && (end == value || *end != '\0' || num < 1 || num > 65535)) {
-        snprintf(err, err_size, "the port is a number from 1 to 65535");
-        return false;
-    }
+// Writes some of her settings (each value already JSON: "\"text\"", "8080", "true"), keeping the rest, and reloads her
+typedef struct {
+    const char *key;
+    const char *json;
+} setting_kv_t;
+
+static bool write_settings(const setting_kv_t *kv, int kv_n, char *err, size_t err_size) {
     enum { TEXT_BYTES = 2048 };
     char *text = malloc(TEXT_BYTES);   // off the stack: it is called from the settings' task (settings.c)
     if (text == NULL) {
@@ -486,7 +486,11 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
     buf_puts(&b, "{\n");
     bool first = true;
     for (const jv_t *m = s ? s->kid : NULL; m != NULL; m = m->next) {
-        if (strcmp(m->key, key) != 0) {
+        bool replaced = false;
+        for (int i = 0; i < kv_n; i++) {
+            replaced = replaced || !strcmp(m->key, kv[i].key);
+        }
+        if (!replaced) {
             buf_printf(&b, "%s  ", first ? "" : ",\n");
             buf_json_str(&b, m->key, strlen(m->key));
             buf_puts(&b, ": ");
@@ -494,13 +498,11 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
             first = false;
         }
     }
-    buf_printf(&b, "%s  ", first ? "" : ",\n");
-    buf_json_str(&b, key, strlen(key));
-    buf_puts(&b, ": ");
-    if (number) {
-        buf_printf(&b, "%.15g", num);
-    } else {
-        buf_json_str(&b, value, strlen(value));
+    for (int i = 0; i < kv_n; i++) {
+        buf_printf(&b, "%s  ", first ? "" : ",\n");
+        buf_json_str(&b, kv[i].key, strlen(kv[i].key));
+        buf_printf(&b, ": %s", kv[i].json);
+        first = false;
     }
     buf_puts(&b, "\n}\n");
     jarena_free(&a);
@@ -515,7 +517,7 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
         ok = fclose(f) == 0 && ok;
     }
     if (ok) {
-        ok = rename(SETTINGS_NEW, SETTINGS) == 0;    // LittleFS replaces it in one step
+        ok = plat_rename(SETTINGS_NEW, SETTINGS);    // replaced in one step, once nobody is reading it
     }
     plat_writing(false);
     if (ok) {
@@ -523,9 +525,141 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
     }
     buf_free(&b);
     if (!ok) {
-        snprintf(err, err_size, "could not write her settings");
+        snprintf(err, err_size, "could not write her settings (%s)", strerror(errno));
         return false;
     }
+    her_send("/reload");
+    return true;
+}
+
+
+bool her_set_setting(const char *key, const char *value, char *err, size_t err_size) {
+    const bool number = !strcmp(key, "port");
+    char *end = NULL;
+    const double num = number ? strtod(value, &end) : 0;
+    if (number && (end == value || *end != '\0' || num < 1 || num > 65535)) {
+        snprintf(err, err_size, "the port is a number from 1 to 65535");
+        return false;
+    }
+    buf_t v = {0};
+    if (number) {
+        buf_printf(&v, "%.15g", num);
+    } else {
+        buf_json_str(&v, value, strlen(value));
+    }
+    const setting_kv_t kv = {key, v.p ? v.p : "\"\""};
+    const bool ok = !v.oom && write_settings(&kv, 1, err, err_size);
+    buf_free(&v);
+    return ok;
+}
+
+
+void her_engine_url(char *out, size_t size) {
+    char host[96], port[8], path[64], tls[8];
+    her_setting("host", host, sizeof host);
+    her_setting("port", port, sizeof port);
+    her_setting("path", path, sizeof path);
+    her_setting("tls", tls, sizeof tls);
+    const bool https = !strcmp(tls, "true");
+    const int p = atoi(port);
+    if (!host[0]) {
+        out[0] = '\0';
+        return;
+    }
+    char at_port[12] = "";
+    if (p && p != (https ? 443 : 80)) {
+        snprintf(at_port, sizeof at_port, ":%d", p);
+    }
+    snprintf(out, size, "%s://%s%s%s", https ? "https" : "http", host, at_port, path[0] ? path : "/v1/messages");
+}
+
+
+bool her_set_engine_url(const char *url, char *err, size_t err_size) {
+    const bool https = !strncmp(url, "https://", 8);
+    if (!https && strncmp(url, "http://", 7) != 0) {
+        snprintf(err, err_size, "a URL starting http:// or https://, such as https://api.anthropic.com/v1/messages");
+        return false;
+    }
+    const char *host = url + (https ? 8 : 7);
+    const size_t host_len = strcspn(host, ":/");
+    const char *after = host + host_len;
+    int port = https ? 443 : 80;
+    if (*after == ':') {
+        char *end = NULL;
+        const long p = strtol(after + 1, &end, 10);
+        if (end == after + 1 || p < 1 || p > 65535 || (*end && *end != '/')) {
+            snprintf(err, err_size, "its port is a number from 1 to 65535");
+            return false;
+        }
+        port = (int) p;
+        after = end;
+    }
+    const char *path = *after == '/' ? after : "/v1/messages";
+    if (host_len == 0 || host_len >= 96 || strlen(path) >= 64) {
+        snprintf(err, err_size, "a host of up to 95 letters and a path of up to 63");
+        return false;
+    }
+    for (size_t i = 0; i < host_len; i++) {
+        const char c = host[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.')) {
+            snprintf(err, err_size, "its host is a name or an address (letters, digits, '-' and '.')");
+            return false;
+        }
+    }
+    char host_json[110], port_json[8];
+    buf_t h = {0}, pa = {0};
+    char host_text[96];
+    snprintf(host_text, sizeof host_text, "%.*s", (int) host_len, host);
+    buf_json_str(&h, host_text, strlen(host_text));
+    buf_json_str(&pa, path, strlen(path));
+    snprintf(host_json, sizeof host_json, "%s", h.p ? h.p : "\"\"");
+    snprintf(port_json, sizeof port_json, "%d", port);
+    const setting_kv_t kv[] = {
+        {"host", host_json}, {"port", port_json}, {"path", pa.p ? pa.p : "\"/v1/messages\""}, {"tls", https ? "true" : "false"},
+    };
+    const bool ok = !h.oom && !pa.oom && write_settings(kv, 4, err, err_size);
+    buf_free(&h);
+    buf_free(&pa);
+    return ok;
+}
+
+
+// Her engine's key, in NVS apart from her storage (ADR-011): read by her harness (plat_secret), never shown
+void her_engine_key_state(char *out, size_t size) {
+    nvs_handle_t nv;
+    size_t len = 0;
+    if (nvs_open("her", NVS_READONLY, &nv) == ESP_OK) {
+        if (nvs_get_str(nv, "api_key", NULL, &len) != ESP_OK) {
+            len = 0;
+        }
+        nvs_close(nv);
+    }
+    snprintf(out, size, "%s", len > 1 ? "set" : "not set");
+}
+
+
+bool her_set_engine_key(const char *key, char *err, size_t err_size) {
+    if (strlen(key) >= 160) {
+        snprintf(err, err_size, "a key of up to 159 characters");
+        return false;
+    }
+    nvs_handle_t nv;
+    esp_err_t e = nvs_open("her", NVS_READWRITE, &nv);
+    if (e == ESP_OK) {
+        e = key[0] ? nvs_set_str(nv, "api_key", key) : nvs_erase_key(nv, "api_key");
+        if (e == ESP_ERR_NVS_NOT_FOUND) {
+            e = ESP_OK;     // cleared already
+        }
+        if (e == ESP_OK) {
+            e = nvs_commit(nv);
+        }
+        nvs_close(nv);
+    }
+    if (e != ESP_OK) {
+        snprintf(err, err_size, "could not keep it: %s", esp_err_to_name(e));
+        return false;
+    }
+    ESP_LOGI(TAG, "Her engine's key %s", key[0] ? "set" : "cleared");
     her_send("/reload");
     return true;
 }

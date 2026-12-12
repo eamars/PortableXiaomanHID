@@ -76,6 +76,7 @@ typedef struct {
     char host[96];
     int port;
     char path[64];
+    bool tls;             // HTTPS
     char api_key[160];    // empty for the local engine
     char model[96];
     int max_tokens;
@@ -126,6 +127,7 @@ typedef struct {
     const char *expressions[32], *looks[12];
     int n_expressions, n_looks;
     bool silent;          // she chose to let this turn pass without a word (stay_silent)
+    char declined[48];    // her engine declined her last request (its category): she is told at her next turn
 } agent_t;
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);
 bool agent_turn(agent_t *ag, const char *user_text);

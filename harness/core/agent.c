@@ -25,6 +25,11 @@ typedef struct {
     block_t b[MAX_BLOCKS];
     int nb;
     char stop[32];
+    char category[32];      // a refusal's stop_details.category
+    int status;             // the HTTP status (0: no answer)
+    char etype[40];         // an error's type ("rate_limit_error")
+    int retry_after_s;
+    bool broke;             // no answer, or it broke off: worth trying again
     long in, cw, cr, out;
     bool have_delta_usage;
     int64_t t0, ttft_ms, total_ms, cpu_ms;
@@ -156,11 +161,44 @@ static void event(agent_t *ag, reply_t *r, const char *data, size_t n) {
         }
     } else if (!strcmp(type, "message_delta")) {
         snprintf(r->stop, sizeof r->stop, "%s", jstr(jget(jget(e, "delta"), "stop_reason"), ""));
+        snprintf(r->category, sizeof r->category, "%s", jstr(jget(jget(jget(e, "delta"), "stop_details"), "category"), ""));
         usage(r, jget(e, "usage"));
     } else if (!strcmp(type, "error")) {
         snprintf(r->err, sizeof r->err, "the engine: %s", jstr(jget(jget(e, "error"), "message"), data));
     }
     jarena_free(&a);
+}
+
+// An engine's refusal in words (ADR-011): what it means for her and what to do, then the engine's own message
+static void engine_error(reply_t *r, int status, const char *body) {
+    jarena_t a = {0};
+    const jv_t *e = jget(json_parse(&a, body, strlen(body)), "error");
+    snprintf(r->etype, sizeof r->etype, "%s", jstr(jget(e, "type"), ""));
+    const char *msg = jstr(jget(e, "message"), body);
+    const char *words = status == 401 ? "her engine refused her key: set it on her Her page (Engine key)"
+                      : status == 402 ? "her engine's account has no credit"
+                      : status == 403 ? "her engine's key may not use this"
+                      : status == 404 ? "her engine has no such model, or its URL is wrong"
+                      : status == 413 || strstr(msg, "too long") ? "her conversation is too long for her engine"
+                      : status == 429 ? "her engine is busy (too many requests)"
+                      : status == 529 ? "her engine is overloaded"
+                      : status >= 500 ? "her engine had a problem of its own"
+                      : status == 400 ? "her engine did not take the request"
+                      : status < 0 ? "her engine's answer was not HTTP"
+                      : "her engine refused";
+    snprintf(r->err, sizeof r->err, "%s (HTTP %d): %.250s", words, status, msg);
+    r->broke = status == 429 || status == 500 || status == 504 || status == 529 || status < 0;
+    jarena_free(&a);
+}
+
+// A refusal's category in words
+static const char *declined_why(const char *category) {
+    return !strcmp(category, "reasoning_extraction") ? "it asked for her hidden reasoning"
+         : !strcmp(category, "cyber") ? "cybersecurity"
+         : !strcmp(category, "bio") ? "biology"
+         : !strcmp(category, "frontier_llm") ? "building AI models"
+         : !strcmp(category, "general_harms") ? "harm"
+         : category[0] ? category : "no reason given";
 }
 
 // Sends prefix + transcript + pending, and reads the reply's events.
@@ -174,17 +212,28 @@ static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
     char headers[300];
     snprintf(headers, sizeof headers, "anthropic-version: 2023-06-01\r\n%s%s%s", ag->set.api_key[0] ? "x-api-key: " : "",
              ag->set.api_key, ag->set.api_key[0] ? "\r\n" : "");
+    // HTTPS checks her engine's certificate against the date: before the clock is set (1970 at start) it would fail
+    if (ag->set.tls && plat_epoch() < 1700000000) {
+        note(ag, "waiting for the time before reaching her engine (HTTPS needs it)");
+        for (int i = 0; i < 60 && plat_epoch() < 1700000000; i++) plat_sleep_ms(1000);
+        if (plat_epoch() < 1700000000) {
+            snprintf(r->err, sizeof r->err, "the time is not set (no time server answered), so HTTPS can't check her "
+                     "engine's certificate");
+            return false;
+        }
+    }
     int64_t cpu0 = plat_cpu_ms();
     r->t0 = plat_ms();
     http_t h;
-    if (!http_open(&h, ag->set.host, ag->set.port, ag->set.path, headers, r->req_bytes)) {
-        snprintf(r->err, sizeof r->err, "can't reach %s:%d", ag->set.host, ag->set.port);
+    if (!http_open(&h, ag->set.host, ag->set.port, ag->set.tls, ag->set.path, headers, r->req_bytes)) {
+        snprintf(r->err, sizeof r->err, "can't reach her engine: %s", plat_tcp_error());
+        r->broke = h.sock != -2;
         return false;
     }
     bool ok = http_send(&h, prefix->p, prefix->n);
     FILE *f = fsize > 0 ? fopen(path, "rb") : NULL;
     if (f) {
-        char chunk[8192];
+        char chunk[4096];
         size_t k;
         while (ok && (k = fread(chunk, 1, sizeof chunk, f)) > 0) ok = http_send(&h, chunk, k);
         fclose(f);
@@ -192,14 +241,17 @@ static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
     ok = ok && http_send(&h, ag->pending.p ? ag->pending.p : "", ag->pending.n) && http_send(&h, "]}", 2);
     if (!ok) {
         snprintf(r->err, sizeof r->err, "the request broke off while sending");
+        r->broke = true;
         http_close(&h);
         return false;
     }
     int status = http_response(&h);
     buf_t line = {0}, data = {0};
+    r->status = status > 0 ? status : 0;
+    r->retry_after_s = h.retry_after_s;
     if (status != 200) {
         http_body(&h, &data, 2000);
-        snprintf(r->err, sizeof r->err, "HTTP %d: %.300s", status, data.p ? data.p : "");
+        engine_error(r, status, data.p ? data.p : "");
     } else {
         while (http_line(&h, &line) && !r->err[0]) {
             if (!line.n) {
@@ -212,7 +264,10 @@ static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
             }
         }
         if (data.n && !r->err[0]) event(ag, r, data.p, data.n);
-        if (!r->err[0] && !r->stop[0]) snprintf(r->err, sizeof r->err, "the reply ended before it finished%s", h.failed ? " (timeout or network)" : "");
+        if (!r->err[0] && !r->stop[0]) {
+            snprintf(r->err, sizeof r->err, "the reply ended before it finished%s", h.failed ? " (timeout or network)" : "");
+            r->broke = true;
+        }
         if (line.oom || data.oom) snprintf(r->err, sizeof r->err, "out of memory reading the reply");
     }
     buf_free(&line);
@@ -335,6 +390,9 @@ static bool has_tool(const reply_t *r) {
     return false;
 }
 
+// A transcript that ends in her tool call gets results that say why they did not run
+static void results_instead(agent_t *ag, const char *why);
+
 // ------------------------------------------------------------ turns
 static buf_t prefix;
 
@@ -356,6 +414,10 @@ static void context_message(agent_t *ag) {
         buf_puts(&c, "[device] ");
     }
     buf_printf(&c, "The time: %s.", when);
+    if (ag->declined[0]) {   // told without its words (ADR-011)
+        buf_printf(&c, " Your engine declined your last request (%s): it is not in this conversation.", ag->declined);
+        ag->declined[0] = 0;
+    }
     buf_t mood = {0};
     mood_paragraph(plat_epoch(), &mood);
     if (mood.n) {
@@ -395,8 +457,22 @@ bool agent_turn(agent_t *ag, const char *text) {
         buf_t msg = {0};
         char err[200] = "";
         bool ok = request(ag, &prefix, &r);
+        // No answer, or one that passes (busy, overloaded, its own problem): her message waits and goes again
+        for (int tries = 0; !ok && r.broke && tries < 3; tries++) {
+            int wait = r.retry_after_s > 0 ? r.retry_after_s : tries == 0 ? 5 : tries == 1 ? 15 : 45;
+            if (wait > 120) wait = 120;
+            note(ag, "%s; trying again in %d s", r.err, wait);
+            reply_free(&r);
+            plat_sleep_ms(wait * 1000);
+            ok = request(ag, &prefix, &r);
+        }
         stats(ag, step ? "tool_step" : "turn", &r);
-        if (ok && !strcmp(r.stop, "refusal")) ok = false, snprintf(r.err, sizeof r.err, "she declined (refusal)");
+        bool declined = false;
+        if (ok && !strcmp(r.stop, "refusal")) {
+            ok = false, declined = true;
+            snprintf(r.err, sizeof r.err, "her engine declined it (%s); it is not kept in her conversation",
+                     declined_why(r.category));
+        }
         if (ok && !assistant_json(&r, &msg, err, sizeof err)) ok = false, snprintf(r.err, sizeof r.err, "%s", err);
         if (ok && !commit(ag, &msg)) ok = false, snprintf(r.err, sizeof r.err, "storage is full or can't be written");
         buf_free(&msg);
@@ -405,6 +481,11 @@ bool agent_turn(agent_t *ag, const char *text) {
             if (step == 0) {  // her message wasn't answered: take it back, keep what was there before
                 ag->pending.n = keep;
                 if (ag->pending.p) ag->pending.p[keep] = 0;
+            }
+            if (declined) {   // what was declined is not sent again: her tools' waiting results go as errors instead
+                buf_reset(&ag->pending);
+                results_instead(ag, "Declined by your engine's safety check: this result was not sent.");
+                snprintf(ag->declined, sizeof ag->declined, "%s", declined_why(r.category));
             }
             reply_free(&r);
             return false;
@@ -539,7 +620,7 @@ static void keep_line(void *ctx, const char *s, size_t n, int no) {
     buf_put(last, s, n);
 }
 
-static void repair(agent_t *ag) {
+static void results_instead(agent_t *ag, const char *why) {
     char rel[40];
     conv_rel(ag->conv, rel, sizeof rel);
     buf_t tail = {0};
@@ -562,7 +643,9 @@ static void repair(agent_t *ag) {
             const char *id = jstr(jget(b, "id"), "");
             buf_puts(&ag->pending, "{\"type\":\"tool_result\",\"tool_use_id\":");
             buf_json_str(&ag->pending, id, strlen(id));
-            buf_puts(&ag->pending, ",\"content\":\"Not run: the device restarted before it ran.\",\"is_error\":true}");
+            buf_puts(&ag->pending, ",\"content\":");
+            buf_json_str(&ag->pending, why, strlen(why));
+            buf_puts(&ag->pending, ",\"is_error\":true}");
         }
         if (any) buf_puts(&ag->pending, "]}\n");
     }
@@ -621,7 +704,7 @@ bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx
         snprintf(err, errn, "out of memory for the request's fixed front");
         return false;
     }
-    repair(ag);
+    results_instead(ag, "Not run: the device restarted before it ran.");
     note(ag, "%s on %s at %s:%d; conversation %d, %ld tokens; storage %zu of %zu KB", ag->set.name, ag->set.model,
          ag->set.host, ag->set.port, ag->conv, ag->tokens, hx_store.used / 1024, hx_store.cap / 1024);
     return true;

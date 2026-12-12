@@ -42,7 +42,9 @@ function control(s) {
     sel.onchange = () => change(s, sel.value); return sel;
   }
   const f = document.createElement('form'), i = document.createElement('input'), b = document.createElement('button');
-  i.value = s.value; i.inputMode = s.kind === 'number' ? 'numeric' : 'text'; b.textContent = 'Set';
+  if (s.kind === 'secret') { i.type = 'password'; i.placeholder = s.value; i.autocomplete = 'off'; }   // never shown back
+  else { i.value = s.value; i.inputMode = s.kind === 'number' ? 'numeric' : 'text'; }
+  b.textContent = 'Set';
   f.append(i, ' ', b); f.onsubmit = e => { e.preventDefault(); change(s, i.value.trim()); }; return f;
 }
 async function load() {

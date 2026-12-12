@@ -792,7 +792,7 @@ static esp_err_t settings_page_get(httpd_req_t *req) {
 
 
 static esp_err_t settings_list_get(httpd_req_t *req) {
-    static const char *const KINDS[] = {"switch", "choice", "text", "number", "action", "status"};
+    static const char *const KINDS[] = {"switch", "choice", "text", "number", "action", "status", "secret"};
     size_t n;
     const setting_t *all = settings_all(&n);
     buf_t b = {0};
@@ -1039,7 +1039,7 @@ static esp_err_t file_put(httpd_req_t *req) {
     fclose(f);
     if (ret == ESP_OK) {
         plat_writing(true);     // a restart waits for it (ADR-010); LittleFS replaces the file in one step
-        ret = rename(tmp, path) == 0 ? ESP_OK : ESP_FAIL;
+        ret = plat_rename(tmp, path) ? ESP_OK : ESP_FAIL;
         plat_writing(false);
     }
     if (ret != ESP_OK) {

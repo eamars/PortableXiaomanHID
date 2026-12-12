@@ -36,6 +36,13 @@ bool her_on(void);
 void her_setting(const char *key, char *out, size_t size);
 // Change one (a number for "port"), keeping the rest of the file, and reload her. False, with why in err, if not
 bool her_set_setting(const char *key, const char *value, char *err, size_t err_size);
+// Her engine as one URL ("https://api.anthropic.com/v1/messages"), from and into her settings' host, port, path and
+// tls (ADR-011); "" if none
+void her_engine_url(char *out, size_t size);
+bool her_set_engine_url(const char *url, char *err, size_t err_size);
+// Her engine's key, kept in NVS, never in her storage nor shown: "set" or "not set"; an empty key clears it
+void her_engine_key_state(char *out, size_t size);
+bool her_set_engine_key(const char *key, char *err, size_t err_size);
 // The characters on her storage by name ("Claude-chan", from her file's "You are Claude-chan: ..."), each followed by
 // a NUL, the list ending with ""; returns how many
 int her_characters(char *out, size_t size);
