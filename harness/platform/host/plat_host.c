@@ -87,7 +87,10 @@ size_t plat_volume_bytes(const char *path) {
 bool plat_mkdir(const char *path) { return CreateDirectoryA(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS; }
 bool plat_remove_file(const char *path) { return DeleteFileA(path) != 0; }
 bool plat_remove_dir(const char *path) { return RemoveDirectoryA(path) != 0; }
-bool plat_rename(const char *from, const char *to) { return MoveFileExA(from, to, 0) != 0; }
+bool plat_rename(const char *from, const char *to) { return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0; }
+// The computer's harness is stopped by its own user: nothing to wait for
+void plat_writing(bool on) { (void)on; }
+bool plat_writes_stop(int wait_ms) { (void)wait_ms; return true; }
 
 bool plat_is_dir(const char *path) {
     DWORD a = GetFileAttributesA(path);

@@ -20,6 +20,10 @@ bool her_send(const char *text);
 // the bytes written. Positions count from her start; a position from before a restart reads from the oldest kept
 size_t her_chat_read(size_t from, char *buf, size_t size, size_t *next);
 
+// Waits for the changes to her storage in progress, at most 2 s, and holds new ones: before the unit goes down. Every
+// restart does it by itself (a shutdown handler); power off calls it (ADR-010)
+void her_storage_stop(void);
+
 // Whether she is working on a message
 bool her_busy(void);
 

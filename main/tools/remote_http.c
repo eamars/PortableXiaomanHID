@@ -31,6 +31,7 @@
 #include "screen.h"
 #include "display_flush.h"
 #include "her.h"
+#include "plat.h"
 #include "face_pack.h"
 #include "events.h"
 #include "body.h"
@@ -937,8 +938,9 @@ static esp_err_t file_put(httpd_req_t *req) {
     esp_err_t ret = receive(req, file_sink, f);
     fclose(f);
     if (ret == ESP_OK) {
-        remove(path);
+        plat_writing(true);     // a restart waits for it (ADR-010); LittleFS replaces the file in one step
         ret = rename(tmp, path) == 0 ? ESP_OK : ESP_FAIL;
+        plat_writing(false);
     }
     if (ret != ESP_OK) {
         remove(tmp);

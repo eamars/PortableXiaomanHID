@@ -25,9 +25,14 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hx.h"
+#include "plat.h"
+#include "esp_system.h"
+#include "esp_attr.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #include "wifi.h"
 
+#define STOP_WAIT_MS 2000   // the most a restart or power off waits for her storage (ADR-010)
 #define TAG "Her"
 
 #define SETTINGS HER_ROOT "/settings.json"
@@ -119,6 +124,37 @@ size_t her_chat_read(size_t from, char *buf, size_t size, size_t *next) {
     xSemaphoreGive(chat_lock);
     return n;
 }
+
+// How the last restart's wait went, told at the next start (the log does not survive a restart)
+#define STOP_SEEN 0x5704
+static RTC_NOINIT_ATTR struct {
+    uint16_t seen;
+    uint16_t writing;   // changes still in progress at the end of the wait
+    int32_t ms;
+} last_stop;
+
+
+void her_storage_stop(void) {
+    const int64_t start = esp_timer_get_time();
+    const bool quiet = plat_writes_stop(STOP_WAIT_MS);
+    last_stop.ms = (int32_t) ((esp_timer_get_time() - start) / 1000);
+    last_stop.writing = !quiet;
+    last_stop.seen = STOP_SEEN;
+}
+
+
+static void tell_last_stop(void) {
+    if (last_stop.seen == STOP_SEEN && esp_reset_reason() == ESP_RST_SW) {
+        if (last_stop.writing) {
+            ESP_LOGW(TAG, "The last restart waited %d ms for her storage, and went on with a write unfinished",
+                     (int) last_stop.ms);
+        } else {
+            ESP_LOGI(TAG, "The last restart waited %d ms for her storage", (int) last_stop.ms);
+        }
+    }
+    last_stop.seen = 0;
+}
+
 
 bool her_busy(void) {
     return busy;
@@ -455,15 +491,16 @@ bool her_set_setting(const char *key, const char *value, char *err, size_t err_s
     // Written whole beside it, then put in its place: a restart or power cut part way leaves the old file or the new
     // one, never an empty one (opening it to write empties it, and a crash there once lost her engine's settings)
     bool ok = !b.oom;
+    plat_writing(true);
     FILE *f = ok ? fopen(SETTINGS_NEW, "wb") : NULL;
     ok = f != NULL && fwrite(b.p, 1, b.n, f) == b.n;
     if (f != NULL) {
         ok = fclose(f) == 0 && ok;
     }
     if (ok) {
-        remove(SETTINGS);
-        ok = rename(SETTINGS_NEW, SETTINGS) == 0;
+        ok = rename(SETTINGS_NEW, SETTINGS) == 0;    // LittleFS replaces it in one step
     }
+    plat_writing(false);
     if (ok) {
         know_text(b.p, b.n);
     }
@@ -809,6 +846,10 @@ void her_start(void) {
         chat_line("[harness] Her storage can't be mounted: %s", esp_err_to_name(ret));
         inbox = NULL;
         return;
+    }
+    tell_last_stop();
+    if (esp_register_shutdown_handler(her_storage_stop) != ESP_OK) {    // every restart waits for her storage
+        ESP_LOGE(TAG, "A restart won't wait for her storage: no room for its shutdown handler");
     }
     write_builtin_characters();
     // Stopped between removing her settings and putting the new ones in their place: the new ones are whole

@@ -27,6 +27,7 @@ static bool ready;
 static volatile int level = -1;
 static volatile bool off_asked;
 static void (*long_press_cb)(void);
+static void (*before_off_cb)(void);
 
 #define POLL_MS 100            // the interrupt line, read: a missed edge cannot leave the button dead
 #define LEVEL_EVERY_MS 2000   // the readings, kept for whoever shows them (as the Open Weapon Mount Computer reads them)
@@ -169,6 +170,10 @@ static void power_task(void *arg) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
         if (off_asked) {
+            if (before_off_cb != NULL) {
+                before_off_cb();
+                before_off_cb = NULL;
+            }
             xSemaphoreTake(lock, portMAX_DELAY);
             ESP_LOGW(TAG, "Powering off");
             pmu.disableBATFET();
@@ -209,6 +214,10 @@ int power_level(void) {
 
 void power_on_long_press(void (*cb)(void)) {
     long_press_cb = cb;
+}
+
+void power_before_off(void (*cb)(void)) {
+    before_off_cb = cb;
 }
 
 void power_off(void) {

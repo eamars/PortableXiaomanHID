@@ -132,6 +132,8 @@ Each task's priority is set by how soon it must answer, and nothing changes it a
 
 Each step ends on the unit with its measure.
 
+Before the ADR closes (the owner's request, 2026-12-12): an audit of what is fixed in the code or on flash that a user should be able to set and cannot (her engine's address, for one, is in no settings page), with a proposed fix for each, brought to the owner.
+
 ## How the unit shows it works
 
 - With her face busy and her agent talking, a tap on the screen is answered on the panel within 50 ms every time over a 5-minute run (the probe), and the screen's task never goes more than 20 ms without reading input.

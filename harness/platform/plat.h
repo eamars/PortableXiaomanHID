@@ -30,9 +30,15 @@ typedef struct {
 bool plat_mkdir(const char *path);           // true if it exists afterwards
 bool plat_remove_file(const char *path);
 bool plat_remove_dir(const char *path);      // an empty folder
-bool plat_rename(const char *from, const char *to);
+bool plat_rename(const char *from, const char *to);   // replaces `to` if it is there, in one step
 bool plat_is_dir(const char *path);
 // The most the volume holding `path` can store, in bytes (SIZE_MAX if there is no fixed limit).
 size_t plat_volume_bytes(const char *path);
 // Fills up to max entries (no "." or ".."); returns the count, or -1 if the folder can't be read.
 int plat_list_dir(const char *path, plat_dirent_t *out, int max);
+// Her storage being changed: on before a change, off after. A restart or power off waits for the changes in progress
+// (plat_writes_stop), so none is cut part way by a button (ADR-010)
+void plat_writing(bool on);
+// Waits for the changes in progress, at most wait_ms, and holds any new one from then on: the unit is going down.
+// False if one was still going at the end of the wait
+bool plat_writes_stop(int wait_ms);

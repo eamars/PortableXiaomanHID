@@ -121,6 +121,7 @@ void app_main(void) {
     screen_start();     // from here, only the screen's task changes the screen: the rest send it commands
     screen_run_wait(build_views, NULL, 0, 5000);
     power_on_long_press(power_button_held);
+    power_before_off(her_storage_stop);
     body_start();   // the IMU: her hair follows motion, she feels knocks, sleeps face down (ADR-004)
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());   // first: the Wi-Fi set-up serves its pages on it

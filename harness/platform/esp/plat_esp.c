@@ -85,7 +85,30 @@ size_t plat_volume_bytes(const char *path) {
 bool plat_mkdir(const char *path) { return mkdir(path, 0777) == 0 || errno == EEXIST; }
 bool plat_remove_file(const char *path) { return unlink(path) == 0; }
 bool plat_remove_dir(const char *path) { return rmdir(path) == 0; }
-bool plat_rename(const char *from, const char *to) { return rename(from, to) == 0; }
+bool plat_rename(const char *from, const char *to) { return rename(from, to) == 0; }   // LittleFS replaces `to`
+
+static portMUX_TYPE writes_lock = portMUX_INITIALIZER_UNLOCKED;
+static int writes;          // changes in progress
+static bool writes_held;    // the unit is going down: no change starts
+
+void plat_writing(bool on) {
+    for (;;) {
+        portENTER_CRITICAL(&writes_lock);
+        const bool go = !on || !writes_held;
+        if (go) writes += on ? 1 : -1;
+        portEXIT_CRITICAL(&writes_lock);
+        if (go) return;
+        vTaskDelay(portMAX_DELAY);
+    }
+}
+
+bool plat_writes_stop(int wait_ms) {
+    portENTER_CRITICAL(&writes_lock);
+    writes_held = true;
+    portEXIT_CRITICAL(&writes_lock);
+    for (const int64_t end = plat_ms() + wait_ms; writes > 0 && plat_ms() < end;) vTaskDelay(pdMS_TO_TICKS(10));
+    return writes == 0;
+}
 
 bool plat_is_dir(const char *path) {
     struct stat st;

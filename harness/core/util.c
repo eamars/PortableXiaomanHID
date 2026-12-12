@@ -366,11 +366,11 @@ bool store_append(const char *rel, const void *data, size_t n) {
     if (!room(n, 0)) return false;
     char p[300];
     store_path(p, sizeof p, rel);
+    plat_writing(true);
     FILE *f = fopen(p, "ab");
-    if (!f) return false;
-    bool ok = fwrite(data, 1, n, f) == n;
-    ok = (fflush(f) == 0) && ok;
-    fclose(f);
+    bool ok = f && fwrite(data, 1, n, f) == n;
+    if (f) ok = (fflush(f) == 0) && ok, fclose(f);
+    plat_writing(false);
     if (ok) {
         hx_store.used += n;
         hx_store.written += n;
@@ -385,17 +385,15 @@ bool store_write(const char *rel, const void *data, size_t n) {
     char p[300], tmp[310];
     store_path(p, sizeof p, rel);
     snprintf(tmp, sizeof tmp, "%s.new", p);
+    // Written whole beside it, then put in its place in one step: the old file or the new one, never part of one
+    plat_writing(true);
     FILE *f = fopen(tmp, "wb");
-    if (!f) return false;
-    bool ok = fwrite(data, 1, n, f) == n;
-    ok = (fflush(f) == 0) && ok;
-    fclose(f);
-    if (!ok) {
-        plat_remove_file(tmp);
-        return false;
-    }
-    plat_remove_file(p);
-    if (!plat_rename(tmp, p)) return false;
+    bool ok = f && fwrite(data, 1, n, f) == n;
+    if (f) ok = (fflush(f) == 0) && ok, fclose(f);
+    if (ok) ok = plat_rename(tmp, p);
+    else plat_remove_file(tmp);
+    plat_writing(false);
+    if (!ok) return false;
     hx_store.used = hx_store.used - freed + n;
     hx_store.written += n;
     return true;
@@ -421,7 +419,10 @@ bool store_remove(const char *rel) {
     long n = store_size(rel);
     char p[300];
     store_path(p, sizeof p, rel);
-    if (!plat_remove_file(p)) return false;
+    plat_writing(true);
+    const bool ok = plat_remove_file(p);
+    plat_writing(false);
+    if (!ok) return false;
     if (n > 0) hx_store.used -= (size_t)n;
     return true;
 }
@@ -430,7 +431,10 @@ bool store_rename(const char *from, const char *to) {
     char a[300], b[300];
     store_path(a, sizeof a, from);
     store_path(b, sizeof b, to);
-    return plat_rename(a, b);
+    plat_writing(true);
+    const bool ok = plat_rename(a, b);
+    plat_writing(false);
+    return ok;
 }
 
 void store_each_line(const char *rel, void (*fn)(void *, const char *, size_t, int), void *ctx) {

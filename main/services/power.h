@@ -27,6 +27,8 @@ int power_level(void);
 void power_on_long_press(void (*cb)(void));
 // Shut the unit down (on the power task): the button starts it again
 void power_off(void);
+// Called (on the power task) once before the unit is shut down, by the button or a low battery: her storage's wait
+void power_before_off(void (*cb)(void));
 // The readings for the Power page, a line each: the battery's charge and voltage, USB, the system supply, the board's
 // temperature
 void power_readings(char *out, size_t size);
