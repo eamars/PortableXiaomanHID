@@ -76,3 +76,12 @@ What was built and measured, in order.
   - Twice Haiku called her face and `stay_silent` together and wrote nothing. It did not come back after the fixes, and she later remembered "the quick check I missed". Left to watch, not changed: it is the agent's choice, and one model's habit.
 - **After the fixes, on Haiku:** she answered; `/compact` summed up conversation 24 in her own words; in conversation 25 she remembered the evening.
 - **Not yet:** DeepSeek's engine (decision 2); the switch with the local engine turned off (the stand-in's "old engine failing" case covers the path).
+
+## Her [device] lines as user messages, on every engine (2026-12-12)
+
+- **What the owner saw:** an HTTP 400 in the chat of the test character on Sonnet 5.5, before the refusal he was trying. Her harness was learning Anthropic's message order by a refused request, once per character and engine, as built that afternoon.
+- **Changed:** her `[device]` lines and her prompt to sum up always go as user messages; the learned form and its state are gone. A stored conversation with `system` messages that an engine refuses is summed up from its words, as before.
+- **Checked:**
+  - On the computer, every case of the ladder again: an engine as strict as Anthropic's answers every request, with no `system` role stored.
+  - On the unit, Sonnet 5.5 on the test character: two messages, no 400.
+  - The refusal the owner sent before this (reasoning extraction, on Sonnet 5.5) was declined with its category, not kept, and counted.

@@ -141,7 +141,6 @@ typedef struct {
     // Summing up (ADR-011)
     engine_t held;        // the engine her conversation is held with: another one sums it up first
     size_t counted_bytes; // the request's bytes when her engine last counted `tokens`
-    bool as_user;         // her engine takes no `system` messages: her [device] lines go as user messages
     int declines;         // her engine's declines in a row
     bool may_wait;        // a summing up she may do failed: the next one waits for a quiet time
     char summed[200];     // how her last summing up went, for her status

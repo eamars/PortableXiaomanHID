@@ -84,9 +84,9 @@ static void note(agent_t *ag, const char *fmt, ...) {
 static void save_state(agent_t *ag) {
     buf_t s = {0};
     buf_printf(&s, "{\"conv\":%d,\"tokens\":%ld,\"bytes\":%zu,\"last_active\":%lld,\"face\":\"%s\",\"look\":\"%s\","
-               "\"as_user\":%s,\"declines\":%d,\"may_wait\":%s,\"summed\":",
+               "\"declines\":%d,\"may_wait\":%s,\"summed\":",
                ag->conv, ag->tokens, ag->counted_bytes, (long long)ag->last_active, ag->face, ag->look,
-               ag->as_user ? "true" : "false", ag->declines, ag->may_wait ? "true" : "false");
+               ag->declines, ag->may_wait ? "true" : "false");
     buf_json_str(&s, ag->summed, strlen(ag->summed));
     buf_puts(&s, ",\"held\":{\"host\":");
     buf_json_str(&s, ag->held.host, strlen(ag->held.host));
@@ -489,9 +489,9 @@ static void context_message(agent_t *ag) {
     }
     buf_free(&mood);
     buf_puts(&ag->pending, sep(ag));
-    // A conversation starts with a user message (Anthropic's API takes `system` only after one): its first [device]
-    // lines go as one, the later ones as `system` messages unless her engine takes none
-    buf_printf(&ag->pending, "{\"role\":\"%s\",\"content\":", ag->as_user || first ? "user" : "system");
+    // Her [device] lines go as user messages, on any engine: Anthropic's API takes a `system` message only right
+    // after a user message, never after her reply, and other engines take none (ADR-011)
+    buf_puts(&ag->pending, "{\"role\":\"user\",\"content\":");
     buf_json_str(&ag->pending, c.p, c.n);
     buf_puts(&ag->pending, "}\n");
     buf_free(&c);
@@ -523,7 +523,6 @@ typedef enum { F_OK, F_PASSES, F_USERS, F_DECLINED, F_LONG, F_FORM, F_OUTPUT } f
 static bool sum_up(agent_t *ag, const char *why, bool must, int start);
 static bool fits(const agent_t *ag, size_t more);
 static fail_t failure(const reply_t *r);
-static bool about_system(const reply_t *r);
 
 bool agent_turn(agent_t *ag, const char *text) {
     hx_store.written = 0;
@@ -535,7 +534,6 @@ bool agent_turn(agent_t *ag, const char *text) {
     const bool changed = !same_engine(&now, &ag->held);
     if (changed || !fits(ag, strlen(text) + 4096)) {
         if (!sum_up(ag, changed ? "her engine changed" : "it would not fit her engine", true, 1)) return false;
-        if (changed) ag->as_user = false;   // summed up in the old engine's form; the new engine's is learnt again
     }
     size_t keep = ag->pending.n;  // tool results left from a turn that broke off
     bool fresh = conv_size(ag) == 0 && keep == 0;
@@ -544,7 +542,7 @@ bool agent_turn(agent_t *ag, const char *text) {
         note(ag, "out of memory building the message");
         return false;
     }
-    bool done = false, again = false, form_again = false;
+    bool done = false, again = false;
     for (int step = 0; step < ag->set.tool_steps && !done; step++) {
         // Her tools' results would not fit: summed up, and she carries on in the new conversation
         if (step > 0 && !fits(ag, 0)) {
@@ -593,21 +591,9 @@ bool agent_turn(agent_t *ag, const char *text) {
                 step--;
                 continue;
             }
-            // Her engine takes no `system` message there: her [device] lines go as user lines from now on, and her
-            // message once more; only if what is stored holds them too (refused again) is the conversation summed up
-            if (!form_again && f == F_FORM && about_system(&r) && !ag->as_user) {
-                form_again = true;
-                ag->as_user = true;
-                save_state(ag);
-                reply_free(&r);
-                if (step == 0) begin(ag, text);   // part way, her tools' results hold no device line: sent as they are
-                step--;
-                continue;
-            }
             // Too long, or a form her engine can't read: summed up, and sent once more
             if (!again && (f == F_LONG || f == F_FORM)) {
                 again = true;
-                if (f == F_FORM && about_system(&r)) ag->as_user = true;
                 const bool ready = sum_up(ag, f == F_LONG ? "her engine says it is too long"
                                                           : "her engine can't read its form", true, 2);
                 reply_free(&r);
@@ -815,10 +801,6 @@ static fail_t failure(const reply_t *r) {
     return F_USERS;   // 401-404, another 400, an untrusted certificate, the clock: her chat says what
 }
 
-static bool about_system(const reply_t *r) {
-    return strstr(r->err, "'system'") || strstr(r->err, "role system") || strstr(r->err, "system role");
-}
-
 // One try: 1 her engine on the conversation as it is; 2 her engine on its words; 3 the engine that held it, on it as
 // it is. The summary into sum, or what failed in why.
 static fail_t sum_try(agent_t *ag, int how, buf_t *sum, char *why, size_t wn) {
@@ -854,7 +836,7 @@ static fail_t sum_try(agent_t *ag, int how, buf_t *sum, char *why, size_t wn) {
     } else {
         prefix_build_for(ag, &pre, e.model, true);
         buf_put(&tail, ag->pending.p ? ag->pending.p : "", ag->pending.n);   // her tools' waiting results go first
-        buf_printf(&tail, ",{\"role\":\"%s\",\"content\":", ag->as_user ? "user" : "system");
+        buf_puts(&tail, ",{\"role\":\"user\",\"content\":");
         buf_t prompt = {0};
         buf_printf(&prompt, "%s Keep it under %ld words.", COMPACT_PROMPT, cap / 2);
         buf_json_str(&tail, prompt.p ? prompt.p : "", prompt.n);
@@ -876,10 +858,6 @@ static fail_t sum_try(agent_t *ag, int how, buf_t *sum, char *why, size_t wn) {
     if (!ok) {
         f = failure(&r);
         snprintf(why, wn, "%s", r.err);
-        if (f == F_FORM && about_system(&r) && !ag->as_user) {
-            ag->as_user = true;   // her prompt to sum up goes as a user line from the next try on
-            save_state(ag);
-        }
     } else if (!strcmp(r.stop, "refusal")) {
         f = F_DECLINED;
         snprintf(why, wn, "declined (%s)", declined_why(r.category));
@@ -1098,7 +1076,6 @@ bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx
         snprintf(ag->face, sizeof ag->face, "%s", jstr(jget(s, "face"), "neutral"));
         snprintf(ag->look, sizeof ag->look, "%s", jstr(jget(s, "look"), "centre"));
         ag->counted_bytes = (size_t)jnum(jget(s, "bytes"), 0);
-        ag->as_user = jbool(jget(s, "as_user"), false);
         ag->declines = (int)jnum(jget(s, "declines"), 0);
         ag->may_wait = jbool(jget(s, "may_wait"), false);
         snprintf(ag->summed, sizeof ag->summed, "%s", jstr(jget(s, "summed"), ""));
