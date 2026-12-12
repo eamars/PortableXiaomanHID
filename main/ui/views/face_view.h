@@ -34,6 +34,8 @@ void face_view_nudge(float vx);
 
 // Asleep: the screen dark and her face still; awake: the screen lit, her face as it was
 void face_view_sleep(bool asleep);
+// A page goes over her face (true) or away (false), with the LVGL lock held: covered, she pauses
+void face_view_cover(bool cover);
 
 // How the screen is turned now: 0, 90, 180 or 270
 int face_view_rotation(void);

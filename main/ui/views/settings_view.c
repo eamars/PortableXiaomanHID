@@ -5,6 +5,7 @@
 
 #include "app_cfg.h"
 #include "esp_heap_caps.h"
+#include "face_view.h"
 #include "settings.h"
 #include "settings_ui.h"
 #include "ui_theme.h"
@@ -311,6 +312,9 @@ void settings_view_show(bool show) {
         settings_ui_home();
         build_rows();
         lv_obj_move_foreground(root);
+    }
+    if (show == lv_obj_is_hidden(root)) {
+        face_view_cover(show);
     }
     lv_obj_set_hidden(root, !show);
 }

@@ -3,6 +3,7 @@
 #include "display_shape.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "face_view.h"
 #include "power.h"
 #include "settings_view.h"
 #include "ui_theme.h"
@@ -96,6 +97,9 @@ void power_menu_show(bool show) {
     if (show) {
         layout();
         lv_obj_move_foreground(menu);
+    }
+    if (show == lv_obj_is_hidden(menu)) {
+        face_view_cover(show);
     }
     lv_obj_set_hidden(menu, !show);
 }

@@ -30,3 +30,8 @@
 - **Power page**, on the device and in the browser: the readings (battery, USB, system supply, the board's temperature), USB current limit, charge current and charge voltage (each asks first, in that firmware's words), Reset Power. Kept in NVS and written to the chip at start and when changed; defaults 1000 mA from USB, 500 mA to 4.2 V. The battery row left the Unit page for it.
 - **Not taken** (the owner agreed): that firmware's idle and sleep timeouts. They belong to its low-power mode, not the chip, and her face has no idle state; face down is her sleep.
 - **On the unit** (firmware cacec2a074b3e8ce): the read-back shows the system floor at 4.1 V, the cut-off at 3.0 V, the thermistor as an input, termination at 100 mA. Charge current set to 300 mA reached the chip at once and again after a restart; 5 V was refused; Reset Power put back 1000 mA, 500 mA, 4.2 V. On USB the battery rose from 3682 to 3714 mV across the checks. The board read 51–54 °C. Internal RAM unchanged.
+
+## 2026-12-12: Her face paused under the menu and pages (the owner saw the menu lag)
+
+- **Why it lagged:** her face's clock ran under the menu: in 30 s, 210 frames composed (17 ms each, 32 ms at worst) and 201 redraws (24 ms, 48 ms at worst; 33 of the whole screen), each repainting the menu, all on the task that answers its taps.
+- **Now** a page over her face pauses her clock (as her sleep face down does), and she is drawn whole again the moment the last page goes. Under the menu in 30 s: no redraws at all. Under the Power page in 20 s: 40 small redraws (its readings), no composing. Closed: her face whole, and moving again.

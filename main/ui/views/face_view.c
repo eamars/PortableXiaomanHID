@@ -148,6 +148,10 @@ static lv_image_dsc_t layers_dsc;
 // (across, m/s² without gravity; hang: gravity's share across), whether she sleeps, the last touch, the turn
 static volatile float motion_ax, motion_hang;
 static volatile bool asleep;
+// Pages over her face (the power button's menu, her settings): while one covers her, nobody sees her, and composing her
+// on the task that draws them only slows them; she is drawn whole again when the last goes
+static int covers;
+static bool uncovered;
 static volatile uint32_t last_touch_ms;
 static volatile int rotation_deg;
 
@@ -991,8 +995,12 @@ static void tick_cb(lv_timer_t *t) {
     if (fv.taps.n > 0 && now - fv.taps.last >= TAPS_GAP_MS) {
         tell_taps();
     }
-    if (!fv.ready || asleep) {
+    if (!fv.ready || asleep || covers > 0) {
         return;
+    }
+    if (uncovered) {
+        uncovered = false;
+        layers_show(true);
     }
 
     if (fv.react_until != 0 && (int32_t) (now - fv.react_until) >= 0) {
@@ -1268,6 +1276,12 @@ void face_view_sleep(bool sleep) {
     asleep = sleep;
     set_display_brightness(&io_handle, sleep ? 0 : DISPLAY_BRIGHTNESS_PCT);
     lvgl_port_unlock();
+}
+
+
+void face_view_cover(bool cover) {
+    covers = cover ? covers + 1 : covers > 0 ? covers - 1 : 0;
+    uncovered = covers == 0;
 }
 
 
