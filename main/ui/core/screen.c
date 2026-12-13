@@ -56,6 +56,13 @@ static void run_commands(lv_timer_t *timer) {
 }
 
 
+void screen_run_waiting(void) {
+    if (queue != NULL) {
+        run_commands(NULL);
+    }
+}
+
+
 void screen_start(void) {
     queue = xQueueCreate(QUEUE_LEN, sizeof(command_t));
     if (lvgl_port_lock(0)) {

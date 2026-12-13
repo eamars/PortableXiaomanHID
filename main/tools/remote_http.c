@@ -771,6 +771,7 @@ static esp_err_t clock_post(httpd_req_t *req) {
     } else if (query(req, "step", v, sizeof(v)) && clock_stopped) {
         const uint32_t ms = strtoul(v, NULL, 10);
         if (lvgl_port_lock(1000)) {
+            screen_run_waiting();       // what she was told before this step, at the step's start (as animate.py does)
             lv_timer_enable(true);
             for (uint32_t t = 0; t < ms; t += 10) {
                 lv_tick_inc(10);

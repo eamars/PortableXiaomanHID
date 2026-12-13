@@ -23,6 +23,10 @@ bool screen_run(screen_fn fn, const void *arg, size_t size);
 // (arg is given back as the command left it). False if not run in time
 bool screen_run_wait(screen_fn fn, void *arg, size_t size, uint32_t timeout_ms);
 
+// Run the commands waiting, now: for the remote control standing in for the screen's clock (LVGL's lock held,
+// screen_read_lock on), so what it was asked before moving the clock on happens at the time it was asked
+void screen_run_waiting(void);
+
 // Whether the calling task is the screen's
 bool screen_is_mine(void);
 
