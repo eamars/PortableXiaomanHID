@@ -45,7 +45,12 @@ void face_view_set_dark(bool dark);
 void face_view_start(void);
 void face_view_keep_orientation(void);
 typedef enum { WEAR_OUTFIT, WEAR_ACCESSORY, WEAR_MAKEUP, WEAR_KINDS } wear_kind_t;
-bool face_view_wear(wear_kind_t kind, const char *item, char *err, size_t err_size);
+// `by`: who changes it, in words ("you": she herself; NULL or "": the owner on a settings page), for the event she is
+// told (her own change goes in her feed quietly)
+bool face_view_wear(wear_kind_t kind, const char *item, const char *by, char *err, size_t err_size);
+// Her wardrobe as lines "<kind><TAB><name><TAB><what it is>", for her agent's dress tool; what she wears, in words
+size_t face_view_wardrobe_text(char *out, size_t size);
+void face_view_worn_words(char *out, size_t size);
 size_t face_view_wardrobe(char *buf, size_t size);
 // What she was last told to wear of a kind ("" for none); false for a face without a wardrobe
 bool face_view_worn(wear_kind_t kind, char *out, size_t size);

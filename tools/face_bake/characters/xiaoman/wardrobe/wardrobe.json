@@ -2,7 +2,7 @@
  "shirt": {
   "kind": "outfit",
   "own": true,
-  "words": "her own white shirt"
+  "words": "your own white shirt"
  },
  "sailor": {
   "kind": "outfit",
@@ -32,7 +32,7 @@
  "hairclip": {
   "kind": "accessory",
   "seed": 20261303,
-  "words": "a small white flower clip in her bangs"
+  "words": "a small white flower clip in your bangs"
  },
  "daisy_pin": {
   "kind": "accessory",

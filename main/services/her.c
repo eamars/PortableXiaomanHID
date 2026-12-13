@@ -28,6 +28,7 @@
 #include "hx.h"
 #include "plat.h"
 #include "questions.h"
+#include "settings.h"
 #include "esp_system.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
@@ -306,6 +307,29 @@ static void ui_face(const char *expression, const char *look) {
 // What her face can show: her face pack's list
 static const char *ui_faces(void) {
     return face_pack_text("faces");
+}
+
+// Her wardrobe (ADR-013), for her dress tool: her face pack's, read once when her agent opens
+static const char *ui_wardrobe(void) {
+    static char text[2048];
+    face_view_wardrobe_text(text, sizeof text);
+    return text;
+}
+
+// Put on through her settings, as the owner's pages do (the settings' task reads flash), said as hers
+static bool ui_dress(const char *kind, const char *item, char *out, size_t n) {
+    char key[24], err[96];
+    snprintf(key, sizeof key, "wardrobe.%s", kind);
+    if (!settings_set_by(key, item, "you", err, sizeof err)) {
+        snprintf(out, n, "%s", err);
+        return false;
+    }
+    snprintf(out, n, strcmp(item, "none") == 0 ? "your %s taken off" : "%s on", strcmp(item, "none") == 0 ? kind : item);
+    return true;
+}
+
+static void ui_worn(char *out, size_t n) {
+    face_view_worn_words(out, n);
 }
 
 static void ui_sensors(char *out, size_t n) {
@@ -914,8 +938,8 @@ static void open_her(void) {
     keys_by_host();
     char data[64];
     read_settings(data, sizeof data);
-    const hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, ui_sensors, ui_faces, ui_ask,
-                        ui_retract};
+    const hx_ui_t ui = {ui_text,    ui_thinking, ui_face,  ui_tool, ui_note, ui_stats, ui_sensors, ui_faces, ui_ask,
+                        ui_retract, ui_wardrobe, ui_dress, ui_worn};
     char err[300];
     ready = agent_open(&ag, SETTINGS, data, ui, err, sizeof(err));
     if (!ready) {

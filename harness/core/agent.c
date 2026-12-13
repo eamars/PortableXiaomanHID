@@ -1170,5 +1170,6 @@ void agent_close(agent_t *ag) {
     ag->system = NULL;
     hx_free(ag->tools);
     hx_free(ag->faces);
-    ag->tools = ag->faces = NULL;
+    hx_free(ag->wardrobe);
+    ag->tools = ag->faces = ag->wardrobe = NULL;
 }

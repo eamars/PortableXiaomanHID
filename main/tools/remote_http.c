@@ -488,7 +488,7 @@ static esp_err_t wear_post(httpd_req_t *req) {
             }
         }
     }
-    if (!settings_set(KEYS[kind], item, err, sizeof err)) {
+    if (!settings_set_by(KEYS[kind], item, "the remote control", err, sizeof err)) {
         return reply(req, "400 Bad Request", "text/plain", err);
     }
     return reply(req, "200 OK", "text/plain", "ok\n");

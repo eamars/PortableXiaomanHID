@@ -1,10 +1,11 @@
 // harness chat: talk to her on the computer. Her words stream; her face shows as text.
 //
 //   harness chat --settings harness/settings/local.json --data logs/harness/claude_chan
-//                [--stats logs/harness/stats.jsonl] [--quiet SECONDS] [--budget TOKENS] [--faces FILE]
+//                [--stats logs/harness/stats.jsonl] [--quiet SECONDS] [--budget TOKENS] [--faces FILE] [--wardrobe FILE]
 //
 // --faces: what her face can show, as her face pack lists it (tools/face_bake/animation.py NAME --faces); without it,
-// the harness's own list.
+// the harness's own list. --wardrobe: her wardrobe, lines "<kind><TAB><name><TAB><what it is>" (ADR-013); what she
+// puts on is shown as text, and she starts in the first outfit, nothing in her hair and no makeup.
 //
 // Lines starting with '/' are for the harness: /compact, /status, /wait SECONDS, /quit.
 // Input can be typed or piped from a file (one message per line).
@@ -133,7 +134,31 @@ static void wait_s(int s) {
     }
 }
 
-static char *faces_text;
+static char *faces_text, *wardrobe_text;
+static char worn[3][32];            // outfit, accessory, makeup ("" for none)
+
+static const char *ui_wardrobe(void) {
+    return wardrobe_text;
+}
+
+static int kind_of(const char *kind) {
+    return !strcmp(kind, "outfit") ? 0 : !strcmp(kind, "accessory") ? 1 : 2;
+}
+
+static bool ui_dress(const char *kind, const char *item, char *out, size_t n) {
+    const int k = kind_of(kind);
+    if (!strcmp(worn[k], !strcmp(item, "none") ? "" : item)) return snprintf(out, n, "you wear it already"), true;
+    snprintf(worn[k], sizeof worn[k], "%s", !strcmp(item, "none") ? "" : item);
+    printf("\x1b[35m[she wears: %s, %s, %s]\x1b[0m\n", worn[0], worn[1][0] ? worn[1] : "nothing in her hair",
+           worn[2][0] ? worn[2] : "no makeup");
+    snprintf(out, n, !strcmp(item, "none") ? "your %s taken off" : "%s put on", !strcmp(item, "none") ? kind : item);
+    return true;
+}
+
+static void ui_worn(char *out, size_t n) {
+    snprintf(out, n, "%s, %s%s, %s%s", worn[0], worn[1][0] ? worn[1] : "nothing in your hair", worn[1][0] ? " in your hair" : "",
+             worn[2][0] ? worn[2] : "no makeup", worn[2][0] ? " makeup" : "");
+}
 static const char *ui_faces(void) {
     return faces_text;
 }
@@ -144,11 +169,11 @@ int main(int argc, char **argv) {
     DWORD m;
     if (GetConsoleMode(out, &m)) SetConsoleMode(out, m | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
 
-    const char *settings = NULL, *data = NULL, *stats = NULL, *faces = NULL;
+    const char *settings = NULL, *data = NULL, *stats = NULL, *faces = NULL, *wardrobe = NULL;
     int quiet = -1, budget = -1;
     if (argc < 2 || strcmp(argv[1], "chat")) {
         fprintf(stderr, "usage: harness chat --settings FILE --data FOLDER [--stats FILE] [--quiet S] [--budget TOKENS] "
-                        "[--faces FILE]\n");
+                        "[--faces FILE] [--wardrobe FILE]\n");
         return 2;
     }
     for (int i = 2; i + 1 < argc; i += 2) {
@@ -158,6 +183,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--quiet")) quiet = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--budget")) budget = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--faces")) faces = argv[i + 1];
+        else if (!strcmp(argv[i], "--wardrobe")) wardrobe = argv[i + 1];
         else return fprintf(stderr, "unknown option %s\n", argv[i]), 2;
     }
     if (!settings || !data) return fprintf(stderr, "--settings and --data are needed\n"), 2;
@@ -171,7 +197,17 @@ int main(int argc, char **argv) {
         fclose(f);
         faces_text = text;
     }
-    hx_ui_t ui = {ui_text, ui_thinking, ui_face, ui_tool, ui_note, ui_stats, NULL, ui_faces, NULL, ui_retract};
+    if (wardrobe) {
+        FILE *f = fopen(wardrobe, "rb");
+        if (!f) return fprintf(stderr, "can't open %s\n", wardrobe), 1;
+        static char text[4096];
+        text[fread(text, 1, sizeof text - 1, f)] = '\0';
+        fclose(f);
+        wardrobe_text = text;
+        sscanf(text, "outfit\t%31[^\t]", worn[0]);
+    }
+    hx_ui_t ui = {ui_text,   ui_thinking, ui_face,    ui_tool,     ui_note, ui_stats, NULL, ui_faces, NULL,
+                  ui_retract, ui_wardrobe, ui_dress, ui_worn};
     char err[300];
     if (!agent_open(&ag, settings, data, ui, err, sizeof err)) return fprintf(stderr, "%s\n", err), 1;
     if (quiet >= 0) ag.set.quiet_s = quiet;

@@ -43,6 +43,11 @@ void settings_start(void);
 // Change a setting by its key (an action: do it), and wait for it to be made. False, with why in err, if it is
 // unknown, or the value is not one it takes
 bool settings_set(const char *key, const char *value, char *err, size_t err_size);
+// The same, saying who changes it, in words ("you": she herself; "the remote control"), for a setting whose change
+// she is told of (her wardrobe); settings_set is the owner on a settings page. While a setter runs, on the settings'
+// task, settings_changed_by says it ("" for the owner)
+bool settings_set_by(const char *key, const char *value, const char *by, char *err, size_t err_size);
+const char *settings_changed_by(void);
 
 // The same without waiting, for the screen's task: the page shows the change once it is made; a refusal is logged
 void settings_change(const char *key, const char *value);

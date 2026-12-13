@@ -435,7 +435,7 @@ static bool wear_set(wear_kind_t kind, const char *v, char *err, size_t n) {
     const char *o = list;
     for (int i = 0; i < count; i++, o += strlen(o) + 1) {
         if (!strcmp(o, v)) {
-            return face_view_wear(kind, v, err, n);
+            return face_view_wear(kind, v, settings_changed_by(), err, n);
         }
     }
     snprintf(err, n, count ? "not one of hers" : "her face has no wardrobe");
@@ -538,6 +538,7 @@ const setting_t *settings_find(const char *key) {
 typedef struct {
     const setting_t *s;
     char value[VALUE_BYTES];
+    char by[32];                  // who changes it, in words ("" for the owner on a settings page)
     TaskHandle_t waiter;          // NULL: nobody waits for the result
     bool ok;
     char err[96];
@@ -552,12 +553,20 @@ static void release(change_t *c) {
     }
 }
 
+static const char *changing_by = "";    // the change being made's `by`, while its setter runs (this task only)
+
+const char *settings_changed_by(void) {
+    return changing_by;
+}
+
 static void settings_task(void *arg) {
     (void) arg;
     for (;;) {
         change_t *c;
         xQueueReceive(changes, &c, portMAX_DELAY);
+        changing_by = c->by;
         c->ok = c->s->set(c->value, c->err, sizeof c->err);
+        changing_by = "";
         if (!c->ok) {
             ESP_LOGW("Settings", "%s = %s refused: %s", c->s->key, c->value, c->err);
         }
@@ -575,7 +584,7 @@ void settings_start(void) {
                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 
-static bool queue_change(const char *key, const char *value, bool wait, char *err, size_t err_size) {
+static bool queue_change(const char *key, const char *value, const char *by, bool wait, char *err, size_t err_size) {
     const setting_t *s = settings_find(key);
     if (s == NULL || s->set == NULL) {
         snprintf(err, err_size, s ? "%s is read only" : "no setting %s", key);
@@ -593,6 +602,7 @@ static bool queue_change(const char *key, const char *value, bool wait, char *er
     }
     c->s = s;
     snprintf(c->value, sizeof c->value, "%s", value);
+    snprintf(c->by, sizeof c->by, "%s", by ? by : "");
     c->waiter = wait ? xTaskGetCurrentTaskHandle() : NULL;
     c->refs = wait ? 2 : 1;
     if (wait) {
@@ -614,12 +624,16 @@ static bool queue_change(const char *key, const char *value, bool wait, char *er
 }
 
 bool settings_set(const char *key, const char *value, char *err, size_t err_size) {
-    return queue_change(key, value, true, err, err_size);
+    return queue_change(key, value, NULL, true, err, err_size);
+}
+
+bool settings_set_by(const char *key, const char *value, const char *by, char *err, size_t err_size) {
+    return queue_change(key, value, by, true, err, err_size);
 }
 
 void settings_change(const char *key, const char *value) {
     char err[96];
-    if (!queue_change(key, value, false, err, sizeof err)) {
+    if (!queue_change(key, value, NULL, false, err, sizeof err)) {
         ESP_LOGW("Settings", "%s = %s not changed: %s", key, value, err);
     }
 }

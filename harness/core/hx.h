@@ -122,6 +122,14 @@ typedef struct {
                 size_t out_size);
     // The last n bytes of her words, as they streamed, were not kept (her engine declined part way): not hers to say
     void (*retract)(size_t n);
+    // Her wardrobe (ADR-013): lines "<kind><TAB><name><TAB><what it is>", kind outfit, accessory or makeup, from her
+    // face pack. NULL, or no function: none, and no dress tool
+    const char *(*wardrobe)(void);
+    // Puts on an item of hers as she chose it (item "none": no accessory, or no makeup): true with what to tell her in
+    // out, or false with why
+    bool (*dress)(const char *kind, const char *item, char *out, size_t out_size);
+    // What she wears now, in words
+    void (*worn)(char *out, size_t n);
 } hx_ui_t;
 
 // ---- the agent ----
@@ -138,6 +146,9 @@ typedef struct {
     char *faces;          // her faces' text, ours: the names below point into it
     const char *expressions[32], *looks[12];
     int n_expressions, n_looks;
+    char *wardrobe;       // her wardrobe's text, ours: the names below point into it
+    const char *wear_kind[24], *wear_name[24];
+    int n_wear;
     bool silent;          // she chose to let this turn pass without a word (stay_silent)
     char declined[48];    // her engine declined her last request (its category): she is told at her next turn
     // Summing up (ADR-011)

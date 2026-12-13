@@ -33,7 +33,7 @@ static const char DEFAULT_FACES[] =
 
 static const char OTHER_TOOLS_JSON[] =
     "{\"name\":\"device\",\"description\":\"The device you live on. op time: the local date and time. "
-    "op status: your mood and face, the conversation's size, memory and storage in use. op sensors: how the device "
+    "op status: your mood and face, what you wear, the conversation's size, memory and storage in use. op sensors: how the device "
     "is held and what has happened to it (its motion sensor), and its power (battery, charging, USB).\",\"input_schema\":{\"type\":\"object\","
     "\"properties\":{\"op\":{\"type\":\"string\",\"enum\":[\"time\",\"status\",\"sensors\"]}},\"required\":[\"op\"]}},"
     "{\"name\":\"memory\",\"description\":\"Your memory: files under /memories that stay when the conversation is "
@@ -82,6 +82,64 @@ static const char ASK_TOOL_JSON[] =
     "them. It stands if nobody answers in time.\"},"
     "\"seconds\":{\"type\":\"integer\",\"description\":\"How long it stays open, 10 to 600; 60 if left out.\"}},"
     "\"required\":[\"question\"]}}";
+
+static const char *const WEAR_KINDS[3] = {"outfit", "accessory", "makeup"};
+
+// The dress tool, from her wardrobe's lines "kind\tname\twords": nothing where she has none
+static bool dress_tool(agent_t *ag, buf_t *t) {
+    const char *given = ag->ui.wardrobe && ag->ui.dress ? ag->ui.wardrobe() : NULL;
+    if (!given || !*given) return true;
+    const size_t len = strlen(given);
+    ag->wardrobe = hx_alloc(len + 1);
+    if (!ag->wardrobe) return false;
+    memcpy(ag->wardrobe, given, len + 1);
+    const char *words[24];
+    for (char *line = ag->wardrobe; line && *line && ag->n_wear < 24;) {
+        char *end = strchr(line, '\n');
+        if (end) *end = '\0';
+        char *name = strchr(line, '\t');
+        char *what = name ? strchr(name + 1, '\t') : NULL;
+        if (what) {
+            *name++ = '\0';
+            *what++ = '\0';
+            ag->wear_kind[ag->n_wear] = line;
+            ag->wear_name[ag->n_wear] = name;
+            words[ag->n_wear++] = what;
+        }
+        line = end ? end + 1 : NULL;
+    }
+    buf_t d = {0};
+    buf_puts(&d, "What you wear on the device's screen: put on one outfit, one accessory in your hair and one look of "
+                 "makeup of yours, or take off the accessory or makeup (none). Give only what you change; a change "
+                 "fades in over a second and is kept until you or someone else changes it. Whether and when to change "
+                 "is yours. What you wear now: device status.");
+    static const char *const TITLE[3] = {" Outfits:", " Accessories:", " Makeup:"};
+    for (int k = 0; k < 3; k++) {
+        int shown = 0;
+        for (int i = 0; i < ag->n_wear; i++) {
+            if (strcmp(ag->wear_kind[i], WEAR_KINDS[k])) continue;
+            buf_printf(&d, "%s %s: %s", shown++ ? ";" : TITLE[k], ag->wear_name[i], words[i]);
+        }
+        if (shown) buf_puts(&d, ".");
+    }
+    buf_puts(t, ",{\"name\":\"dress\",\"description\":");
+    buf_json_str(t, d.p ? d.p : "", d.n);
+    buf_free(&d);
+    buf_puts(t, ",\"input_schema\":{\"type\":\"object\",\"properties\":{");
+    for (int k = 0; k < 3; k++) {
+        buf_printf(t, "%s\"%s\":{\"type\":\"string\",\"enum\":[", k ? "," : "", WEAR_KINDS[k]);
+        int n = 0;
+        if (k) buf_puts(t, "\"none\""), n++;
+        for (int i = 0; i < ag->n_wear; i++) {
+            if (strcmp(ag->wear_kind[i], WEAR_KINDS[k])) continue;
+            if (n++) buf_puts(t, ",");
+            buf_json_str(t, ag->wear_name[i], strlen(ag->wear_name[i]));
+        }
+        buf_puts(t, "]}");
+    }
+    buf_puts(t, "}}}");
+    return !t->oom;
+}
 
 char *tools_build(agent_t *ag) {
     const char *given = ag->ui.faces ? ag->ui.faces() : NULL;
@@ -132,6 +190,7 @@ char *tools_build(agent_t *ag) {
     buf_puts(&t, "]}}}},");
     buf_puts(&t, OTHER_TOOLS_JSON);
     if (ag->ui.ask) buf_puts(&t, ASK_TOOL_JSON);
+    if (!dress_tool(ag, &t)) t.oom = true;
     buf_puts(&t, "]");
     if (t.oom) {
         buf_free(&t);
@@ -160,6 +219,34 @@ static bool face(agent_t *ag, const jv_t *in, buf_t *out) {
     return true;
 }
 
+static bool dress(agent_t *ag, const jv_t *in, buf_t *out) {
+    if (!ag->n_wear) return buf_puts(out, "Your face here has no wardrobe."), false;
+    bool any = false, ok = true;
+    for (int k = 0; k < 3; k++) {
+        const char *item = jstr(jget(in, WEAR_KINDS[k]), NULL);
+        if (!item) continue;
+        any = true;
+        bool known = k && !strcmp(item, "none");
+        for (int i = 0; i < ag->n_wear && !known; i++)
+            known = !strcmp(ag->wear_kind[i], WEAR_KINDS[k]) && !strcmp(ag->wear_name[i], item);
+        if (!known) {
+            buf_printf(out, "No %s \"%s\" of yours. ", WEAR_KINDS[k], item);
+            ok = false;
+            continue;
+        }
+        char said[160];
+        if (ag->ui.dress(WEAR_KINDS[k], item, said, sizeof said)) buf_printf(out, "%s. ", said);
+        else buf_printf(out, "Not changed: %s. ", said), ok = false;
+    }
+    if (!any) return buf_puts(out, "Give an outfit, an accessory or makeup to change."), false;
+    if (ag->ui.worn) {
+        char now[200];
+        ag->ui.worn(now, sizeof now);
+        buf_printf(out, "You wear %s.", now);
+    }
+    return ok;
+}
+
 static bool device(agent_t *ag, const jv_t *in, buf_t *out) {
     const char *op = jstr(jget(in, "op"), "");
     if (!strcmp(op, "time")) {
@@ -173,6 +260,11 @@ static bool device(agent_t *ag, const jv_t *in, buf_t *out) {
                         "Harness memory %zu KB (peak %zu KB of %zu KB). Storage %zu KB of %zu KB.",
                    mood_band(plat_epoch()), ag->face, ag->look, ag->conv, ag->tokens, (int)(ag->set.budget * ag->set.compact_ratio),
                    hx_mem.now / 1024, hx_mem.peak / 1024, hx_mem.cap / 1024, hx_store.used / 1024, hx_store.cap / 1024);
+        if (ag->ui.worn && ag->n_wear) {
+            char now[200];
+            ag->ui.worn(now, sizeof now);
+            buf_printf(out, " You wear %s.", now);
+        }
         return true;
     }
     if (!strcmp(op, "sensors")) {
@@ -220,8 +312,9 @@ bool tool_run(agent_t *ag, const char *name, const jv_t *in, buf_t *out) {
     if (!strcmp(name, "recall")) return recall(ag, in, out);
     if (!strcmp(name, "feel")) return feel_record(in, out);
     if (!strcmp(name, "ask")) return ask(ag, in, out);
+    if (!strcmp(name, "dress")) return dress(ag, in, out);
     if (!strcmp(name, "stay_silent")) return ag->silent = true, buf_puts(out, "You let it pass."), true;
-    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall, feel, %sstay_silent.", name,
-               ag->ui.ask ? "ask, " : "");
+    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall, feel, %s%sstay_silent.", name,
+               ag->ui.ask ? "ask, " : "", ag->n_wear ? "dress, " : "");
     return false;
 }

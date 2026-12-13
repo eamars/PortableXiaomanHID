@@ -1511,7 +1511,35 @@ static void do_wear(void *arg) {
              wr.worn[WEAR_ACCESSORY], wr.worn[WEAR_MAKEUP]);
 }
 
-bool face_view_wear(wear_kind_t kind, const char *item, char *err, size_t err_size) {
+static const char *words_of(const char *name) {
+    const wear_item_t *it = find_item(name);
+    return it != NULL ? it->words : name;
+}
+
+// A change in her feed (ADR-013), said as hers when she made it (quiet: she knows), else as who made it
+static void say_change(wear_kind_t kind, const char *item, const char *before, const char *by) {
+    const bool self = by != NULL && strcmp(by, "you") == 0;
+    const char *who = by != NULL && by[0] ? by : "someone on your settings page";
+    const bool off = strcmp(item, "none") == 0;
+    char what[160];
+    if (kind == WEAR_OUTFIT) {
+        snprintf(what, sizeof what, self ? "you changed into %s%s" : "%s changed you into %s", self ? words_of(item) : who,
+                 self ? "" : words_of(item));
+    } else if (!off) {
+        snprintf(what, sizeof what, self ? "you put on %s%s" : "%s put %s on you", self ? words_of(item) : who,
+                 self ? "" : words_of(item));
+    } else {
+        snprintf(what, sizeof what, self ? "you took off %s%s" : "%s took %s off you", self ? words_of(before) : who,
+                 self ? "" : words_of(before));
+    }
+    if (self) {
+        events_add_quiet("%s", what);
+    } else {
+        events_add("%s", what);
+    }
+}
+
+bool face_view_wear(wear_kind_t kind, const char *item, const char *by, char *err, size_t err_size) {
     wear_arg_t n = {.kind = (uint8_t) kind};
     const bool none = strcmp(item, "none") == 0;
     const wear_item_t *it = none ? NULL : find_item(item);
@@ -1538,8 +1566,12 @@ bool face_view_wear(wear_kind_t kind, const char *item, char *err, size_t err_si
         snprintf(err, err_size, "her screen is busy");
         return false;
     }
-    char *chosen = wr.chosen[kind];
+    char *chosen = wr.chosen[kind], before[ITEM_LEN];
+    snprintf(before, sizeof before, "%s", chosen);
     snprintf(chosen, ITEM_LEN, "%s", none ? "" : item);
+    if (strcmp(before, chosen) != 0) {
+        say_change(kind, item, before, by);
+    }
     nvs_handle_t h;
     if (nvs_open(WARDROBE_NVS, NVS_READWRITE, &h) == ESP_OK) {
         nvs_set_str(h, wr.key[kind], chosen);
@@ -1547,6 +1579,22 @@ bool face_view_wear(wear_kind_t kind, const char *item, char *err, size_t err_si
         nvs_close(h);
     }
     return true;
+}
+
+size_t face_view_wardrobe_text(char *out, size_t size) {
+    size_t at = 0;
+    out[0] = '\0';
+    for (int i = 0; i < wr.n && at < size; i++) {
+        at += snprintf(out + at, size - at, "%s\t%s\t%s\n", KIND_NAME[wr.items[i].kind], wr.items[i].name,
+                       wr.items[i].words);
+    }
+    return at < size ? at : size - 1;
+}
+
+void face_view_worn_words(char *out, size_t size) {
+    const char *acc = wr.chosen[WEAR_ACCESSORY], *look = wr.chosen[WEAR_MAKEUP];
+    snprintf(out, size, "%s; %s; %s", words_of(wr.chosen[WEAR_OUTFIT]), acc[0] ? words_of(acc) : "nothing in your hair",
+             look[0] ? words_of(look) : "no makeup");
 }
 
 bool face_view_worn(wear_kind_t kind, char *out, size_t size) {
