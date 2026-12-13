@@ -69,7 +69,7 @@ class Sim:
         self.blink_seq, self.blink_step, self.blink_steps, self.blink_until = [], 0, 0, 0
         self.spring_ms = 0
         # what she wears (ADR-013): her own outfit and nothing on her head, and the change under way
-        self.outfit = self.accessory = None
+        self.outfit = self.accessory = self.makeup = None
         self.wear_kind, self.wear_from, self.wear_at = None, None, 0
         self.next_blink = self.now + self.rand_between(*self.every)
         self.next_glance = self.now + self.rand_between(*self.glance_rest)
@@ -213,18 +213,18 @@ class Sim:
         self.gaze_held, self.gaze_until = True, self.now + ms
         self.layers_rest()
 
-    def wear(self, item):
-        """face_view_wear: an outfit or accessory of her wardrobe put on ("none": nothing on her head), over what she
-        wore, fading over wear_ms; one under way ends at once"""
-        kind = "accessory" if item == "none" else self.board.kinds[item]
+    def wear(self, item, kind="accessory"):
+        """face_view_wear: an outfit, accessory or look of makeup of her wardrobe put on ("none" with its kind: none of
+        it), over what she wore, fading over wear_ms; one under way ends at once"""
+        kind = kind if item == "none" else self.board.kinds[item]
         item = None if item == "none" else item
-        if item == ((self.outfit or self.board.own) if kind == "outfit" else self.accessory):
+        slot = {"outfit": "outfit", "accessory": "accessory", "makeup": "makeup"}[kind]
+        worn = (self.outfit or self.board.own) if kind == "outfit" else getattr(self, slot)
+        if item == worn:
             return                                          # worn already: nothing changes
         self.wear_kind = kind
-        if kind == "outfit":
-            self.wear_from, self.outfit = self.outfit or self.board.own, item
-        else:
-            self.wear_from, self.accessory = self.accessory, item
+        self.wear_from = worn
+        setattr(self, slot, item)
         self.wear_at = self.now
 
     def step(self, ms):
@@ -249,7 +249,8 @@ class Sim:
         """What she wears, and the change under way, as render.Board takes them"""
         changing = self.wear_kind is not None and self.now - self.wear_at < self.wear_ms   # face_view's wear_step
         new, old = wear_opa(self.now - self.wear_at, self.wear_ms) if changing else (255, 0)
-        return {"outfit": self.outfit, "accessory": self.accessory, "wear_new": new, "wear_old": old,
+        return {"outfit": self.outfit, "accessory": self.accessory, "look": self.makeup, "wear_new": new, "wear_old": old,
+                "look_from": self.wear_from if changing and self.wear_kind == "makeup" else None,
                 "wear_kind": self.wear_kind if changing else None,
                 "outfit_from": self.wear_from if changing and self.wear_kind == "outfit" else None,
                 "accessory_from": self.wear_from if changing and self.wear_kind == "accessory" else None}

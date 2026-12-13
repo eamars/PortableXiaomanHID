@@ -175,7 +175,7 @@ def record(unit, script_path, out, fps, seed=0):
         "tap": lambda x, y: unit.post(f"/touch?x={x}&y={y}"),
         "rotate": lambda deg: unit.post(f"/rotate?deg={deg}"),
         "nudge": lambda x: unit.post(f"/nudge?x={x}"),
-        "wear": lambda item: unit.post(f"/wear?item={item}"),
+        "wear": lambda item, kind="accessory": unit.post(f"/wear?item={item}&kind={kind}"),
         "chat": lambda text: chat(unit, text),
         "end": lambda: None,
     }

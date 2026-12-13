@@ -23,10 +23,11 @@ typedef struct {
     uint8_t face_opa;               // how much of `face`'s skin shows over her calm skin, 0 to 255: her blush fading
     const char *under;              // a skin under `face`'s (NULL: none): the blush before it, fading out
     uint8_t under_opa;              // how much of `under`'s skin shows over her calm skin, 0 to 255
-    // What she wears (ADR-013): her outfit and her accessory (NULL: a pack without a wardrobe draws its `body`; no
-    // accessory). Through a change of one kind (`changing`: 1 her outfit, 2 her accessory, 0 none), the new item at
-    // wear_new over the one before (`*_from`; NULL: none) at wear_old; the other kind as it is
-    const char *outfit, *outfit_from, *accessory, *accessory_from;
+    // What she wears (ADR-013): her outfit, her accessory and her makeup (NULL: a pack without a wardrobe draws its
+    // `body`; no accessory; no makeup: her own mouths. A look of makeup is her mouths drawn made up). Through a change of one kind (`changing`: 1 her outfit, 2 her
+    // accessory, 3 her makeup, 0 none), the new item at wear_new over the one before (`*_from`; NULL: none) at
+    // wear_old; the other kinds as they are
+    const char *outfit, *outfit_from, *accessory, *accessory_from, *look, *look_from;
     uint8_t changing, wear_new, wear_old;
 } face_layers_state_t;
 

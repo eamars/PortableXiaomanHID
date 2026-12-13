@@ -36,20 +36,21 @@ void face_view_nudge(float vx);
 // On the screen's task (standby.c): her face's clock stopped while the screen is dark, and running again
 void face_view_set_dark(bool dark);
 
-// Her wardrobe (ADR-013): put on an outfit or accessory of hers by name ("none": nothing on her head), fading from what
-// she wore. False, with the reason in err, for an item she does not have. As JSON: what she wears, and every item
+// Her wardrobe (ADR-013): put on an outfit, accessory or look of makeup of hers by name ("none": no accessory, no
+// makeup), fading from what she wore. False, with the reason in err, for an item she does not have. As JSON: what she wears, and every item
 // (its name, kind, whether it is her own outfit, what it is in words)
 // What her face needs before it is built, on the start's task (it reads flash, which the screen's task may not): her
 // wardrobe, and what she wore. Then, once she is built, face_view_keep_orientation lets go of the layouts of the
 // other orientation (ADR-013). face_view_wear copies out of flash too: on the settings' task (her `wardrobe.*`)
 void face_view_start(void);
 void face_view_keep_orientation(void);
-bool face_view_wear(const char *item, char *err, size_t err_size);
+typedef enum { WEAR_OUTFIT, WEAR_ACCESSORY, WEAR_MAKEUP, WEAR_KINDS } wear_kind_t;
+bool face_view_wear(wear_kind_t kind, const char *item, char *err, size_t err_size);
 size_t face_view_wardrobe(char *buf, size_t size);
-// What she was last told to wear (an outfit, or her accessory: "" for none); false for a face without a wardrobe
-bool face_view_worn(bool outfit, char *out, size_t size);
-// Her outfits or her accessories (with "none" first) as a setting's choices: NUL-separated, ending with ""
-int face_view_wardrobe_items(bool outfit, char *out, size_t size);
+// What she was last told to wear of a kind ("" for none); false for a face without a wardrobe
+bool face_view_worn(wear_kind_t kind, char *out, size_t size);
+// Her items of a kind (but for outfits with "none" first) as a setting's choices: NUL-separated, ending with ""
+int face_view_wardrobe_items(wear_kind_t kind, char *out, size_t size);
 // On the screen's task: her words or her demo on the screen (the screen stays on while they are)
 bool face_view_showing(void);
 // The screen's brightness, kept, and shown at once unless she is lying face down (ADR-011)

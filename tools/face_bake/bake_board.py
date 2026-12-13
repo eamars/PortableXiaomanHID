@@ -241,7 +241,9 @@ def load_wardrobe(name):
     for item, v in json.loads((folder / "wardrobe.json").read_text(encoding="utf-8")).items():
         if v.get("own"):
             out[item] = {**v, "layers": {}}
-        elif v["kind"] in ("outfit", "accessory"):
+        elif v["kind"] == "makeup" and not (folder / item / "layers.json").exists():
+            print(f"{name}: the look {item} has no layers yet (make_layers.py {name} --wardrobe {item}): left out")
+        elif v["kind"] in ("outfit", "accessory", "makeup"):
             if not (folder / item / "layers.json").exists():
                 raise SystemExit(f"{name}: {item} has no layers: make_layers.py {name} --wardrobe {item}")
             out[item] = {**v, "folder": folder / item,
@@ -349,6 +351,9 @@ def bake_layers(name, preview):
                 scaled[f"body@{item}"] = still_of(parts)
             elif w_["kind"] == "accessory" and "headwear" in parts:
                 scaled[f"headwear@{item}"] = parts["headwear"]
+            elif w_["kind"] == "makeup":                 # each of her mouths made up, and her skin where it changes
+                for key, e in parts.items():
+                    scaled[f"{key}@{item}"] = e
         own = next((i for i, w_ in wardrobe.items() if w_.get("own")), None)
         if own is not None and "body" in scaled:
             scaled[f"body@{own}"] = scaled.pop("body")
@@ -454,18 +459,24 @@ def bake_layers(name, preview):
                 drawn.append((key, layer))
         if sheet is not None:
             # Her own outfit and nothing on her head, then each wardrobe item worn alone (ADR-013)
-            def worn(outfit, accessory):
+            def worn(outfit, accessory, look=None):
                 pic = sheet.copy()
+                keys = {k_ for k_, _ in drawn}
                 for key, layer in drawn:
-                    if key.startswith("body@") and key != f"body@{outfit}" or \
-                            key.startswith("headwear@") and key != f"headwear@{accessory}":
+                    item = key.split("@")[1] if "@" in key else None
+                    if item is not None and item not in (outfit, accessory, look):
                         continue
+                    if look and item is None and f"{key}@{look}" in keys:
+                        continue                         # her own mouth, where the look has one
+                    if item == look and key.startswith("mouth_") and key != f"mouth_calm@{look}":
+                        continue                         # the look's other mouths
                     pic.alpha_composite(layer)
                 return pic
             for item, w_ in wardrobe.items():
-                if not w_.get("own") and w_["kind"] in ("outfit", "accessory"):
-                    worn(item if w_["kind"] == "outfit" else own, item if w_["kind"] == "accessory" else None) \
-                        .convert("RGB").save(OUT / f"{name}_{layout}@{item}.png")
+                if not w_.get("own"):
+                    k_ = w_["kind"]
+                    worn(item if k_ == "outfit" else own, item if k_ == "accessory" else None,
+                         item if k_ == "makeup" else None).convert("RGB").save(OUT / f"{name}_{layout}@{item}.png")
             sheet = worn(own, None)
         L_ = spec["layers"]
         ex = np.mean([(L_[s][0] + L_[s][2] / 2) for s in ("eyelash_calm_L", "eyelash_calm_R")]) * k + t[0]
@@ -486,7 +497,7 @@ def bake_layers(name, preview):
     # them into PSRAM at start: it copies the one she wears when she puts it on
     if wardrobe:
         lines = [f"{w_['kind']} {item}{' own' if w_.get('own') else ''}: {w_['words']}" for item, w_ in wardrobe.items()
-                 if w_["kind"] in ("outfit", "accessory")]
+                 if w_["kind"] in ("outfit", "accessory", "makeup")]
         images.append(("wardrobe", 0, 0, 0, 0, FORMAT_TEXT, 0, ("\n".join(lines) + "\n").encode()))
     # Her animation, compiled (ADR-007): her expressions, and how she blinks, looks, talks and changes
     for key, text in animation.compile_pack(anim).items():

@@ -116,10 +116,20 @@ def required(take):
     return parts + (["mouth"] if take.get("mouth") else []) + (["face", "back hair", "front hair"] if take.get("body") else [])
 
 
+def look_state(state):
+    """A look of makeup's split ("wardrobe_<look>+<state>": that state's seed made up): (look, state), else None"""
+    if not state.startswith(WARDROBE) or "+" not in state:
+        return None
+    look, st = state[len(WARDROBE):].split("+", 1)
+    return look, st
+
+
 def wardrobe_needs(name, state):
     """The parts a wardrobe item's split must give: her whole head (her rest is kept where her picture is in no part
     and below her head, so a head part missing would put that part in her body), and the item itself (its top, or what
     is on her head)."""
+    if look_state(state):
+        return ["mouth"]
     item, whole = wardrobe_item(state)
     kind = json.loads((CHARACTERS / name / "wardrobe" / "wardrobe.json").read_text(encoding="utf-8"))[item]["kind"]
     return ["face", "back hair", "front hair"] + (["topwear"] if kind == "outfit" else [] if whole else ["headwear"])
@@ -188,6 +198,10 @@ def wardrobe_item(state):
 def split_input(seeds, state):
     """The picture see-through splits for a state: its seed cut to the crop, or the whole calm picture; for a wardrobe
     item, its picture cut to the crop, or whole."""
+    crop = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))["crop"]
+    if look_state(state):
+        look, st = look_state(state)
+        return Image.open(seeds.parent / "wardrobe" / look / "seeds" / f"{st}.png").convert("RGB").crop(crop)
     item, whole = wardrobe_item(state)
     if item is not None:
         picture = Image.open(seeds.parent / "wardrobe" / f"{item}.png").convert("RGB")
@@ -586,7 +600,7 @@ def build_wardrobe(name, item):
     layers do: every wardrobe picture is her calm picture changed, lined up with it."""
     work = REPO / "logs" / "layers" / name / "split"
     kind = json.loads((CHARACTERS / name / "wardrobe" / "wardrobe.json").read_text(encoding="utf-8"))[item]["kind"]
-    d = work / f"{WARDROBE}{item}"
+    d = work / (f"{WARDROBE}{item}+calm" if kind == "makeup" else f"{WARDROBE}{item}")
     out = CHARACTERS / name / "wardrobe" / item
     out.mkdir(parents=True, exist_ok=True)
     for f in out.glob("*.png"):
@@ -621,6 +635,14 @@ def build_wardrobe(name, item):
         if not (d / "headwear.png").exists() or not shows(load(d / "headwear.png")):
             sys.exit(f"{item}: see-through found nothing she wears on her head in it")
         keep("headwear", load(d / "headwear.png"))
+    elif kind == "makeup":
+        # Each of her mouths made up, taken as her own are (make_layers.build). A look is her lips only: eyeshadow does
+        # not show at the panel's size, and laid at calm's lids it draws a line over every other eye (ADR-013)
+        own_face = under_hair(load(work / "calm" / "face.png"), load(work / "calm" / "front hair.png"))
+        for st in sorted(p.stem for p in (CHARACTERS / name / "wardrobe" / item / "seeds").glob("*.png")):
+            sd = work / f"{WARDROBE}{item}+{st}"
+            m = cut(np.asarray(Image.open(sd / "src_img.png").convert("RGBA")), load(sd / "mouth.png"))
+            keep(f"mouth_{st}", m if TAKES.get(st, {}).get("face") else tone(m, own_face))
     else:
         sys.exit(f"{item}: a {kind} is not built here")
     (out / "layers.json").write_text(json.dumps({"kind": kind, "layers": layers}, indent=1), encoding="utf-8")
@@ -794,11 +816,22 @@ def main_wardrobe(name, items):
     seeds = CHARACTERS / name / "seeds"
     work = REPO / "logs" / "layers" / name / "split"
     spec = json.loads((CHARACTERS / name / "wardrobe" / "wardrobe.json").read_text(encoding="utf-8"))
-    items = items or [i for i, v in spec.items() if v["kind"] in ("outfit", "accessory") and not v.get("own")]
+    items = items or [i for i, v in spec.items() if v["kind"] in ("outfit", "accessory", "makeup") and not v.get("own")]
+
+    looks_unmade = [i for i in items if spec[i]["kind"] == "makeup"
+                    and not list((CHARACTERS / name / "wardrobe" / i / "seeds").glob("*.png"))]
+    for i in looks_unmade:
+        print(f"{i}: no expressions made up yet (make_wardrobe.py {name} {i} --states, then take): left out")
+    items = [i for i in items if i not in looks_unmade]
+
+    def splits_of(i):                       # an outfit or accessory: its picture cut and whole; a look: each state
+        if spec[i]["kind"] == "makeup":
+            return [f"{WARDROBE}{i}+{p.stem}" for p in sorted((CHARACTERS / name / "wardrobe" / i / "seeds").glob("*.png"))]
+        return [f"{WARDROBE}{i}", f"{WARDROBE}{i}_{WHOLE}"]
     def lacking(s):                         # a part it must give that its split has not
         return any(not (work / s / f"{p}.png").exists() or not shows(load(work / s / f"{p}.png"))
                    for p in wardrobe_needs(name, s))
-    todo = [s for i in items for s in (f"{WARDROBE}{i}", f"{WARDROBE}{i}_{WHOLE}")
+    todo = [s for i in items for s in splits_of(i)
             if not (work / s / "source.sha256").exists()
             or (work / s / "source.sha256").read_text().strip() != fingerprint(split_input(seeds, s)) or lacking(s)]
     print("to split:", ", ".join(todo) or "none")

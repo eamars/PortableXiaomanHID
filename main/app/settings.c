@@ -408,38 +408,43 @@ static bool reset_set(const char *value, char *err, size_t err_size) {
     return true;
 }
 
-// What she wears (ADR-013): an outfit and what she wears on her head, of her face's wardrobe. Put on by this task:
-// it copies them out of flash
-static int outfit_choices(char *out, size_t size) { return face_view_wardrobe_items(true, out, size); }
-static int accessory_choices(char *out, size_t size) { return face_view_wardrobe_items(false, out, size); }
+// What she wears (ADR-013): an outfit, what she wears on her head and her makeup, of her face's wardrobe. Put on by
+// this task: it copies them out of flash
+static int outfit_choices(char *out, size_t size) { return face_view_wardrobe_items(WEAR_OUTFIT, out, size); }
+static int accessory_choices(char *out, size_t size) { return face_view_wardrobe_items(WEAR_ACCESSORY, out, size); }
+static int makeup_choices(char *out, size_t size) { return face_view_wardrobe_items(WEAR_MAKEUP, out, size); }
 
 static void outfit_get(char *out, size_t size) {
-    if (!face_view_worn(true, out, size)) {
+    if (!face_view_worn(WEAR_OUTFIT, out, size)) {
         snprintf(out, size, "Her own clothes (her face has no wardrobe)");
     }
 }
 
-static void accessory_get(char *out, size_t size) {
-    if (!face_view_worn(false, out, size) || !out[0]) {
+static void worn_or_none(wear_kind_t kind, char *out, size_t size) {
+    if (!face_view_worn(kind, out, size) || !out[0]) {
         snprintf(out, size, "none");
     }
 }
 
-static bool wear_set(bool outfit, const char *v, char *err, size_t n) {
+static void accessory_get(char *out, size_t size) { worn_or_none(WEAR_ACCESSORY, out, size); }
+static void makeup_get(char *out, size_t size) { worn_or_none(WEAR_MAKEUP, out, size); }
+
+static bool wear_set(wear_kind_t kind, const char *v, char *err, size_t n) {
     char list[512];
-    const int count = face_view_wardrobe_items(outfit, list, sizeof list);
+    const int count = face_view_wardrobe_items(kind, list, sizeof list);
     const char *o = list;
     for (int i = 0; i < count; i++, o += strlen(o) + 1) {
         if (!strcmp(o, v)) {
-            return face_view_wear(v, err, n);
+            return face_view_wear(kind, v, err, n);
         }
     }
     snprintf(err, n, count ? "not one of hers" : "her face has no wardrobe");
     return false;
 }
 
-static bool outfit_set(const char *v, char *err, size_t n) { return wear_set(true, v, err, n); }
-static bool accessory_set(const char *v, char *err, size_t n) { return wear_set(false, v, err, n); }
+static bool outfit_set(const char *v, char *err, size_t n) { return wear_set(WEAR_OUTFIT, v, err, n); }
+static bool accessory_set(const char *v, char *err, size_t n) { return wear_set(WEAR_ACCESSORY, v, err, n); }
+static bool makeup_set(const char *v, char *err, size_t n) { return wear_set(WEAR_MAKEUP, v, err, n); }
 
 // ------------------------------------------------------------------------------------------------ the table
 static const setting_t SETTINGS[] = {
@@ -451,6 +456,8 @@ static const setting_t SETTINGS[] = {
      outfit_choices, outfit_get, outfit_set, NULL},
     {"wardrobe.accessory", "Her", "On her head", "What she wears in her hair, of her face's wardrobe", SETTING_CHOICE,
      false, accessory_choices, accessory_get, accessory_set, NULL},
+    {"wardrobe.makeup", "Her", "Makeup", "Her makeup, of her face's wardrobe", SETTING_CHOICE, false, makeup_choices,
+     makeup_get, makeup_set, NULL},
     {"her.face", "Her", "Face", "Whose face the unit wears (uploaded with xh.py face)", SETTING_STATUS, false, NULL,
      face_get, NULL, NULL},
     {"her.tz", "Her", "Time zone", "The local time she reads", SETTING_CHOICE, false, zone_choices, zone_get,

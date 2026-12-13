@@ -7,9 +7,9 @@
 
 A frame is a dict: eyeL, eyeR, brows, mouth, face (seeds); face_opa (0 to 1: her blush over her calm skin); gaze [x, y]
 (a share of the eye white); turn [x, y] (a share of a full turn); iris [[dx, dy], [dx, dy]] and brow (the same), panel px
-each part is off its own place (the glides); dip (0 or 1: her blink's); outfit and accessory (her wardrobe's items, ADR-013:
-None for her own outfit and nothing on her head), wear_kind (the kind changing: "outfit", "accessory" or None),
-outfit_from and accessory_from (what she wore before it) and wear_new and wear_old (0 to 255: the new item's and the
+each part is off its own place (the glides); dip (0 or 1: her blink's); outfit, accessory and look (her wardrobe's items,
+ADR-013: None for her own outfit, nothing on her head, no makeup), wear_kind (the kind changing: "outfit", "accessory",
+"makeup" or None), outfit_from, accessory_from and look_from (what she wore before it) and wear_new and wear_old (0 to 255: the new item's and the
 old one's opacity through it, `wear_opa`). Both return an RGB image of the panel, each
 colour as RGB565 expanded by shifts, as the unit's own screen grab gives it.
 """
@@ -35,6 +35,7 @@ def frame(e, **kw):
          "face_opa": 1.0 if e["face"] != "calm" else 0.0, "gaze": [0, 0], "turn": list(e.get("turn", [0, 0])),
          "iris": [[0, 0], [0, 0]], "brow": [[0, 0], [0, 0]], "dip": 0, "under": None, "under_opa": 0.0,
          "outfit": None, "accessory": None, "outfit_from": None, "accessory_from": None, "wear_kind": None,
+         "look": None, "look_from": None,
          "wear_new": 255, "wear_old": 0}
     f.update(kw)
     return f
@@ -188,7 +189,14 @@ class Board:
             if it is not None:
                 it[1] += lround(f["brow"][i][0])
                 it[2] += lround(f["brow"][i][1])
-        add(self.layer(f"mouth_{f['mouth']}"))
+        look, was = f.get("look"), f.get("look_from")
+
+        def mouth(look, opa):                    # her mouth as her makeup draws it, or her own
+            if opa > 0:
+                add((look and self.layer(f"mouth_{f['mouth']}@{look}")) or self.layer(f"mouth_{f['mouth']}"), opa)
+        if kind == "makeup":
+            mouth(was, old)
+        mouth(look, new if kind == "makeup" else 255)
         add(self.layer("front_hair"))
         add(self.layer("headwear"))
         acc, before = f.get("accessory"), f.get("accessory_from")
@@ -275,6 +283,16 @@ class Design:
                 pic.alpha_composite(Image.open(folder / f"{k}.png").convert("RGBA"), (L[k][0] - x0, L[k][1] - y0))
             self.stills[item] = (x0, y0, pic)
         return self.stills[item]
+
+    def look_layer(self, look, key):
+        """A look of makeup's layer (x, y, RGBA) in the set's pixels; None for no look or none of this layer (her own
+        then shows)"""
+        if look is None or key not in self.wardrobe[look]["layers"]:
+            return None
+        if (look, key) not in self.stills:
+            x, y, _, _ = self.wardrobe[look]["layers"][key]
+            self.stills[(look, key)] = (x, y, Image.open(self.wardrobe[look]["folder"] / f"{key}.png").convert("RGBA"))
+        return self.stills[(look, key)]
 
     def get(self, key):
         if key not in self.spec["layers"]:
@@ -369,7 +387,11 @@ class Design:
                 for i, s in enumerate(SIDES):
                     put(f"brow_{f['brows']}_{s}", f["brow"][i][0] / k, f["brow"][i][1] / k)
             elif part == "mouth":
-                put(f"mouth_{f['mouth']}")
+                look, was, key = f.get("look"), f.get("look_from"), f"mouth_{f['mouth']}"
+                for item, opa in ([(was, old)] if kind == "makeup" else []) + \
+                        [(look, new if kind == "makeup" else 1.0)]:
+                    if opa > 0:
+                        put(key, opa=opa, worn=self.look_layer(item, key))
             else:
                 put(part)
         # onto the panel: panel px = layer px * k + t

@@ -11,7 +11,7 @@
 
 #define TAG "FaceLayers"
 
-#define ITEMS_MAX 24
+#define ITEMS_MAX 28
 #define LINE_PX 480                // the screen's longer side, and then some
 #define TURN_Y_SHARE 0.6f           // a nod moves the layers less than a turn: the face is longer than it is wide
 
@@ -142,6 +142,29 @@ static void worn(item_t *items, int *n, const char *kind, const char *item, uint
 }
 
 
+// Her mouth as a look of makeup draws it ("mouth_smile@makeup"), or her own (no look, or none of it for this mouth)
+static void mouth(item_t *items, int *n, const char *look, uint8_t opa, const face_layers_state_t *s) {
+    char key[32];
+    const face_image_t *img = NULL;
+    if (opa == 0) {
+        return;
+    }
+    if (look != NULL) {
+        snprintf(key, sizeof(key), "mouth_%s@%s", s->mouth, look);
+        img = layer(key);
+    }
+    if (img == NULL) {
+        snprintf(key, sizeof(key), "mouth_%s", s->mouth);
+        img = layer(key);
+    }
+    const int before = *n;
+    add(items, n, img, s);
+    if (*n > before) {
+        items[*n - 1].opa = opa;
+    }
+}
+
+
 // The layers of a state, back to front
 static int items_of(const face_layers_state_t *s, item_t *items) {
     char key[32];
@@ -206,8 +229,10 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
             items[n - 1].dy += (int16_t) lroundf(s->brow_dy[i]);
         }
     }
-    snprintf(key, sizeof(key), "mouth_%s", s->mouth);
-    add(items, &n, layer(key), s);
+    if (s->changing == 3) {
+        mouth(items, &n, s->look_from, s->wear_old, s);
+    }
+    mouth(items, &n, s->look, s->changing == 3 ? s->wear_new : 255, s);
     add_bent(items, &n, layer("front_hair"), s, s->sway_x);
     add(items, &n, layer("headwear"), s);
     worn(items, &n, "headwear", s->changing == 2 ? s->accessory_from : NULL, s->wear_old, s);

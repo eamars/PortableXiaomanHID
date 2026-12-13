@@ -81,8 +81,8 @@ static const char HELP[] =
     "                                state, why, and for lighting the ms to the panel lit and to its first frame\n"
     "POST /standby?face_down=1       as if she were laid face down (1) or lifted (0): her body's part, to test\n"
     "GET  /pm                        ESP-IDF's power management: its locks, who holds them, the time at each speed\n"
-    "GET  /wardrobe                  her wardrobe (ADR-013): what she wears, and each outfit and accessory she has\n"
-    "POST /wear?item=<name>          put one on, fading from what she wore (item=none: nothing on her head)\n"
+    "GET  /wardrobe                  her wardrobe (ADR-013): what she wears, and each outfit, accessory and makeup\n"
+    "POST /wear?item=<name>          put one on, fading from what she wore; item=none&kind=accessory|makeup: none\n"
     "POST /speed?slow=0              the processor kept at full speed (1: allowed to slow when nothing needs it, the\n"
     "                                default; until the next restart)\n"
     "POST /ask                       a question on her screen, body JSON {\"question\":\"Tea or coffee?\",\"answers\":\n"
@@ -462,20 +462,33 @@ static esp_err_t wardrobe_get(httpd_req_t *req) {
     return ret;
 }
 
-// Put on an item of her wardrobe (item=<name>, or none: nothing on her head)
+// Put on an item of her wardrobe (item=<name>), or take off her accessory or makeup (item=none&kind=accessory|makeup)
 static esp_err_t wear_post(httpd_req_t *req) {
+    static const char *const KEYS[WEAR_KINDS] = {"wardrobe.outfit", "wardrobe.accessory", "wardrobe.makeup"};
     standby_show("the remote control dressed her");      // something to show: the screen lights (ADR-012)
-    char item[32], err[96], list[512];
+    char item[32], kind_name[16], err[96], list[512];
     if (!query(req, "item", item, sizeof(item))) {
-        return reply(req, "400 Bad Request", "text/plain", "item=<name> (GET /wardrobe), or item=none\n");
+        return reply(req, "400 Bad Request", "text/plain",
+                     "item=<name> (GET /wardrobe), or item=none&kind=accessory|makeup\n");
     }
-    // An outfit or an accessory, by which list has it; put on by the settings' task, which may read flash
-    bool outfit = false;
-    const int n = face_view_wardrobe_items(true, list, sizeof list);
-    for (const char *o = list; n > 0 && *o; o += strlen(o) + 1) {
-        outfit = outfit || !strcmp(o, item);
+    // Its kind by which list has it ("none": by kind=, an accessory if not given); put on by the settings' task, which
+    // may read flash
+    wear_kind_t kind = WEAR_ACCESSORY;
+    if (!strcmp(item, "none")) {
+        if (query(req, "kind", kind_name, sizeof(kind_name)) && !strcmp(kind_name, "makeup")) {
+            kind = WEAR_MAKEUP;
+        }
+    } else {
+        for (int k = 0; k < WEAR_KINDS; k++) {
+            const int n = face_view_wardrobe_items((wear_kind_t) k, list, sizeof list);
+            for (const char *o = list; n > 0 && *o; o += strlen(o) + 1) {
+                if (!strcmp(o, item)) {
+                    kind = (wear_kind_t) k;
+                }
+            }
+        }
     }
-    if (!settings_set(outfit ? "wardrobe.outfit" : "wardrobe.accessory", item, err, sizeof err)) {
+    if (!settings_set(KEYS[kind], item, err, sizeof err)) {
         return reply(req, "400 Bad Request", "text/plain", err);
     }
     return reply(req, "200 OK", "text/plain", "ok\n");

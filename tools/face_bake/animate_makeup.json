@@ -1,0 +1,10 @@
+[[0.5, "wear", "coral"],
+ [1.8, "express", "smile"],
+ [3.0, "express", "happy"],
+ [4.4, "express", "shy"],
+ [5.8, "express", "surprised"],
+ [7.0, "wear", "sailor"],
+ [8.2, "wear", "none", "makeup"],
+ [9.4, "express", "neutral"],
+ [10.5, "wear", "shirt"],
+ [11.5, "end"]]

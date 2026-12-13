@@ -69,3 +69,17 @@ What she wears is put on again after a restart.
 **The computer against the unit** (`animate.py xiaoman animate_wardrobe.json --unit`, portrait, 11.5 s: five outfit changes, two accessories, one taken off, two expressions): every frame identical, pixel for pixel (after the fix below; before it, within 8 of 255). The first comparison found two faults, one on each side, now fixed: the computer faded the accessory she wore along with an outfit change, and the board put an accessory on over nothing at once instead of fading it in; both now take the kind of item changing from the frame.
 
 **A recording ran each command 10 ms late** (found here; since ADR-010). With her clock stopped, `/clock?step` moves it on 10 ms at a time and runs LVGL's timers after each; the screen's commands (ADR-010) wait in a queue that is one of those timers, so what the script asked (an expression, a change of clothes) ran 10 ms into the step, where `animate.py` runs it at the step's start, as ADR-008's board did. It showed as her `happy` eyes' passing lids one frame longer on the board, and as each fade on the board about 6 of 255 behind. Now a step first runs the commands waiting (`screen_run_waiting`). Both checks, the expressions (`animate_check.json`, 12 s) and the wardrobe (11.5 s), are identical on the unit and the computer, every frame, pixel for pixel.
+
+## Step 3: makeup on the board (done)
+
+A look of makeup is all her mouths drawn made up, by Qwen, from each of her seeds: Xiaoman's first look, `coral` (coral pink lipstick), worn over any outfit and accessory, in every expression.
+
+**Made:**
+
+- `make_wardrobe.py <name> <look> --states` has Qwen make up each of her expressions' seeds (two candidates each, one sheet, `logs/wardrobe/<name>/<look>_states.png`); `take <look> <state> N` keeps them in `characters/<name>/wardrobe/<look>/seeds/`. Asked only to keep "her mouth", Qwen closed every mouth into neat painted lips (her clenched teeth, her open dizzy mouth gone); told what each mouth is (`MOUTHS`), it keeps them. The picks: one candidate an expression, the mouth closest to her own and her blush kept where she has one.
+- `make_layers.py <name> --wardrobe` splits each made-up seed and keeps its mouth as her own mouths are kept; `bake_board.py` stores them as `mouth_<state>@<look>` (her pack: 5.38 MB of 5.9 MB; a look about 0.2 MB).
+- The board, `render.py` and `animate.py`: makeup is a third kind beside outfit and accessory. With a look on, each mouth is the look's (her own where the look has none); a change fades as clothes do. NVS keeps it per character; settings row `wardrobe.makeup` ("Makeup"); `POST /wear?item=coral`, and `item=none&kind=makeup` takes it off; `/status` and `/wardrobe` say it.
+
+**No eyeshadow.** Laid over her skin as one layer at her calm lids, it showed a pink line over every other eye (above her shut eyes in `happy`, a second crease over open ones), and at the panel's size it cannot be seen at all. Right would mean an eyeshadow layer for every eye state, moved with each eye: work for nothing visible. A look is her lips.
+
+**The computer against the unit** (`animate_makeup.json`, portrait, 11.5 s: the look put on, five expressions, an outfit change over it, the look taken off): every frame identical, pixel for pixel; `animate_wardrobe.json` and `animate_check.json` still identical. Her look is put on again after a restart.
