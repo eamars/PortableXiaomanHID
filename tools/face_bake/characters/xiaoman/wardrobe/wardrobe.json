@@ -1,0 +1,38 @@
+{
+ "sailor": {
+  "kind": "outfit",
+  "seed": 20261301
+ },
+ "sweater": {
+  "kind": "outfit",
+  "seed": 20261302
+ },
+ "hoodie": {
+  "kind": "outfit",
+  "seed": 20261302
+ },
+ "claude_blouse": {
+  "kind": "outfit",
+  "seed": 20261302
+ },
+ "maid": {
+  "kind": "outfit",
+  "seed": 20261302
+ },
+ "hairclip": {
+  "kind": "accessory",
+  "seed": 20261303
+ },
+ "daisy_pin": {
+  "kind": "accessory",
+  "seed": 20261302
+ },
+ "maid_headband": {
+  "kind": "accessory",
+  "seed": 20261301
+ },
+ "makeup": {
+  "kind": "makeup",
+  "seed": 20261303
+ }
+}
