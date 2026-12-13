@@ -24,7 +24,7 @@ From her calm face as the board draws it (`bake_board.py --preview`), all three 
 - **Portrait**: her top, from the collar to the bottom of the screen.
 - **What she wears on her head** (Claude-chan's ribbons and flower, the `headwear` layer) shows in every layout, as does her face, where makeup would be.
 
-So a new outfit is a change mostly seen in portrait; a hairpin, a ribbon or glasses, and her makeup, are seen in every layout.
+So a new outfit is a change mostly seen in portrait. Her makeup is seen in every layout. An accessory is seen in every layout only near her face (by her ear, glasses, a choker): in landscape her face fills the screen and what sits high on her head is off it (step 1).
 
 ### How her picture is made of layers
 
