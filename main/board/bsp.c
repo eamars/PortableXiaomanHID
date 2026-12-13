@@ -2,6 +2,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "app_cfg.h"
 #include "esp_check.h"
 
@@ -12,15 +13,36 @@
 #include "esp_lcd_panel_ops.h"
 
 
+// The panel's link: one SPI device, which ESP-IDF's SPI driver does not share between tasks (two tasks acquiring the
+// same device's bus deadlock: the second waits for a hand-over the first never makes). Every transfer takes this
+static SemaphoreHandle_t display_link;
+
+void display_link_take(void) {
+    xSemaphoreTake(display_link, portMAX_DELAY);
+}
+
+void display_link_give(void) {
+    xSemaphoreGive(display_link);
+}
+
+
 esp_err_t set_display_brightness(esp_lcd_panel_io_handle_t *io_handle, uint8_t brightness_pct) {
     uint32_t lcd_cmd = 0x51;
     lcd_cmd &= 0xff;
     lcd_cmd <<= 8;
     lcd_cmd |= 0x02 << 24;
     uint8_t param = 255 * brightness_pct / 100;
-    esp_lcd_panel_io_tx_param(*io_handle, lcd_cmd, &param,1);
+    display_link_take();
+    const esp_err_t ret = esp_lcd_panel_io_tx_param(*io_handle, lcd_cmd, &param, 1);
+    display_link_give();
+    return ret;
+}
 
-    return ESP_OK;
+esp_err_t set_display_on(esp_lcd_panel_handle_t panel_handle, bool on) {
+    display_link_take();
+    const esp_err_t ret = esp_lcd_panel_disp_on_off(panel_handle, on);
+    display_link_give();
+    return ret;
 }
 
 // The panel module (DO0164, ICNA3311 / CO5300 compatible) powers down as display off, then sleep-in; it needs 50 ms
@@ -35,7 +57,10 @@ static int64_t display_sleep_in_us = 0;
 static esp_err_t display_send_cmd(esp_lcd_panel_io_handle_t io_handle, uint8_t cmd) {
     // The SH8601 driver's QSPI command form, as set_display_brightness
     uint32_t lcd_cmd = (0x02u << 24) | ((uint32_t) cmd << 8);
-    return esp_lcd_panel_io_tx_param(io_handle, lcd_cmd, NULL, 0);
+    display_link_take();
+    const esp_err_t ret = esp_lcd_panel_io_tx_param(io_handle, lcd_cmd, NULL, 0);
+    display_link_give();
+    return ret;
 }
 
 
@@ -72,6 +97,8 @@ static const sh8601_lcd_init_cmd_t lcd_init_cmds[] = {
 };
 
 esp_err_t display_init(esp_lcd_panel_io_handle_t *io_handle, esp_lcd_panel_handle_t *panel_handle, uint8_t brightness_pct) {
+    display_link = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(display_link != NULL, ESP_ERR_NO_MEM, TAG, "no lock for the panel's link");
     // Initialize QSPI Host
     spi_bus_config_t buscfg = SH8601_PANEL_BUS_QSPI_CONFIG(
         LCD_PCLK, 

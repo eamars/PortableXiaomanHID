@@ -1,4 +1,5 @@
 #include "display_flush.h"
+#include "bsp.h"
 #include "app_cfg.h"
 #include "esp_lvgl_port.h"
 #include "esp_lcd_panel_io.h"
@@ -640,8 +641,10 @@ static void display_flush_job(lv_display_t *disp, const lv_area_t *area, uint8_t
             display_flush_fill_strip(src, src_stride, w, h, rotation, dst, pw, r0, r1);
         }
 
+        display_link_take();
         esp_err_t ret = esp_lcd_panel_draw_bitmap(display_flush_ctx.panel_handle,
                                                   px1, py1 + r0, px1 + pw, py1 + r1, dst);
+        display_link_give();
         if (ret != ESP_OK) {
             ESP_LOGE(TAG, "draw_bitmap failed at strip %" PRIu32 "/%" PRIu32 ": %s, frame dropped",
                      queued, strips, esp_err_to_name(ret));

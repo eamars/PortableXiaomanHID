@@ -342,11 +342,11 @@ void display_dark(bool dark) {
     if (dark) {
         // Nothing marks the screen to be drawn while dark (a change would resume LVGL's refresh by itself)
         lv_display_enable_invalidation(d, false);
-        esp_lcd_panel_disp_on_off(panel_handle, false);   // after every strip of the last frame has left the bus
+        set_display_on(panel_handle, false);   // after every strip of the last frame has left the bus
         set_display_sleep(io_handle, true);
     } else {
         set_display_sleep(io_handle, false);
-        esp_lcd_panel_disp_on_off(panel_handle, true);
+        set_display_on(panel_handle, true);
         set_display_brightness(&io_handle, display_brightness());
         lv_display_enable_invalidation(d, true);
         lv_obj_invalidate(lv_screen_active());

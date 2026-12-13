@@ -108,3 +108,13 @@ Built as planned, in four steps. For the owner's hands and eyes:
 - the power button, a pick-up, a knock and lifting her from face down each light the screen from dark;
 - the dimming and the picture after a wake;
 - whether 5 minutes is the right default in daily use, and whether the screen goes dark at the right moments.
+
+## After closing: the screen stopped drawing after a wake (2026-12-13)
+
+**Seen by the owner:** after a pick-up lit the screen, nothing was drawn. The record showed the wake with no first frame, one more frame handed to the panel than finished, the flush task and LVGL's task both idle, and the SPI bus free.
+
+**Cause:** two tasks sent to the panel's one SPI device: the flush task (each frame's strips) and the screen's task (brightness, display on and off, sleep in and out). ESP-IDF's SPI driver does not share one device between tasks: when the second asks for the bus while the first holds it, it waits for a hand-over that never comes. Going dark sent the sleep commands while a frame was still going out, the flush task was left waiting for good, and LVGL waited on that frame at the next wake. The fault was there before this ADR (brightness changes came from the screen's task), but going dark, lighting and dimming made it frequent.
+
+**Fix:** one lock for the panel's link (`bsp.c`), taken for each transfer by whichever task makes it: the commands, and each strip of a frame.
+
+**On the unit:** her face moving (demo), the brightness changed, laid face down and lifted, 0.15 to 0.9 s apart, each cycle checked for its first frame: the firmware before hung at cycle 21; with the lock, all 300 cycles drew.
