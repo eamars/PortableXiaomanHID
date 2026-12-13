@@ -19,7 +19,8 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-009](ADR-009-setup-and-settings/README.md) | Setting up a new unit, and her settings on the device | Built | |
 | [ADR-010](ADR-010-planes-tasks-questions/README.md) | Her face and the pages over it as two planes; one owner of the screen; tasks by how soon they must answer; questions she can ask | Built | |
 | [ADR-011](ADR-011-engine-anywhere/README.md) | Her engine anywhere, and the settings a user is missing | Built | |
-| [ADR-012](ADR-012-standby/README.md) | Her screen dark while nobody is with her, and how fast she answers in every state | Built | All of it |
+| [ADR-012](ADR-012-standby/README.md) | Her screen dark while nobody is with her, and how fast she answers in every state | Built | |
+| [ADR-013](ADR-013-wardrobe/README.md) | Her clothes and her makeup, changed by her | Draft | All of it |
 
 ## Parked
 
