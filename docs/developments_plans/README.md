@@ -21,6 +21,7 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-011](ADR-011-engine-anywhere/README.md) | Her engine anywhere, and the settings a user is missing | Built | |
 | [ADR-012](ADR-012-standby/README.md) | Her screen dark while nobody is with her, and how fast she answers in every state | Built | |
 | [ADR-013](ADR-013-wardrobe/README.md) | Her clothes and her makeup, changed by her | Built | |
+| [ADR-014](ADR-014-screen-fade/README.md) | Her screen fades in and out, and never shows white | Draft | All of it |
 
 ## Parked
 
