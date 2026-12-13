@@ -22,6 +22,10 @@
 // The screen's brightness at start, in percent: an AMOLED keeps a still picture's ghost longer when bright
 #define DISPLAY_BRIGHTNESS_PCT 70
 
+// The panel's own fade (its dimming switch, which has no speed to set): waited at brightness 0 before the panel goes
+// dark, her face still moving (ADR-014)
+#define DISPLAY_FADE_MS 1500
+
 // How the screen is turned until the remote control's /rotate sets it (kept in NVS): 0 and 180 are portrait, 90 and
 // 270 landscape. LVGL turns the picture (the panel's controller cannot)
 #define FACE_ROTATION_DEFAULT 90

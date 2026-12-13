@@ -103,6 +103,7 @@ typedef struct {
 static probe_input_t probes[2];
 static int64_t answer_from_us, answer_read_us;  // a press read, waiting for a refresh that draws
 static bool answer_in_refresh;                  // the refresh running started after that read
+static bool lit;                                // the panel lit after the start (ADR-014)
 static int64_t beat_us;
 
 
@@ -155,6 +156,10 @@ static void stats_event_cb(lv_event_t *e) {
             break;
         case LV_EVENT_REFR_READY: {
             if (refresh_px == 0) break;     // a refresh with nothing to redraw
+            if (!lit) {                     // her first frame: the panel, on since its start at 0, fades in onto it
+                lit = true;
+                set_display_brightness(&io_handle, display_brightness());
+            }
             rtt_frame(refresh_start_us);
             standby_frame(refresh_start_us);
             uint32_t us = (uint32_t) (now - refresh_start_us);
@@ -297,7 +302,7 @@ void display_stats_take(display_stats_t *stats) {
 
 
 esp_err_t lvgl_display_init(i2c_master_bus_handle_t tp_i2c_handle, lv_display_t **disp) {
-    ESP_RETURN_ON_ERROR(display_init(&io_handle, &panel_handle, display_brightness()), TAG, "panel");
+    ESP_RETURN_ON_ERROR(display_init(&io_handle, &panel_handle), TAG, "panel");
     ESP_RETURN_ON_ERROR(touchscreen_init(&touch_handle, tp_i2c_handle, DISP_H_RES_PIXEL, DISP_V_RES_PIXEL, 0),
                         TAG, "touch");
 
@@ -334,7 +339,7 @@ esp_err_t lvgl_display_init(i2c_master_bus_handle_t tp_i2c_handle, lv_display_t 
 }
 
 
-// The panel dark: nothing marked to be drawn, so LVGL draws nothing, then display off and the panel's own sleep (no light, no
+// The panel dark (after its fade to brightness 0, standby.c): nothing marked to be drawn, so LVGL draws nothing, then display off and the panel's own sleep (no light, no
 // heat; its refresh pulses stop, which the flush takes as a gap). Lit: sleep-out (the panel needs 60 ms, set_display_
 // sleep waits them), display on at her brightness, the whole screen drawn again. On the screen's task (ADR-012)
 void display_dark(bool dark) {
@@ -346,8 +351,9 @@ void display_dark(bool dark) {
         set_display_sleep(io_handle, true);
     } else {
         set_display_sleep(io_handle, false);
+        set_display_brightness(&io_handle, 0);
         set_display_on(panel_handle, true);
-        set_display_brightness(&io_handle, display_brightness());
+        set_display_brightness(&io_handle, display_brightness());   // fades in while the screen is drawn (ADR-014)
         lv_display_enable_invalidation(d, true);
         lv_obj_invalidate(lv_screen_active());
     }

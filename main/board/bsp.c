@@ -87,16 +87,14 @@ static const sh8601_lcd_init_cmd_t lcd_init_cmds[] = {
    
     {0x35, (uint8_t []){0x00}, 1, 0},
 
-    {0x53, (uint8_t []){0x20}, 1, 1},
+    {0x53, (uint8_t []){0x28}, 1, 1},   // the panel's own dimming: a brightness change fades (ADR-014)
     {0x63, (uint8_t []){0xFF}, 1, 1},
     {0x51, (uint8_t []){0x00}, 1, 1},
 
-    {0x29, (uint8_t []){0x00}, 0, 10},
-
-    {0x51, (uint8_t []){0xFF}, 1, 0},    //亮度
+    {0x29, (uint8_t []){0x00}, 0, 10},   // on at brightness 0: lit once her first frame is drawn (ADR-014)
 };
 
-esp_err_t display_init(esp_lcd_panel_io_handle_t *io_handle, esp_lcd_panel_handle_t *panel_handle, uint8_t brightness_pct) {
+esp_err_t display_init(esp_lcd_panel_io_handle_t *io_handle, esp_lcd_panel_handle_t *panel_handle) {
     display_link = xSemaphoreCreateMutex();
     ESP_RETURN_ON_FALSE(display_link != NULL, ESP_ERR_NO_MEM, TAG, "no lock for the panel's link");
     // Initialize QSPI Host
@@ -134,9 +132,6 @@ esp_err_t display_init(esp_lcd_panel_io_handle_t *io_handle, esp_lcd_panel_handl
     ESP_ERROR_CHECK(esp_lcd_new_panel_sh8601(*io_handle, &panel_config, panel_handle));
     ESP_ERROR_CHECK(esp_lcd_panel_reset(*panel_handle));
     ESP_ERROR_CHECK(esp_lcd_panel_init(*panel_handle));
-
-    // Set brightness
-    set_display_brightness(io_handle, brightness_pct);
 
     // Set lcd gap
     ESP_ERROR_CHECK(esp_lcd_panel_set_gap(*panel_handle, DISP_PANEL_H_GAP, DISP_PANEL_V_GAP));

@@ -10,6 +10,7 @@
 #include "face_view.h"
 #include "freertos/FreeRTOS.h"
 #include "lvgl.h"
+#include "app_cfg.h"
 #include "bsp.h"
 #include "lvgl_display.h"
 #include "nvs.h"
@@ -48,6 +49,7 @@ static char activity_cause[48] = "start";
 static int32_t off_s = -1;       // read from NVS when first needed
 // The screen's task's own
 static bool face_down;
+static lv_timer_t *fading;       // going dark: the panel fading to brightness 0, still on (ADR-014)
 static int64_t dark_since_us;
 
 
@@ -65,7 +67,18 @@ static int32_t off_seconds(void) {
 }
 
 
-// On the screen's task: to the new state, for the cause given
+// The fade to dark done: her clock stopped, the panel off and asleep. On the screen's task
+static void fade_done(lv_timer_t *t) {
+    (void) t;
+    fading = NULL;                       // a timer run once deletes itself
+    face_view_set_dark(true);
+    display_dark(true);
+    speed_hold(SPEED_SCREEN, false);
+}
+
+
+// On the screen's task: to the new state, for the cause given. Dark begins with the panel's fade to brightness 0,
+// her face still moving; lit during the fade, the brightness only goes back
 static void go(standby_state_t to, const char *cause, int64_t at) {
     const standby_state_t from = state;
     if (to == from) {
@@ -74,9 +87,14 @@ static void go(standby_state_t to, const char *cause, int64_t at) {
     change_t c = {.at = at, .from = from, .to = to};
     snprintf(c.cause, sizeof c.cause, "%s", cause);
     if (to == STANDBY_DARK) {
-        face_view_set_dark(true);
-        display_dark(true);
-        speed_hold(SPEED_SCREEN, false);
+        set_display_brightness(&io_handle, 0);
+        fading = lv_timer_create(fade_done, DISPLAY_FADE_MS, NULL);
+        lv_timer_set_repeat_count(fading, 1);
+    } else if (from == STANDBY_DARK && fading != NULL) {
+        lv_timer_delete(fading);
+        fading = NULL;
+        set_display_brightness(&io_handle, display_brightness());
+        c.lit = esp_timer_get_time();
     } else if (from == STANDBY_DARK) {
         speed_hold(SPEED_SCREEN, true);
         display_dark(false);         // lit at her brightness, the screen drawn again

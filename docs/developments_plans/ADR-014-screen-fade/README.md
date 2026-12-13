@@ -1,6 +1,6 @@
 # ADR-014: Her screen fades in and out, and never shows white
 
-**Status: Draft** (2026-12-14): proposed, waiting for the owner's approval.
+**Status: Built** (2026-12-14): approved by the owner ("Approve ADR-014"); built and measured on the unit, the owner's look on it left: [progress.md](progress.md).
 
 ## What we want
 
