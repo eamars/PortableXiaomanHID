@@ -25,8 +25,9 @@ const face_image_t *face_pack_find(const char *name);
 // Her wardrobe (ADR-013): its images ("<layout>/body@<item>", "<layout>/headwear@<item>") are not copied into PSRAM at
 // start. face_pack_wear copies one item's, every layout's, and face_pack_find finds them from then on; face_pack_unwear
 // lets them go. ESP_ERR_NO_MEM when PSRAM would keep less than keep_free; ESP_ERR_NOT_FOUND when the pack has no such
-// item. On the screen's task, which is the one that reads them; an image let go must no longer be in what the screen
-// composes
+// item. Each face_pack_wear is matched by one face_pack_unwear, and an item's images go when the last is let go; an
+// image let go must no longer be in what the screen composes. face_pack_wear reads flash: never on a task whose stack
+// is in PSRAM (the screen's)
 esp_err_t face_pack_wear(const char *item, size_t keep_free);
 void face_pack_unwear(const char *item);
 

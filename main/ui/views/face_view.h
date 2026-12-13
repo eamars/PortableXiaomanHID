@@ -39,8 +39,15 @@ void face_view_set_dark(bool dark);
 // Her wardrobe (ADR-013): put on an outfit or accessory of hers by name ("none": nothing on her head), fading from what
 // she wore. False, with the reason in err, for an item she does not have. As JSON: what she wears, and every item
 // (its name, kind, whether it is her own outfit, what it is in words)
+// Copies out of flash what she wears and is told to wear: never on the screen's task (its stack is in PSRAM). Open at
+// start, on the start's task, before her face is built; wear on the settings' task (her `wardrobe.*` settings)
+void face_view_wardrobe_open(void);
 bool face_view_wear(const char *item, char *err, size_t err_size);
 size_t face_view_wardrobe(char *buf, size_t size);
+// What she was last told to wear (an outfit, or her accessory: "" for none); false for a face without a wardrobe
+bool face_view_worn(bool outfit, char *out, size_t size);
+// Her outfits or her accessories (with "none" first) as a setting's choices: NUL-separated, ending with ""
+int face_view_wardrobe_items(bool outfit, char *out, size_t size);
 // On the screen's task: her words or her demo on the screen (the screen stays on while they are)
 bool face_view_showing(void);
 // The screen's brightness, kept, and shown at once unless she is lying face down (ADR-011)

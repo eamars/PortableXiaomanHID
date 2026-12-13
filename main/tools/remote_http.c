@@ -38,6 +38,8 @@
 #include "her.h"
 #include "plat.h"
 #include "hx.h"
+#include "crash_report.h"
+#include "screen_shot.h"
 #include "questions.h"
 #include "face_pack.h"
 #include "events.h"
@@ -187,14 +189,15 @@ static esp_err_t status_get(httpd_req_t *req) {
     standby_describe(screen, sizeof screen);
     speed_describe(speed, sizeof speed);
     snprintf(buf, 2 * REPLY_SIZE,
-             "{\"firmware\":\"%s\",\"firmware_check\":%s,\"screen_lock_takers\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_upload\":%s,\"wifi\":%s,\"screen\":%s,\"speed\":%s,\"her\":%s,"
-             "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u,\"min_psram\":%u}",
-             esp_app_get_description()->version, fw, takers, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), upload, net,
+             "{\"firmware\":\"%s\",\"firmware_check\":%s,\"screen_lock_takers\":%s,\"elf_sha256\":\"%s\",\"uptime_s\":%lld,\"reset_reason\":%d,\"last_crash\":%s,\"last_upload\":%s,\"wifi\":%s,\"screen\":%s,\"speed\":%s,\"her\":%s,"
+             "\"free_internal\":%u,\"min_internal\":%u,\"free_psram\":%u,\"min_psram\":%u,\"largest_psram\":%u}",
+             esp_app_get_description()->version, fw, takers, elf, esp_timer_get_time() / 1000000, esp_reset_reason(), crash_report_json(), upload, net,
              screen, speed, face,
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-             (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+             (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
     esp_err_t ret = reply_json(req, buf);
     free(buf);
     return ret;
@@ -305,47 +308,61 @@ static esp_err_t log_get(httpd_req_t *req) {
 }
 
 
-// The screen as LVGL draws it, as a 24-bit BMP. Drawn again for the picture, so it costs one full render
+// The screen as LVGL draws it, as a 24-bit BMP. Drawn again for the picture, a band of rows at a time from the bottom
+// (a BMP's order), each under LVGL's lock: a buffer the size of the screen (255 KB) would be the firmware's largest
+// use of PSRAM. What changes between bands shows changed in the picture; xh.py record stops her clock meanwhile
+#define SHOT_BAND 38                // rows a band: 456 / 12
+
 static esp_err_t screen_get(httpd_req_t *req) {
-    lv_draw_buf_t *shot = NULL;
-    screen_read_lock(true);
-    if (lvgl_port_lock(1000)) {
-        shot = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
-        lvgl_port_unlock();
+    const int32_t w = lv_display_get_horizontal_resolution(NULL), h = lv_display_get_vertical_resolution(NULL);
+    const uint32_t row = (uint32_t) w * 3, size = 54 + row * h;
+    lv_draw_buf_t *band = lv_draw_buf_create(w, SHOT_BAND, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    uint8_t *line = malloc(row);
+    if (band == NULL || line == NULL) {
+        lv_draw_buf_destroy(band);
+        free(line);
+        return reply(req, "500 Internal Server Error", "text/plain", "no memory for a picture\n");
     }
-    screen_read_lock(false);
-    if (shot == NULL) {
-        return reply(req, "500 Internal Server Error", "text/plain", "no snapshot\n");
-    }
-    const uint32_t w = shot->header.w, h = shot->header.h, row = w * 3;   // 456 * 3 needs no padding
-    const uint32_t size = 54 + row * h;
     uint8_t head[54] = {'B', 'M'};
     #define PUT32(at, v) do { head[at] = (v) & 255; head[at + 1] = ((v) >> 8) & 255; \
                               head[at + 2] = ((v) >> 16) & 255; head[at + 3] = ((v) >> 24) & 255; } while (0)
     PUT32(2, size);
     PUT32(10, 54);
     PUT32(14, 40);
-    PUT32(18, w);
-    PUT32(22, h);
+    PUT32(18, (uint32_t) w);
+    PUT32(22, (uint32_t) h);
     head[26] = 1;
     head[28] = 24;
     PUT32(34, row * h);
     #undef PUT32
     httpd_resp_set_type(req, "image/bmp");
     esp_err_t ret = httpd_resp_send_chunk(req, (const char *) head, sizeof(head));
-    uint8_t *line = malloc(row);
-    for (int32_t y = (int32_t) h - 1; y >= 0 && line != NULL && ret == ESP_OK; y--) {
-        const uint16_t *px = (const uint16_t *) (shot->data + y * shot->header.stride);
-        for (uint32_t x = 0; x < w; x++) {
-            const uint16_t c = px[x];
-            line[x * 3] = (uint8_t) ((c & 0x1F) << 3);
-            line[x * 3 + 1] = (uint8_t) (((c >> 5) & 0x3F) << 2);
-            line[x * 3 + 2] = (uint8_t) ((c >> 11) << 3);
+    for (int32_t y1 = h; y1 > 0 && ret == ESP_OK; y1 -= SHOT_BAND) {
+        const int32_t y0 = y1 - SHOT_BAND < 0 ? 0 : y1 - SHOT_BAND;
+        bool drawn = false;
+        screen_read_lock(true);
+        if (lvgl_port_lock(1000)) {
+            drawn = screen_shot_band(band, y1 - SHOT_BAND);     // the top band reaches above the screen: clipped
+            lvgl_port_unlock();
         }
-        ret = httpd_resp_send_chunk(req, (const char *) line, row);
+        screen_read_lock(false);
+        if (!drawn) {
+            ret = ESP_FAIL;
+            break;
+        }
+        for (int32_t y = y1 - 1; y >= y0 && ret == ESP_OK; y--) {
+            const uint16_t *px = (const uint16_t *) (band->data + (y - (y1 - SHOT_BAND)) * band->header.stride);
+            for (int32_t x = 0; x < w; x++) {
+                const uint16_t c = px[x];
+                line[x * 3] = (uint8_t) ((c & 0x1F) << 3);
+                line[x * 3 + 1] = (uint8_t) (((c >> 5) & 0x3F) << 2);
+                line[x * 3 + 2] = (uint8_t) ((c >> 11) << 3);
+            }
+            ret = httpd_resp_send_chunk(req, (const char *) line, row);
+        }
     }
     free(line);
-    lv_draw_buf_destroy(shot);
+    lv_draw_buf_destroy(band);
     return ret == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : ret;
 }
 
@@ -448,11 +465,17 @@ static esp_err_t wardrobe_get(httpd_req_t *req) {
 // Put on an item of her wardrobe (item=<name>, or none: nothing on her head)
 static esp_err_t wear_post(httpd_req_t *req) {
     standby_show("the remote control dressed her");      // something to show: the screen lights (ADR-012)
-    char item[32], err[96];
+    char item[32], err[96], list[512];
     if (!query(req, "item", item, sizeof(item))) {
         return reply(req, "400 Bad Request", "text/plain", "item=<name> (GET /wardrobe), or item=none\n");
     }
-    if (!face_view_wear(item, err, sizeof err)) {
+    // An outfit or an accessory, by which list has it; put on by the settings' task, which may read flash
+    bool outfit = false;
+    const int n = face_view_wardrobe_items(true, list, sizeof list);
+    for (const char *o = list; n > 0 && *o; o += strlen(o) + 1) {
+        outfit = outfit || !strcmp(o, item);
+    }
+    if (!settings_set(outfit ? "wardrobe.outfit" : "wardrobe.accessory", item, err, sizeof err)) {
         return reply(req, "400 Bad Request", "text/plain", err);
     }
     return reply(req, "200 OK", "text/plain", "ok\n");

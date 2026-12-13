@@ -9,6 +9,8 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #define TAG "FacePack"
 
@@ -41,11 +43,13 @@ typedef struct {
     face_image_t image;
     uint32_t offset;                // a wardrobe image's place in the partition: copied only while she wears it
     uint8_t *worn;                  // its copy in PSRAM while she wears it, else NULL
+    uint16_t wearers;               // face_pack_wear calls not yet let go by face_pack_unwear
 } pack_image_t;
 
 static pack_image_t *images = NULL;
 static uint32_t image_count = 0;
 static const esp_partition_t *face_part;
+static SemaphoreHandle_t wear_lock;     // putting on (the settings' task) and letting go (the screen's task)
 
 
 // A wardrobe image (ADR-013): "<layout>/body@<item>" or "<layout>/headwear@<item>"
@@ -119,6 +123,7 @@ esp_err_t face_pack_init(void) {
         end = e.offset + e.size > end ? e.offset + e.size : end;
     }
     face_part = part;
+    wear_lock = xSemaphoreCreateMutex();
 
     // Her face is copied into PSRAM and the flash let go: while any flash is mapped, every write to flash (her storage,
     // settings) switches the cache off, PSRAM with it, and the screen stops for each erase (ADR-010). Kept in flash only
@@ -165,7 +170,7 @@ static bool of_item(const char *name, const char *item) {
 }
 
 
-esp_err_t face_pack_wear(const char *item, size_t keep_free) {
+static esp_err_t wear_locked(const char *item, size_t keep_free) {
     uint32_t need = 0, found = 0, lo = UINT32_MAX, hi = 0;
     for (uint32_t i = 0; i < image_count; i++) {
         const pack_image_t *img = &images[i];
@@ -183,7 +188,7 @@ esp_err_t face_pack_wear(const char *item, size_t keep_free) {
         return ESP_ERR_NOT_FOUND;
     }
     if (need == 0) {
-        return ESP_OK;                              // worn already
+        return ESP_OK;                              // worn already, or read from flash
     }
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < need + keep_free) {
         ESP_LOGW(TAG, "No room for %s: %" PRIu32 " KB wanted, %u KB of PSRAM free, %u KB kept for the rest", item,
@@ -210,21 +215,42 @@ esp_err_t face_pack_wear(const char *item, size_t keep_free) {
         img->image.dsc.data = img->worn;
     }
     esp_partition_munmap(handle);
-    if (ret != ESP_OK) {
-        face_pack_unwear(item);
+    return ret;
+}
+
+
+static void let_go(const char *item) {
+    for (uint32_t i = 0; i < image_count; i++) {
+        pack_image_t *img = &images[i];
+        if (of_item(img->name, item) && img->wearers > 0 && --img->wearers == 0 && img->worn != NULL) {
+            img->image.dsc.data = NULL;
+            heap_caps_free(img->worn);
+            img->worn = NULL;
+        }
     }
+}
+
+
+esp_err_t face_pack_wear(const char *item, size_t keep_free) {
+    xSemaphoreTake(wear_lock, portMAX_DELAY);
+    const esp_err_t ret = wear_locked(item, keep_free);
+    for (uint32_t i = 0; i < image_count; i++) {
+        if (of_item(images[i].name, item)) {
+            images[i].wearers++;        // on failure too: let_go below undoes it, and frees what was copied
+        }
+    }
+    if (ret != ESP_OK) {
+        let_go(item);
+    }
+    xSemaphoreGive(wear_lock);
     return ret;
 }
 
 
 void face_pack_unwear(const char *item) {
-    for (uint32_t i = 0; i < image_count; i++) {
-        if (of_item(images[i].name, item) && images[i].worn != NULL) {
-            images[i].image.dsc.data = NULL;
-            heap_caps_free(images[i].worn);
-            images[i].worn = NULL;
-        }
-    }
+    xSemaphoreTake(wear_lock, portMAX_DELAY);
+    let_go(item);
+    xSemaphoreGive(wear_lock);
 }
 
 

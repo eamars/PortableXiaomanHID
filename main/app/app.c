@@ -32,6 +32,7 @@
 #include <string.h>
 #include "log_ring.h"
 #include "lvgl_display.h"
+#include "crash_report.h"
 #include "remote_http.h"
 #include "wifi.h"
 
@@ -108,6 +109,7 @@ void app_main(void) {
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+    crash_report_read();    // a crash's task and backtrace, for /status
     her_zone_start();   // the local time, before anything reads the clock (ADR-011)
     speed_start();      // the processor slows only when nothing needs it (ADR-012)
     ESP_ERROR_CHECK(esp_netif_init());
@@ -115,6 +117,7 @@ void app_main(void) {
     ESP_ERROR_CHECK(gpio_install_isr_service(0));   // the panel's TE line and the touch screen
 
     face_pack_init();   // without a face the screen says so, and the remote control can upload one
+    face_view_wardrobe_open();   // what she wore, out of flash: here, not on the screen's task (ADR-013)
 
     lv_display_t *disp = NULL;
     i2c_master_bus_handle_t i2c0 = i2c0_init();

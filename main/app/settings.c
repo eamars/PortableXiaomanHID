@@ -16,6 +16,7 @@
 #include "esp_heap_caps.h"
 #include "her.h"
 #include "face_pack.h"
+#include "face_view.h"
 #include <ctype.h>
 #include <strings.h>
 #include "lvgl_display.h"
@@ -407,12 +408,49 @@ static bool reset_set(const char *value, char *err, size_t err_size) {
     return true;
 }
 
+// What she wears (ADR-013): an outfit and what she wears on her head, of her face's wardrobe. Put on by this task:
+// it copies them out of flash
+static int outfit_choices(char *out, size_t size) { return face_view_wardrobe_items(true, out, size); }
+static int accessory_choices(char *out, size_t size) { return face_view_wardrobe_items(false, out, size); }
+
+static void outfit_get(char *out, size_t size) {
+    if (!face_view_worn(true, out, size)) {
+        snprintf(out, size, "Her own clothes (her face has no wardrobe)");
+    }
+}
+
+static void accessory_get(char *out, size_t size) {
+    if (!face_view_worn(false, out, size) || !out[0]) {
+        snprintf(out, size, "none");
+    }
+}
+
+static bool wear_set(bool outfit, const char *v, char *err, size_t n) {
+    char list[512];
+    const int count = face_view_wardrobe_items(outfit, list, sizeof list);
+    const char *o = list;
+    for (int i = 0; i < count; i++, o += strlen(o) + 1) {
+        if (!strcmp(o, v)) {
+            return face_view_wear(v, err, n);
+        }
+    }
+    snprintf(err, n, count ? "not one of hers" : "her face has no wardrobe");
+    return false;
+}
+
+static bool outfit_set(const char *v, char *err, size_t n) { return wear_set(true, v, err, n); }
+static bool accessory_set(const char *v, char *err, size_t n) { return wear_set(false, v, err, n); }
+
 // ------------------------------------------------------------------------------------------------ the table
 static const setting_t SETTINGS[] = {
     {"her.agent", "Her", "Her agent", "On: she answers what happens to her and the chat. Off: nothing on the unit "
      "answers them, for another agent to drive her", SETTING_SWITCH, false, NULL, agent_get, agent_set, NULL},
     {"her.character", "Her", "Character", "Whose character she runs (her face is uploaded with her)", SETTING_CHOICE,
      true, character_choices, character_get, character_set, NULL},
+    {"wardrobe.outfit", "Her", "Outfit", "What she wears, of her face's wardrobe", SETTING_CHOICE, false,
+     outfit_choices, outfit_get, outfit_set, NULL},
+    {"wardrobe.accessory", "Her", "On her head", "What she wears in her hair, of her face's wardrobe", SETTING_CHOICE,
+     false, accessory_choices, accessory_get, accessory_set, NULL},
     {"her.face", "Her", "Face", "Whose face the unit wears (uploaded with xh.py face)", SETTING_STATUS, false, NULL,
      face_get, NULL, NULL},
     {"her.tz", "Her", "Time zone", "The local time she reads", SETTING_CHOICE, false, zone_choices, zone_get,

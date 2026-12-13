@@ -488,10 +488,10 @@ def bake_layers(name, preview):
         lines = [f"{w_['kind']} {item}{' own' if w_.get('own') else ''}: {w_['words']}" for item, w_ in wardrobe.items()
                  if w_["kind"] in ("outfit", "accessory")]
         images.append(("wardrobe", 0, 0, 0, 0, FORMAT_TEXT, 0, ("\n".join(lines) + "\n").encode()))
-    images.sort(key=lambda i: "@" in i[0])          # stable: her wardrobe's images last
     # Her animation, compiled (ADR-007): her expressions, and how she blinks, looks, talks and changes
     for key, text in animation.compile_pack(anim).items():
         images.append((key, 0, 0, 0, 0, FORMAT_TEXT, 0, text.encode()))
+    images.sort(key=lambda i: "@" in i[0])          # stable: her wardrobe's images last, after all she always uses
 
     head = struct.pack("<4sII", b"XFAC", PACK_VERSION, len(images))
     entry = struct.Struct("<32shhHHHhII")
