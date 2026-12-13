@@ -4,7 +4,8 @@ accessory and look of makeup she can wear, lined up with her calm picture as her
 `make_wardrobe.py <name> [item ...]` makes TRIES candidates of each item named (every item with none), each moved back
 onto her calm picture (image_service.align), into logs/wardrobe/<name>/<item>_<n>.png with a sheet of them,
 <item>.png, for the owner to pick from. `take <item> N` keeps candidate N as characters/<name>/wardrobe/<item>.png,
-which make_layers.py splits like a seed. The prompts are in ITEMS; how far each candidate changed her calm picture is
+which make_layers.py --wardrobe splits. wardrobe.json lists her wardrobe: each item's kind, the seed it was made with,
+and `words`, what it is in a few words, as her agent is told it; her own outfit is in it too, `own`, with no picture. The prompts are in ITEMS; how far each candidate changed her calm picture is
 printed, and the sheet shows where it changed.
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_wardrobe.py <name> [item ... | take ITEM N]
@@ -90,7 +91,7 @@ def main():
         shutil.copy(logs / f"{item}_{n}.png", folder / f"{item}.png")
         spec_path = folder / "wardrobe.json"
         spec = json.loads(spec_path.read_text(encoding="utf-8")) if spec_path.exists() else {}
-        spec[item] = {"kind": ITEMS[item][0], "seed": SEED + n - 1}
+        spec.setdefault(item, {}).update({"kind": ITEMS[item][0], "seed": SEED + n - 1})
         spec_path.write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
         print(f"{item}: candidate {n} kept as {folder / (item + '.png')}")
         return

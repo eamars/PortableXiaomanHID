@@ -1,6 +1,7 @@
 #ifndef FACE_PACK_H
 #define FACE_PACK_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "lvgl.h"
@@ -20,6 +21,14 @@ esp_err_t face_pack_init(void);
 
 // Any entry by its name, e.g. "face/eyelash_calm_L" or "expressions"; NULL if it is not in the pack
 const face_image_t *face_pack_find(const char *name);
+
+// Her wardrobe (ADR-013): its images ("<layout>/body@<item>", "<layout>/headwear@<item>") are not copied into PSRAM at
+// start. face_pack_wear copies one item's, every layout's, and face_pack_find finds them from then on; face_pack_unwear
+// lets them go. ESP_ERR_NO_MEM when PSRAM would keep less than keep_free; ESP_ERR_NOT_FOUND when the pack has no such
+// item. On the screen's task, which is the one that reads them; an image let go must no longer be in what the screen
+// composes
+esp_err_t face_pack_wear(const char *item, size_t keep_free);
+void face_pack_unwear(const char *item);
 
 // A text entry of the pack ("faces"), as a string of ours (kept for the pack's life); NULL if the pack has none
 const char *face_pack_text(const char *name);

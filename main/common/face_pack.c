@@ -13,7 +13,7 @@
 #define TAG "FacePack"
 
 #define FACE_PACK_MAGIC "XFAC"
-#define FACE_PACK_VERSION 3
+#define FACE_PACK_VERSION 4      // 4: her wardrobe (ADR-013); 3, without one, is read alike
 #define FACE_PACK_NAME_LEN 32
 #define FACE_PACK_MAX_IMAGES 1024
 
@@ -39,10 +39,19 @@ typedef struct __attribute__((packed)) {
 typedef struct {
     char name[FACE_PACK_NAME_LEN];
     face_image_t image;
+    uint32_t offset;                // a wardrobe image's place in the partition: copied only while she wears it
+    uint8_t *worn;                  // its copy in PSRAM while she wears it, else NULL
 } pack_image_t;
 
 static pack_image_t *images = NULL;
 static uint32_t image_count = 0;
+static const esp_partition_t *face_part;
+
+
+// A wardrobe image (ADR-013): "<layout>/body@<item>" or "<layout>/headwear@<item>"
+static bool of_wardrobe(const char *name) {
+    return strchr(name, '@') != NULL;
+}
 
 
 esp_err_t face_pack_init(void) {
@@ -59,7 +68,7 @@ esp_err_t face_pack_init(void) {
         esp_partition_munmap(handle);
         return ESP_ERR_INVALID_STATE;
     }
-    if (head->version != FACE_PACK_VERSION) {
+    if (head->version != FACE_PACK_VERSION && head->version != 3) {
         ESP_LOGE(TAG, "The face in the `face` partition is of version %" PRIu32 ", not %d: bake it again "
                  "(tools/face_bake/bake_board.py) and upload it", head->version, FACE_PACK_VERSION);
         esp_partition_munmap(handle);
@@ -101,9 +110,15 @@ esp_err_t face_pack_init(void) {
             .data_size = e.size,
             .data = (const uint8_t *) map + e.offset,
         };
+        img->offset = e.offset;
+        if (of_wardrobe(img->name)) {
+            img->image.dsc.data = NULL;             // in flash until she wears it (face_pack_wear)
+            continue;
+        }
         bytes += e.size;
         end = e.offset + e.size > end ? e.offset + e.size : end;
     }
+    face_part = part;
 
     // Her face is copied into PSRAM and the flash let go: while any flash is mapped, every write to flash (her storage,
     // settings) switches the cache off, PSRAM with it, and the screen stops for each erase (ADR-010). Kept in flash only
@@ -113,11 +128,18 @@ esp_err_t face_pack_init(void) {
     if (copy != NULL) {
         memcpy(copy, map, end);
         for (uint32_t i = 0; i < image_count; i++) {
-            images[i].image.dsc.data = copy + (images[i].image.dsc.data - (const uint8_t *) map);
+            if (images[i].image.dsc.data != NULL) {
+                images[i].image.dsc.data = copy + (images[i].image.dsc.data - (const uint8_t *) map);
+            }
         }
         esp_partition_munmap(handle);
         ESP_LOGI(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, in PSRAM", image_count, bytes / 1024);
     } else {
+        for (uint32_t i = 0; i < image_count; i++) {
+            if (of_wardrobe(images[i].name)) {
+                images[i].image.dsc.data = (const uint8_t *) map + images[i].offset;   // all of her read from flash
+            }
+        }
         ESP_LOGW(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, read from flash (%u KB of PSRAM free, %u KB kept for the "
                  "rest): each flash erase stops the screen", image_count, bytes / 1024, (unsigned) (free_psram / 1024),
                  (unsigned) (FACE_PSRAM_LEFT / 1024));
@@ -129,10 +151,80 @@ esp_err_t face_pack_init(void) {
 const face_image_t *face_pack_find(const char *name) {
     for (uint32_t i = 0; i < image_count; i++) {
         if (strcmp(images[i].name, name) == 0) {
-            return &images[i].image;
+            return images[i].image.dsc.data != NULL ? &images[i].image : NULL;
         }
     }
     return NULL;
+}
+
+
+// Whether an image is of this wardrobe item: its name ends in "@<item>"
+static bool of_item(const char *name, const char *item) {
+    const char *at = strchr(name, '@');
+    return at != NULL && strcmp(at + 1, item) == 0;
+}
+
+
+esp_err_t face_pack_wear(const char *item, size_t keep_free) {
+    uint32_t need = 0, found = 0, lo = UINT32_MAX, hi = 0;
+    for (uint32_t i = 0; i < image_count; i++) {
+        const pack_image_t *img = &images[i];
+        if (!of_item(img->name, item)) {
+            continue;
+        }
+        found++;
+        if (img->image.dsc.data == NULL) {                 // neither copied nor read from flash
+            need += img->image.dsc.data_size;
+            lo = img->offset < lo ? img->offset : lo;
+            hi = img->offset + img->image.dsc.data_size > hi ? img->offset + img->image.dsc.data_size : hi;
+        }
+    }
+    if (found == 0) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (need == 0) {
+        return ESP_OK;                              // worn already
+    }
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < need + keep_free) {
+        ESP_LOGW(TAG, "No room for %s: %" PRIu32 " KB wanted, %u KB of PSRAM free, %u KB kept for the rest", item,
+                 need / 1024, (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned) (keep_free / 1024));
+        return ESP_ERR_NO_MEM;
+    }
+    // Only its bytes mapped, and only while they are copied: while any flash is mapped, every write to flash stops the
+    // screen
+    const void *map = NULL;
+    esp_partition_mmap_handle_t handle;
+    ESP_RETURN_ON_ERROR(esp_partition_mmap(face_part, lo, hi - lo, ESP_PARTITION_MMAP_DATA, &map, &handle), TAG, "mmap");
+    esp_err_t ret = ESP_OK;
+    for (uint32_t i = 0; i < image_count && ret == ESP_OK; i++) {
+        pack_image_t *img = &images[i];
+        if (!of_item(img->name, item) || img->image.dsc.data != NULL) {
+            continue;
+        }
+        img->worn = heap_caps_malloc(img->image.dsc.data_size, MALLOC_CAP_SPIRAM);
+        if (img->worn == NULL) {
+            ret = ESP_ERR_NO_MEM;
+            break;
+        }
+        memcpy(img->worn, (const uint8_t *) map + (img->offset - lo), img->image.dsc.data_size);
+        img->image.dsc.data = img->worn;
+    }
+    esp_partition_munmap(handle);
+    if (ret != ESP_OK) {
+        face_pack_unwear(item);
+    }
+    return ret;
+}
+
+
+void face_pack_unwear(const char *item) {
+    for (uint32_t i = 0; i < image_count; i++) {
+        if (of_item(images[i].name, item) && images[i].worn != NULL) {
+            images[i].image.dsc.data = NULL;
+            heap_caps_free(images[i].worn);
+            images[i].worn = NULL;
+        }
+    }
 }
 
 

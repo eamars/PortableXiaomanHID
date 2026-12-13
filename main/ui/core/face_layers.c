@@ -127,12 +127,33 @@ static void add(item_t *items, int *n, const face_image_t *img, const face_layer
 }
 
 
+// A wardrobe item's layer ("body@sailor") at an opacity; nothing for no item or none of it showing
+static void worn(item_t *items, int *n, const char *kind, const char *item, uint8_t opa, const face_layers_state_t *s) {
+    char key[32];
+    if (item == NULL || opa == 0) {
+        return;
+    }
+    snprintf(key, sizeof(key), "%s@%s", kind, item);
+    const int before = *n;
+    add(items, n, layer(key), s);
+    if (*n > before) {
+        items[*n - 1].opa = opa;
+    }
+}
+
+
 // The layers of a state, back to front
 static int items_of(const face_layers_state_t *s, item_t *items) {
     char key[32];
     int n = 0;
     add(items, &n, layer("back"), s);
-    add(items, &n, layer("body"), s);       // still, over what turns behind her face (a pack may have none)
+    // still, over what turns behind her face (a pack may have none): her outfit, over the one before while it changes
+    if (s->outfit == NULL) {
+        add(items, &n, layer("body"), s);
+    } else {
+        worn(items, &n, "body", s->outfit_from, s->wear_old, s);
+        worn(items, &n, "body", s->outfit, s->outfit_from != NULL ? s->wear_new : 255, s);
+    }
     add(items, &n, layer("face"), s);
     add(items, &n, layer("nose"), s);
     // Other skins (her blush, its own nose drawn in) over her calm skin and nose, each shown by its opacity: the one
@@ -189,6 +210,8 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
     add(items, &n, layer(key), s);
     add_bent(items, &n, layer("front_hair"), s, s->sway_x);
     add(items, &n, layer("headwear"), s);
+    worn(items, &n, "headwear", s->accessory_from, s->wear_old, s);
+    worn(items, &n, "headwear", s->accessory, s->accessory_from != NULL ? s->wear_new : 255, s);
     return n;
 }
 

@@ -111,7 +111,7 @@ def compile_pack(anim):
     lines += [f"glance {g['look'][0]} {g['look'][1]} {g['rest'][0]} {g['rest'][1]} {g['after'][0]} {g['after'][1]}",
               f"talk {t['every'][0]} {t['every'][1]} " + " ".join(m if m else "-" for m in t["mouths"])]
     lines += [f"moment {n} {s if s else '-'} {ms}" for n, (s, ms) in anim["moments"].items()]
-    lines += [f"ease {c['ease']:g}", f"pass {c['pass'][0]} {c['pass'][1]}", f"blush {c['blush']}"]
+    lines += [f"ease {c['ease']:g}", f"pass {c['pass'][0]} {c['pass'][1]}", f"blush {c['blush']}", f"wear {c['wear']}"]
     # What an agent may choose (ADR-008): each expression with what it shows, a line each "face<TAB>name<TAB>when";
     # then where she can look, "look<TAB>name"
     faces = []
@@ -165,6 +165,8 @@ def parse(texts):
             anim["change"]["pass"] = [w[0], int(w[1])]
         elif k == "blush":
             anim["change"]["blush"] = int(w[0])
+        elif k == "wear":
+            anim["change"]["wear"] = int(w[0])
     return anim
 
 

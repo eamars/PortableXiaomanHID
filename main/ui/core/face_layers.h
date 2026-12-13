@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "lvgl.h"
 
-// Her face composed from her layers (a version 3 face pack, tools/face_bake/bake_board.py) into a frame the size of the
+// Her face composed from her layers (a version 3 or 4 face pack, tools/face_bake/bake_board.py) into a frame the size of the
 // screen: her back, her skin, her nose, each eye (its white, its iris clipped by the white, its lashes), her brows, her
 // mouth, her front hair and what she wears in it. A small turn of her head moves each layer by its depth; her gaze
 // moves her irises. Only the rectangle that changed is composed again.
@@ -23,6 +23,10 @@ typedef struct {
     uint8_t face_opa;               // how much of `face`'s skin shows over her calm skin, 0 to 255: her blush fading
     const char *under;              // a skin under `face`'s (NULL: none): the blush before it, fading out
     uint8_t under_opa;              // how much of `under`'s skin shows over her calm skin, 0 to 255
+    // What she wears (ADR-013): her outfit and her accessory (NULL: a pack without a wardrobe draws its `body`; no
+    // accessory), and through a change the one before each (NULL: none), the new at wear_new over the old at wear_old
+    const char *outfit, *outfit_from, *accessory, *accessory_from;
+    uint8_t wear_new, wear_old;
 } face_layers_state_t;
 
 // Start composing a layout ("face", "talk", "portrait") into `frame` (RGB565, w × h). False if the pack has none

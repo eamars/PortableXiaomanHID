@@ -45,7 +45,7 @@
  "glance": {"about": "She looks aside for look ms, at you for rest ms, and first after a look she was told: after.", "look": [700, 1800], "rest": [2500, 7000], "after": [1500, 4000]},
  "talk": {"about": "While she talks her mouth changes every so often to one of these (null: her expression's own).", "every": [90, 150], "mouths": ["talk_a", "talk", "surprised", "talk", "talk_a", null]},
  "change": {
-  "about": "Between expressions: her irises, brows, gaze and head ease this share of the way each 10 ms; an eye opening or shutting shows these lids so long; her blush fades over blush ms.",
-  "ease": 0.12, "pass": ["sleepy", 50], "blush": 300
+  "about": "Between expressions: her irises, brows, gaze and head ease this share of the way each 10 ms; an eye opening or shutting shows these lids so long; her blush fades over blush ms. A change of what she wears (ADR-013) takes wear ms: the new item fades in over the old in its first half, the old fades out in its second.",
+  "ease": 0.12, "pass": ["sleepy", 50], "blush": 300, "wear": 800
  }
 }

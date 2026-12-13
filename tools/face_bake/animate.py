@@ -9,7 +9,8 @@ frames on both.
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\animate.py <name> <script.json> [--layout portrait]
                     [--fps 20] [--seed 1] [--unit]
-The script is xh.py record's: a JSON list of [seconds, command, args...], with express (name), look (dir, ms) and end.
+The script is xh.py record's: a JSON list of [seconds, command, args...], with express (name), look (dir, ms), wear
+(an item of her wardrobe, or none: nothing on her head) and end.
 Writes logs/animate_<name>.gif. --unit also records the same script on the unit (her pack on it, the same layout, her
 agent off, level, nobody touching her), writes logs/animate_<name>_unit.gif, and compares the two frame by frame.
 """
@@ -20,7 +21,7 @@ import sys
 
 import numpy as np
 
-from render import Board, difference, pack_animation
+from render import Board, difference, pack_animation, wear_opa
 
 HERE = pathlib.Path(__file__).parent
 REPO = HERE.parents[1]
@@ -52,6 +53,7 @@ class Sim:
         self.ease = F(c["ease"])
         self.pass_lid, self.pass_ms = c["pass"]
         self.blush_s = F(c["blush"] / 1000)
+        self.wear_ms = c.get("wear", 800)
         self.rng = seed & 0xFFFFFFFF
         # face_view_fix: at rest, her blink and glance clocks from the seed
         self.now = 0
@@ -66,6 +68,9 @@ class Sim:
         self.under, self.under_face = F(0), None
         self.blink_seq, self.blink_step, self.blink_steps, self.blink_until = [], 0, 0, 0
         self.spring_ms = 0
+        # what she wears (ADR-013): her own outfit and nothing on her head, and the change under way
+        self.outfit = self.accessory = None
+        self.wear_kind, self.wear_from, self.wear_at = None, None, 0
         self.next_blink = self.now + self.rand_between(*self.every)
         self.next_glance = self.now + self.rand_between(*self.glance_rest)
 
@@ -208,6 +213,18 @@ class Sim:
         self.gaze_held, self.gaze_until = True, self.now + ms
         self.layers_rest()
 
+    def wear(self, item):
+        """face_view_wear: an outfit or accessory of her wardrobe put on ("none": nothing on her head), over what she
+        wore, fading over wear_ms; one under way ends at once"""
+        kind = "accessory" if item == "none" else self.board.kinds[item]
+        item = None if item == "none" else item
+        self.wear_kind = kind
+        if kind == "outfit":
+            self.wear_from, self.outfit = self.outfit or self.board.own, item
+        else:
+            self.wear_from, self.accessory = self.accessory, item
+        self.wear_at = self.now
+
     def step(self, ms):
         for _ in range(ms // TICK_MS):
             self.now += TICK_MS
@@ -223,7 +240,16 @@ class Sim:
                 "under": self.under_face, "under_opa": lroundf(self.under * F(255)) / 255,
                 "gaze": [self.look[0], self.look[1]], "turn": [self.look[2], self.look[3]],
                 "iris": [list(self.iris_off[0]), list(self.iris_off[1])],
-                "brow": [list(self.brow_off[0]), list(self.brow_off[1])], "dip": 1 if lid else 0}
+                "brow": [list(self.brow_off[0]), list(self.brow_off[1])], "dip": 1 if lid else 0,
+                **self.worn()}
+
+    def worn(self):
+        """What she wears, and the change under way, as render.Board takes them"""
+        new, old = wear_opa(self.now - self.wear_at, self.wear_ms) if self.wear_kind else (255, 0)
+        changing = self.wear_kind is not None and old > 0
+        return {"outfit": self.outfit, "accessory": self.accessory, "wear_new": new, "wear_old": old,
+                "outfit_from": self.wear_from if changing and self.wear_kind == "outfit" else None,
+                "accessory_from": self.wear_from if changing and self.wear_kind == "accessory" else None}
 
 
 def run(sim, script, fps):
@@ -238,8 +264,10 @@ def run(sim, script, fps):
                 sim.express(*args)
             elif cmd == "look":
                 sim.look_at(*args)
+            elif cmd == "wear":
+                sim.wear(*args)
             elif cmd != "end":
-                sys.exit(f"animate.py does not do '{cmd}' (express, look, end)")
+                sys.exit(f"animate.py does not do '{cmd}' (express, look, wear, end)")
             at += 1
         sim.step(frame_ms)
         frames.append(sim.board.draw(sim.frame()))

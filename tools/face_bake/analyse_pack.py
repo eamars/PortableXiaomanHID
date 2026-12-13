@@ -32,7 +32,7 @@ SAME_RGB, SAME_A = 6, 8
 def read_pack(path):
     data = path.read_bytes()
     magic, version, count = struct.unpack_from("<4sII", data)
-    assert magic == b"XFAC" and version == 3, (magic, version)
+    assert magic == b"XFAC" and version in (3, 4), (magic, version)
     entry = struct.Struct("<32shhHHHhII")
     out = {}
     for i in range(count):

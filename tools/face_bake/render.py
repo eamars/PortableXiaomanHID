@@ -7,7 +7,9 @@
 
 A frame is a dict: eyeL, eyeR, brows, mouth, face (seeds); face_opa (0 to 1: her blush over her calm skin); gaze [x, y]
 (a share of the eye white); turn [x, y] (a share of a full turn); iris [[dx, dy], [dx, dy]] and brow (the same), panel px
-each part is off its own place (the glides); dip (0 or 1: her blink's). Both return an RGB image of the panel, each
+each part is off its own place (the glides); dip (0 or 1: her blink's); outfit and accessory (her wardrobe's items, ADR-013:
+None for her own outfit and nothing on her head), outfit_from and accessory_from (what she wore before a change) and
+wear_new and wear_old (0 to 255: the new item's and the old one's opacity through a change, `wear_opa`). Both return an RGB image of the panel, each
 colour as RGB565 expanded by shifts, as the unit's own screen grab gives it.
 """
 
@@ -30,9 +32,19 @@ def frame(e, **kw):
     """A frame of one expression (a dict of seeds), at rest unless kw says otherwise."""
     f = {"eyeL": e["eyeL"], "eyeR": e["eyeR"], "brows": e["brows"], "mouth": e["mouth"], "face": e["face"],
          "face_opa": 1.0 if e["face"] != "calm" else 0.0, "gaze": [0, 0], "turn": list(e.get("turn", [0, 0])),
-         "iris": [[0, 0], [0, 0]], "brow": [[0, 0], [0, 0]], "dip": 0, "under": None, "under_opa": 0.0}
+         "iris": [[0, 0], [0, 0]], "brow": [[0, 0], [0, 0]], "dip": 0, "under": None, "under_opa": 0.0,
+         "outfit": None, "accessory": None, "outfit_from": None, "accessory_from": None, "wear_new": 255, "wear_old": 0}
     f.update(kw)
     return f
+
+
+def wear_opa(elapsed_ms, wear_ms):
+    """Through a change of what she wears, elapsed_ms into its wear_ms: the new item's opacity and the old one's (0 to
+    255), in whole numbers as face_view.c computes them. The new fades in over the old in the first half, the old fades
+    out in the second, so nothing behind them shows through"""
+    if elapsed_ms >= wear_ms:
+        return 255, 0
+    return min(255, elapsed_ms * 510 // wear_ms), min(255, (wear_ms - elapsed_ms) * 510 // wear_ms)
 
 
 def expand(rgb565):
@@ -55,7 +67,7 @@ def lround(x):
 def read_pack(path):
     data = pathlib.Path(path).read_bytes()
     magic, version, count = struct.unpack_from("<4sII", data)
-    assert magic == b"XFAC" and version == 3, (magic, version)
+    assert magic == b"XFAC" and version in (3, 4), (magic, version)
     entry = struct.Struct("<32shhHHHhII")
     out = {}
     for i in range(count):
@@ -122,6 +134,9 @@ class Board:
         self.size = (456, 280) if layout in ("face", "talk") else (280, 456)
         dip = pack_animation(self.pack)["blink"]["dip"]
         self.dip_down, self.dip_in = dip.get("down", 0), dip.get("in", 0)
+        lines = self.pack.get("wardrobe", {}).get("text", "").splitlines()
+        self.own = next((l.split()[1].rstrip(":") for l in lines if l.split(":")[0].endswith(" own")), None)
+        self.kinds = {l.split()[1].rstrip(":"): l.split()[0] for l in lines}     # item: outfit or accessory
 
     def layer(self, key):
         return self.pack.get(f"{self.layout}/{key}")
@@ -139,7 +154,14 @@ class Board:
             return it
 
         add(self.layer("back"))
-        add(self.layer("body"))
+        new, old = f.get("wear_new", 255), f.get("wear_old", 0)
+        if self.own is None:
+            add(self.layer("body"))
+        else:                                    # her wardrobe: the outfit she wears, over the one she wore while it changes
+            outfit, before = f.get("outfit") or self.own, f.get("outfit_from")
+            if before is not None and before != outfit and old > 0:
+                add(self.layer(f"body@{before}"), old)
+            add(self.layer(f"body@{outfit}"), new if before is not None and before != outfit else 255)
         add(self.layer("face"))
         add(self.layer("nose"))
         for skin, o in ((f.get("under"), f.get("under_opa", 0)), (f["face"], f["face_opa"])):
@@ -167,6 +189,11 @@ class Board:
         add(self.layer(f"mouth_{f['mouth']}"))
         add(self.layer("front_hair"))
         add(self.layer("headwear"))
+        acc, before = f.get("accessory"), f.get("accessory_from")
+        if before is not None and before != acc and old > 0:
+            add(self.layer(f"headwear@{before}"), old)
+        if acc is not None:
+            add(self.layer(f"headwear@{acc}"), new if before != acc else 255)
         return out
 
     def draw(self, f):
@@ -226,6 +253,26 @@ class Design:
         self.x1 = int(max(max(v[0] + v[2] for v in L.values()), (W - self.t[0]) / self.k)) + pad
         self.y1 = int(max(max(v[1] + v[3] for v in L.values()), (H - self.t[1]) / self.k)) + pad
         self.cache = {}
+        self.wardrobe = bake_board.load_wardrobe(name)
+        self.own = next((i for i, w in self.wardrobe.items() if w.get("own")), None)
+        self.stills = {}
+
+    BODY = ("neck", "topwear", "neckwear", "objects", "rest")    # bake_board.BODY: her outfit
+
+    def worn(self, item):
+        """A wardrobe item in the set's pixels (x, y, RGBA): an outfit as one still picture of its parts in the set's
+        order (her own from her set), an accessory as what she wears on her head"""
+        if item not in self.stills:
+            w = self.wardrobe[item]
+            folder, L = (self.folder, self.spec["layers"]) if w.get("own") else (w["folder"], w["layers"])
+            keys = [k for k in self.spec["order"] if k in L and (k in self.BODY or w["kind"] == "accessory")]
+            x0, y0 = min(L[k][0] for k in keys), min(L[k][1] for k in keys)
+            x1, y1 = max(L[k][0] + L[k][2] for k in keys), max(L[k][1] + L[k][3] for k in keys)
+            pic = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
+            for k in keys:
+                pic.alpha_composite(Image.open(folder / f"{k}.png").convert("RGBA"), (L[k][0] - x0, L[k][1] - y0))
+            self.stills[item] = (x0, y0, pic)
+        return self.stills[item]
 
     def get(self, key):
         if key not in self.spec["layers"]:
@@ -242,14 +289,19 @@ class Design:
         L, k = self.spec["layers"], self.k
         canvas = Image.new("RGBA", (self.x1 - self.x0, self.y1 - self.y0), (0, 0, 0, 255))
 
-        def put(key, dx=0., dy=0., opa=1.0, clip=None):
-            img = self.get(key)
-            if img is None:
-                return
+        def put(key, dx=0., dy=0., opa=1.0, clip=None, worn=None):
+            if worn is not None:                 # a wardrobe item: (x, y, RGBA), moved as its kind
+                wx, wy, img = worn
+                place = (wx, wy)
+            else:
+                img = self.get(key)
+                if img is None:
+                    return
+                place = L[key][:2]
             d = self.depth(key) * self.turn_px
             dx += f["turn"][0] * d
             dy += f["turn"][1] * d * TURN_Y_SHARE
-            x, y = L[key][0] - self.x0 + dx, L[key][1] - self.y0 + dy
+            x, y = place[0] - self.x0 + dx, place[1] - self.y0 + dy
             # a part's place to a fraction of a pixel: moved on its own grid, then laid on the canvas
             ix, iy = math.floor(x), math.floor(y)
             img = img.transform(img.size, Image.AFFINE, (1, 0, ix - x, 0, 1, iy - y), Image.BILINEAR) \
@@ -273,8 +325,24 @@ class Design:
 
         skins = [(k, o) for k, o in ((f.get("under"), f.get("under_opa", 0)), (f["face"], f["face_opa"]))
                  if k is not None and k != "calm" and o > 0]
+        new, old = f.get("wear_new", 255) / 255, f.get("wear_old", 0) / 255
+        outfit, before = f.get("outfit") or self.own, f.get("outfit_from")
+        # Her wardrobe: her outfit as one still picture where her rest is (as the bake puts her body), in place of its parts
+        dressed = self.own is not None and (outfit != self.own or before not in (None, self.own))
         for part in self.spec["order"]:
-            if part == "face":
+            if dressed and part in self.BODY:
+                if part == "rest":
+                    if before is not None and before != outfit and old > 0:
+                        put("rest", opa=old, worn=self.worn(before))
+                    put("rest", opa=new if before is not None and before != outfit else 1.0, worn=self.worn(outfit))
+            elif part == "headwear":
+                put("headwear")
+                acc, was = f.get("accessory"), f.get("accessory_from")
+                if was is not None and was != acc and old > 0:
+                    put("headwear", opa=old, worn=self.worn(was))
+                if acc is not None:
+                    put("headwear", opa=new if was != acc else 1.0, worn=self.worn(acc))
+            elif part == "face":
                 put("face")
             elif part == "nose":
                 put("nose")

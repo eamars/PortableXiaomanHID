@@ -47,10 +47,12 @@ DRAW_ORDER = ("back", "body", "face", "nose", "face_", "eyewhite_", "iris_", "ey
 ALWAYS = ("body", "face", "headwear")    # drawn in every state, unmoved but by her head's turn: what may hide others
 KEEP_WHOLE = ("eyewhite_", "iris_", "front_hair")  # stored whole: an eye white clips its iris, which glides; her bangs
                                                    # bend
+PACK_VERSION = 4        # 4: her wardrobe (ADR-013), stored last (3: no wardrobe)
 OPAQUE, TURN_Y_SHARE = 250, 0.6          # face_layers.c: a pixel this opaque is copied, hiding what is under it
 
 
 def draw_place(key):
+    key = key.split("@")[0]                 # a wardrobe item (body@sailor, headwear@hairclip) is drawn where its kind is
     for i, p in enumerate(DRAW_ORDER):
         for q in (p if isinstance(p, tuple) else (p,)):
             if key == q or (q.endswith("_") and key.startswith(q)):
@@ -229,11 +231,31 @@ def placements(name, spec):
     return out
 
 
+def load_wardrobe(name):
+    """Her wardrobe (ADR-013), as make_layers.py --wardrobe built it: item: its wardrobe.json entry, with its layers
+    and their folder. Empty for a character with none"""
+    folder = CHARACTERS / name / "wardrobe"
+    if not (folder / "wardrobe.json").exists():
+        return {}
+    out = {}
+    for item, v in json.loads((folder / "wardrobe.json").read_text(encoding="utf-8")).items():
+        if v.get("own"):
+            out[item] = {**v, "layers": {}}
+        elif v["kind"] in ("outfit", "accessory"):
+            if not (folder / item / "layers.json").exists():
+                raise SystemExit(f"{name}: {item} has no layers: make_layers.py {name} --wardrobe {item}")
+            out[item] = {**v, "folder": folder / item,
+                         "layers": json.loads((folder / item / "layers.json").read_text(encoding="utf-8"))["layers"]}
+    return out
+
+
 def bake_layers(name, preview):
-    """Pack version 3: per layout, each layer at the panel's scale (RGB565 then A8), with its depth for the turn (the
+    """Pack version 4: per layout, each layer at the panel's scale (RGB565 then A8), with its depth for the turn (the
     board composes her picture for the move between layouts too); where her eyes are and how far a full turn
     moves a layer (`<layout>/meta`); where on her each spot of the screen is, in words (`<layout>/touch`, touch_map.py);
-    and her expressions as states of the layers (`expressions`). A layer may reach past
+    and her expressions as states of the layers (`expressions`); her wardrobe (ADR-013), if she has one: each outfit
+    as her body (`<layout>/body@<item>`), each accessory as what she wears on her head (`<layout>/headwear@<item>`),
+    and the list of them (`wardrobe`), stored last. A layer may reach past
     the panel's edge by what a turn can move it, so x and y are signed."""
     folder = CHARACTERS / name / "layers"
     spec = json.loads((folder / "layers.json").read_text(encoding="utf-8"))
@@ -248,7 +270,8 @@ def bake_layers(name, preview):
     if dead:
         print(f"{name}: no state draws {', '.join(dead)}: left out")
     depth_of = lambda key: spec["depth"].get(next((p for p in sorted(spec["depth"], key=len, reverse=True)
-                                                   if key == p or key.startswith(p + "_")), ""), 0)
+                                                   if key.split("@")[0] == p or key.startswith(p + "_")), ""), 0)
+    wardrobe = load_wardrobe(name)
     order = {p: i for i, p in enumerate(spec["order"])}
 
     OUT.mkdir(parents=True, exist_ok=True)
@@ -256,11 +279,9 @@ def bake_layers(name, preview):
     for layout, L in LAYOUTS.items():
         size = L["panel"]
         k, t, turn, margin = (place[layout][q] for q in ("k", "t", "turn", "margin"))
-        scaled = {}                                      # key: (x, y, RGBA) at the panel's scale, cut to the panel
-        for key, (x, y, w, h) in spec["layers"].items():
-            if key in dead:
-                continue
-            img = Image.open(folder / f"{key}.png").convert("RGBA")
+        def on_panel_scale(path, x, y, w, h):
+            """A layer of the set at the panel's scale, cut to the panel: (x, y, RGBA), or None off it"""
+            img = Image.open(path).convert("RGBA")
             x0, y0 = x * k + t[0], y * k + t[1]
             # Resampled onto the panel's own pixel grid at its exact place and size: the whole panel pixels it covers,
             # each from the part of the layer under it (the layer padded so the edges sample nothing)
@@ -273,8 +294,27 @@ def bake_layers(name, preview):
             a = np.asarray(padded.resize((sw, sh), Image.LANCZOS, box=box))
             cx0, cy0 = max(px, -margin), max(py, -margin)
             cx1, cy1 = min(px + sw, size[0] + margin), min(py + sh, size[1] + margin)
-            if cx1 > cx0 and cy1 > cy0:
-                scaled[key] = (cx0, cy0, a[cy0 - py:cy1 - py, cx0 - px:cx1 - px])
+            return (cx0, cy0, a[cy0 - py:cy1 - py, cx0 - px:cx1 - px]) if cx1 > cx0 and cy1 > cy0 else None
+
+        def still_of(parts):
+            """Her body's parts as one still picture, in the set's order: (x, y, RGBA)"""
+            keys = [k_ for k_ in spec["order"] if k_ in parts]
+            x0, y0 = min(parts[k_][0] for k_ in keys), min(parts[k_][1] for k_ in keys)
+            x1 = max(parts[k_][0] + parts[k_][2].shape[1] for k_ in keys)
+            y1 = max(parts[k_][1] + parts[k_][2].shape[0] for k_ in keys)
+            still = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
+            for k_ in keys:
+                bx, by, a = parts[k_]
+                still.alpha_composite(Image.fromarray(a), (bx - x0, by - y0))
+            return x0, y0, np.asarray(still)
+
+        scaled = {}                                      # key: (x, y, RGBA) at the panel's scale, cut to the panel
+        for key, (x, y, w, h) in spec["layers"].items():
+            if key in dead:
+                continue
+            e = on_panel_scale(folder / f"{key}.png", x, y, w, h)
+            if e is not None:
+                scaled[key] = e
 
         # What turns with her head behind her face (her back hair, her ears) as one opaque picture, on black over all
         # she covers: at the panel's scale a turn moves these parts by under 2 px, so they move together, by the back
@@ -294,6 +334,24 @@ def bake_layers(name, preview):
             still.alpha_composite(Image.fromarray(a), (bx - x0, by - y0))
         if body:
             scaled["body"] = (x0, y0, np.asarray(still))
+        # Her wardrobe (ADR-013): each outfit is her body as its own picture has it, each accessory what she wears on her
+        # head, at the same place and scale as her own layers (every wardrobe picture is her calm one changed, lined up
+        # with it). Her own outfit is the body above, under its own name: every outfit is then read alike
+        for item, w_ in wardrobe.items():
+            if w_.get("own"):
+                continue
+            parts = {}
+            for key, (x, y, w, h) in w_["layers"].items():
+                e = on_panel_scale(w_["folder"] / f"{key}.png", x, y, w, h)
+                if e is not None:
+                    parts[key] = e
+            if w_["kind"] == "outfit" and parts:
+                scaled[f"body@{item}"] = still_of(parts)
+            elif w_["kind"] == "accessory" and "headwear" in parts:
+                scaled[f"headwear@{item}"] = parts["headwear"]
+        own = next((i for i, w_ in wardrobe.items() if w_.get("own")), None)
+        if own is not None and "body" in scaled:
+            scaled[f"body@{own}"] = scaled.pop("body")
         back_at = (x0, y0)
         scaled["back"] = (x0, y0, np.asarray(canvas))
 
@@ -331,6 +389,10 @@ def bake_layers(name, preview):
             m[ey + margin:ey + margin + ea.shape[0], ex + margin:ex + margin + ea.shape[1]] = ea[..., 3] >= OPAQUE
             return m
         solid = {k_: on_canvas(k_) for k_ in ALWAYS if k_ in scaled}
+        outfits = [k_ for k_ in scaled if k_.startswith("body@")]
+        if outfits:                                      # her body hides only what every outfit of hers covers
+            solid["body"] = np.logical_and.reduce([on_canvas(k_) for k_ in outfits])
+            depth["body"] = depth[outfits[0]]          # every outfit is still: the same depth
         cut_px = 0
         for key in list(scaled):
             if key.startswith(("eyewhite_", "iris_", "brow_", "front_hair")):
@@ -350,14 +412,15 @@ def bake_layers(name, preview):
                 cut_px += int(gone.sum())
         print(f"  {layout}: {cut_px} pixels never seen, left out")
 
-        sheet = None
+        sheet, drawn = None, []
         if preview:                                      # her calm face on the panel, as the board draws it
             sheet = Image.new("RGBA", size, (0, 0, 0, 255))
             sheet.alpha_composite(canvas, (max(back_at[0], 0), max(back_at[1], 0)),
                                   (max(-back_at[0], 0), max(-back_at[1], 0)))
         # In the layer set's order; her body (made from her body's layers and her rest) where her rest is, behind her face
         for key, (cx0, cy0, a) in sorted(scaled.items(),
-                                         key=lambda kv: order.get("rest" if kv[0] == "body" else kv[0].split("_")[0], 99)):
+                                         key=lambda kv: order.get("rest" if kv[0].split("@")[0] == "body" else
+                                                                  kv[0].split("@")[0].split("_")[0], 99)):
             ys, xs = np.nonzero(a[..., 3] > 2)
             if not len(xs):
                 continue
@@ -372,7 +435,7 @@ def bake_layers(name, preview):
                 fmt, data = FORMAT_RUNS, encode_runs(colour, alpha)
             images.append((f"{layout}/{key}", int(cx0), int(cy0), a.shape[1], a.shape[0], fmt,
                            int(round(depth[key] * 1000)), data))
-            if sheet is not None and key != "back" and (key in order or key == "body" or key.endswith(("_calm", "_calm_L", "_calm_R"))):
+            if sheet is not None and key != "back" and (key in order or "@" in key or key == "body" or key.endswith(("_calm", "_calm_L", "_calm_R"))):
                 if key.startswith("iris_"):              # an iris shows only on its eye white
                     white = scaled.get(key.replace("iris_", "eyewhite_"))
                     if white is None:
@@ -388,7 +451,22 @@ def bake_layers(name, preview):
                     a[..., 3] = np.minimum(a[..., 3], m)
                 layer = Image.new("RGBA", size, (0, 0, 0, 0))
                 layer.paste(Image.fromarray(a), (int(cx0), int(cy0)))
-                sheet.alpha_composite(layer)
+                drawn.append((key, layer))
+        if sheet is not None:
+            # Her own outfit and nothing on her head, then each wardrobe item worn alone (ADR-013)
+            def worn(outfit, accessory):
+                pic = sheet.copy()
+                for key, layer in drawn:
+                    if key.startswith("body@") and key != f"body@{outfit}" or \
+                            key.startswith("headwear@") and key != f"headwear@{accessory}":
+                        continue
+                    pic.alpha_composite(layer)
+                return pic
+            for item, w_ in wardrobe.items():
+                if not w_.get("own") and w_["kind"] in ("outfit", "accessory"):
+                    worn(item if w_["kind"] == "outfit" else own, item if w_["kind"] == "accessory" else None) \
+                        .convert("RGB").save(OUT / f"{name}_{layout}@{item}.png")
+            sheet = worn(own, None)
         L_ = spec["layers"]
         ex = np.mean([(L_[s][0] + L_[s][2] / 2) for s in ("eyelash_calm_L", "eyelash_calm_R")]) * k + t[0]
         ey = np.mean([(L_[s][1] + L_[s][3] / 2) for s in ("eyelash_calm_L", "eyelash_calm_R")]) * k + t[1]
@@ -403,11 +481,19 @@ def bake_layers(name, preview):
             sheet.convert("RGB").save(OUT / f"{name}_{layout}.png")
     # Who she is, for the skin her settings pages wear (ADR-009)
     images.append(("name", 0, 0, 0, 0, FORMAT_TEXT, 0, name.encode()))
+    # Her wardrobe (ADR-013), one line an item: its kind, its name, `own` for what she wears unless told otherwise, and
+    # what it is in words. Its images (body@<item>, headwear@<item>) are stored last, where the board does not copy
+    # them into PSRAM at start: it copies the one she wears when she puts it on
+    if wardrobe:
+        lines = [f"{w_['kind']} {item}{' own' if w_.get('own') else ''}: {w_['words']}" for item, w_ in wardrobe.items()
+                 if w_["kind"] in ("outfit", "accessory")]
+        images.append(("wardrobe", 0, 0, 0, 0, FORMAT_TEXT, 0, ("\n".join(lines) + "\n").encode()))
+    images.sort(key=lambda i: "@" in i[0])          # stable: her wardrobe's images last
     # Her animation, compiled (ADR-007): her expressions, and how she blinks, looks, talks and changes
     for key, text in animation.compile_pack(anim).items():
         images.append((key, 0, 0, 0, 0, FORMAT_TEXT, 0, text.encode()))
 
-    head = struct.pack("<4sII", b"XFAC", 3, len(images))
+    head = struct.pack("<4sII", b"XFAC", PACK_VERSION, len(images))
     entry = struct.Struct("<32shhHHHhII")
     at = len(head) + entry.size * len(images)
     entries, blobs = [], []

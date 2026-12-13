@@ -16,6 +16,9 @@ Writes characters/<name>/layers/: one PNG per layer, cut to where it shows, and 
 order they are drawn in, the expressions). A sheet of her expressions built from the set goes to logs/layers_<name>.png.
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\make_layers.py <name> [state ...]
+                    venv\\Scripts\\python.exe tools\\face_bake\\make_layers.py <name> --wardrobe [item ...]
+`--wardrobe` splits her wardrobe's pictures (make_wardrobe.py; cut to the crop and whole) and builds each item's
+layers into characters/<name>/wardrobe/<item>/ (build_wardrobe); her calm set is not touched.
 Splits the seeds not split yet or split from another picture (name states to split them again), then builds the set. Splitting needs see-through
 (github.com/shitagaki-lab/see-through) installed beside this repository, or where SEE_THROUGH says, with its own Python
 in its venv folder; about 1.5 minutes a seed on a GPU with 16 GB free (CUDA_VISIBLE_DEVICES picks the GPU). It first
@@ -91,8 +94,10 @@ LID_SPAN = 0.4       # the middle share of an eye's width over which its lower l
 BODY_PARTS = {"neck", "topwear", "neckwear", "objects", "bottomwear", "handwear", "legwear", "footwear"}  # see-through's
 BEHIND_BODY = {"back hair", "tail", "wings"}   # see-through's parts drawn behind her body
 WHOLE = "whole"      # the calm seed split whole, not cut to her head: her picture beyond the crop ("rest")
+WARDROBE = "wardrobe_"   # a wardrobe item's splits (ADR-013): wardrobe_<item>, wardrobe_<item>_whole
 OVERLAP = 8          # px of the rest kept inside the crop at its sides and top, so no seam shows
 BAND, FADE = 160, 48 # px at the crop's bottom the rest draws over the layers behind her face, and over which it fades in
+GAP_LEVELS = 16      # how far from its background a pixel of her picture in none of the parts must be to be kept
 
 def sheet_states(name):
     """Her expressions (her animation's, animation.json), and more for the sheet: a blink, her looks, the mouths of
@@ -109,6 +114,15 @@ def sheet_states(name):
 def required(take):
     parts = (OPEN if take.get("eyes") == "open" else SHUT if take.get("eyes") else [])
     return parts + (["mouth"] if take.get("mouth") else []) + (["face", "back hair", "front hair"] if take.get("body") else [])
+
+
+def wardrobe_needs(name, state):
+    """The parts a wardrobe item's split must give: her whole head (her rest is kept where her picture is in no part
+    and below her head, so a head part missing would put that part in her body), and the item itself (its top, or what
+    is on her head)."""
+    item, whole = wardrobe_item(state)
+    kind = json.loads((CHARACTERS / name / "wardrobe" / "wardrobe.json").read_text(encoding="utf-8"))[item]["kind"]
+    return ["face", "back hair", "front hair"] + (["topwear"] if kind == "outfit" else [] if whole else ["headwear"])
 
 
 def load(path):
@@ -161,8 +175,23 @@ def shows(a, least=40):
     return int((a[..., 3] > 128).sum()) >= least
 
 
+def wardrobe_item(state):
+    """The wardrobe item a split is of ("wardrobe_<item>" cut to the crop, "wardrobe_<item>_whole" whole), and whether
+    it is whole; None for a seed's split"""
+    if not state.startswith(WARDROBE):
+        return None, False
+    item = state[len(WARDROBE):]
+    whole = item.endswith("_" + WHOLE)
+    return (item[:-len(WHOLE) - 1] if whole else item), whole
+
+
 def split_input(seeds, state):
-    """The picture see-through splits for a state: its seed cut to the crop, or the whole calm picture."""
+    """The picture see-through splits for a state: its seed cut to the crop, or the whole calm picture; for a wardrobe
+    item, its picture cut to the crop, or whole."""
+    item, whole = wardrobe_item(state)
+    if item is not None:
+        picture = Image.open(seeds.parent / "wardrobe" / f"{item}.png").convert("RGB")
+        return picture if whole else picture.crop(json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))["crop"])
     if state == WHOLE:
         return Image.open(whole_seed(seeds)[0]).convert("RGB")
     crop = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))["crop"]
@@ -174,9 +203,10 @@ def fingerprint(picture):
     return hashlib.sha256(repr(picture.size).encode() + picture.tobytes()).hexdigest()
 
 
-def split(name, states):
+def split(name, states, first=0):
     """see-through on the seeds' crops, into logs/layers/<name>/split/<state>/; a seed missing a part it must give is
-    split again with the next seed."""
+    split again with the next seed. `first`: how many seeds to pass over (see-through gives the same split for the
+    same seed: a split that lacked a part is made again from the next one)."""
     seeds = CHARACTERS / name / "seeds"
     work = REPO / "logs" / "layers" / name
     (work / "crops").mkdir(parents=True, exist_ok=True)
@@ -187,18 +217,20 @@ def split(name, states):
     except OSError:
         pass        # the image service is not running: its memory is free already
     todo = list(states)
-    for t in range(TRIES):
+    for t in range(first, first + TRIES):
         if not todo:
             break
         pictures = []
         for s in todo:
             p = work / "crops" / f"{s}.png"
-            split_input(seeds, s).save(p)
+            picture = split_input(seeds, s)
+            picture.save(p)
+            p.with_suffix(".sha256").write_text(fingerprint(picture) + "\n")   # marks its split made, once it is
             pictures.append(str(p))
         python = SEE_THROUGH / "venv" / "Scripts" / "python.exe"
         subprocess.run([str(python), str(HERE / "see_through_split.py"), str(SEE_THROUGH), str(work / "split"),
                         str(SEED + t), *pictures], check=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-        missing = {s: [p for p in required(TAKES.get(s, {})) if not (work / "split" / s / f"{p}.png").exists()
+        missing = {s: [p for p in (wardrobe_needs(name, s) if s.startswith(WARDROBE) else required(TAKES.get(s, {}))) if not (work / "split" / s / f"{p}.png").exists()
                        or not shows(load(work / "split" / s / f"{p}.png"))] for s in todo}
         for s, parts in missing.items():
             if parts:
@@ -209,6 +241,7 @@ def split(name, states):
             (work / "split" / s / "source.sha256").write_text(fingerprint(split_input(seeds, s)) + "\n")
     for s in todo:
         print(f"{s}: still missing parts after {TRIES} splits; the set goes without them")
+    return todo
 
 
 def solid_pieces(a, block=4):
@@ -369,19 +402,21 @@ def whole_seed(seeds):
     return seeds / "calm.png", [0, 0]
 
 
-def rest_of_picture(name, whole, box):
+def rest_of_picture(name, whole, box, picture=None):
     """Her picture beyond the crop (her body below her shoulders), in the layer set's pixels: (x, y, RGBA), x and y may be negative. Its outline is the whole
     split's (all its parts together); its colours are the picture's own, with its background taken out of the soft
     edges. Kept outside the crop, OVERLAP px into it, and over the crop's bottom BAND, fading in: the crop cuts her
     there, and see-through, seeing only the top of her sleeves, draws hair over them. Kept too wherever the picture
     shows her body (BODY_PARTS) with nothing of her head over it (her back hair is behind it): her body never moves, and see-through draws each part
     whole, so stacked its parts can come out in an order her picture does not have (the back of a collar drawn as a
-    ring over her neck), and the skin a collar leaves open is in none of them."""
+    ring over her neck), and the skin a collar leaves open is in none of them. Her picture where it is not its background
+    and in none of the parts (her skin a wide neckline leaves bare: see-through gives it to no part) is kept too, below
+    her head. `picture` is the picture split whole, if not her calm one (a wardrobe item's)."""
     if not (whole / "src_img.png").exists():
         return None
     seeds = CHARACTERS / name / "seeds"
     path, (ox, oy) = whole_seed(seeds)
-    seed = np.asarray(Image.open(path).convert("RGB")).astype(np.float32)
+    seed = np.asarray(Image.open(picture or path).convert("RGB")).astype(np.float32)
     H, W = seed.shape[:2]
     crop = json.loads((seeds / "seeds.json").read_text(encoding="utf-8"))["crop"]
     crop = [crop[0] + ox, crop[1] + oy, crop[2] + ox, crop[3] + oy]        # in the whole picture's pixels
@@ -404,6 +439,14 @@ def rest_of_picture(name, whole, box):
     a = solid_pieces(np.dstack([np.zeros(a.shape + (3,), np.uint8), (a * 255).astype(np.uint8)])[fy0:fy1, fx0:fx1])
     a = np.asarray(Image.fromarray(a[..., 3]).resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
     bg = np.median(seed[a < 0.02], axis=0)
+    # Her picture in none of the parts and not its background, nothing of her head over it: bare skin no part has
+    head_r = np.asarray(Image.fromarray((head[fy0:fy1, fx0:fx1] * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS)) / 255
+    fg = np.clip((np.abs(seed - bg).max(axis=2) - GAP_LEVELS) / GAP_LEVELS, 0, 1)
+    gap = fg * (1 - a) * (1 - head_r)
+    gap = np.asarray(Image.fromarray((gap * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(5))
+                     .filter(ImageFilter.MaxFilter(5))).astype(np.float32) / 255   # not specks of the background
+    a = np.maximum(a, gap)
+    shown = np.maximum(shown, (gap * 255).astype(np.uint8))
     rgb = np.clip((seed - (1 - a[..., None]) * bg) / np.maximum(a[..., None], 0.05), 0, 255)
     w, h = round(W * s), round(H * s)
     out = np.asarray(Image.fromarray(np.dstack([rgb, a * 255]).astype(np.uint8)).resize((w, h), Image.LANCZOS)).copy()
@@ -452,7 +495,7 @@ def build(name, out=None):
         # Her body is the same in every seed, but see-through draws some parts on one split and not another (her flower
         # and bow): each part from the calm seed if it has it, else from the seed where it shows most.
         found = [load(d / f"{part}.png") for d in [calm] + sorted(work.iterdir())
-                 if d.name != WHOLE and (d / f"{part}.png").exists()]
+                 if d.name != WHOLE and not d.name.startswith(WARDROBE) and (d / f"{part}.png").exists()]
         found = [a for a in found if shows(a)]
         if found:
             chosen = found[0] if shows(load(calm / f"{part}.png")) else max(found, key=lambda a: int((a[..., 3] > 128).sum()))
@@ -534,6 +577,54 @@ def build(name, out=None):
     (out / "layers.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
     print(f"{len(layers)} layers in {out}")
     return spec, moves
+
+
+def build_wardrobe(name, item):
+    """A wardrobe item's layers (ADR-013), from its splits, in characters/<name>/wardrobe/<item>/ with layers.json:
+    an outfit, her body's parts as her calm set has them (her neck, top, what she wears at her neck, and her rest
+    beyond the crop), from its own picture; an accessory, what she wears on her head. They sit where her calm set's
+    layers do: every wardrobe picture is her calm picture changed, lined up with it."""
+    work = REPO / "logs" / "layers" / name / "split"
+    kind = json.loads((CHARACTERS / name / "wardrobe" / "wardrobe.json").read_text(encoding="utf-8"))[item]["kind"]
+    d = work / f"{WARDROBE}{item}"
+    out = CHARACTERS / name / "wardrobe" / item
+    out.mkdir(parents=True, exist_ok=True)
+    for f in out.glob("*.png"):
+        f.unlink()
+    frame = np.asarray(Image.open(d / "src_img.png").convert("RGBA"))
+    ys, xs = np.nonzero(frame[..., 3] > 0)
+    box = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
+    size = json.loads((CHARACTERS / name / "layers" / "layers.json").read_text(encoding="utf-8"))["size"]
+    if [int(box[2] - box[0]), int(box[3] - box[1])] != size:
+        sys.exit(f"{item}: its split is {box[2] - box[0]} x {box[3] - box[1]}, her layer set {size[0]} x {size[1]}")
+    layers = {}
+
+    def keep(key, a):
+        a = solid_pieces(a[box[1]:box[3], box[0]:box[2]])
+        ys, xs = np.nonzero(a[..., 3])
+        if len(xs):
+            x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+            Image.fromarray(a[y0:y1, x0:x1]).save(out / f"{key}.png")
+            layers[key] = [int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
+
+    if kind == "outfit":
+        for part in sorted(BODY_PARTS):
+            if (d / f"{part}.png").exists() and shows(load(d / f"{part}.png")):
+                keep(part, load(d / f"{part}.png"))
+        rest = rest_of_picture(name, work / f"{WARDROBE}{item}_{WHOLE}", box,
+                               picture=CHARACTERS / name / "wardrobe" / f"{item}.png")
+        if rest is not None:
+            x, y, a = rest
+            Image.fromarray(a).save(out / "rest.png")
+            layers["rest"] = [x, y, a.shape[1], a.shape[0]]
+    elif kind == "accessory":
+        if not (d / "headwear.png").exists() or not shows(load(d / "headwear.png")):
+            sys.exit(f"{item}: see-through found nothing she wears on her head in it")
+        keep("headwear", load(d / "headwear.png"))
+    else:
+        sys.exit(f"{item}: a {kind} is not built here")
+    (out / "layers.json").write_text(json.dumps({"kind": kind, "layers": layers}, indent=1), encoding="utf-8")
+    print(f"{item}: {len(layers)} layers in {out} ({', '.join(layers)})")
 
 
 def compose(folder, spec, state, background=(255, 255, 255)):
@@ -697,7 +788,34 @@ def cut_off(work):
     return wrong
 
 
+def main_wardrobe(name, items):
+    """`--wardrobe [item ...]`: each wardrobe item (every one in wardrobe.json with none named) split, cut to the
+    crop and whole, if not split from its picture yet, and its layers built"""
+    seeds = CHARACTERS / name / "seeds"
+    work = REPO / "logs" / "layers" / name / "split"
+    spec = json.loads((CHARACTERS / name / "wardrobe" / "wardrobe.json").read_text(encoding="utf-8"))
+    items = items or [i for i, v in spec.items() if v["kind"] in ("outfit", "accessory") and not v.get("own")]
+    def lacking(s):                         # a part it must give that its split has not
+        return any(not (work / s / f"{p}.png").exists() or not shows(load(work / s / f"{p}.png"))
+                   for p in wardrobe_needs(name, s))
+    todo = [s for i in items for s in (f"{WARDROBE}{i}", f"{WARDROBE}{i}_{WHOLE}")
+            if not (work / s / "source.sha256").exists()
+            or (work / s / "source.sha256").read_text().strip() != fingerprint(split_input(seeds, s)) or lacking(s)]
+    print("to split:", ", ".join(todo) or "none")
+    again = [s for s in todo if (work / s / "source.sha256").exists()      # split from this picture before
+             and (work / s / "source.sha256").read_text().strip() == fingerprint(split_input(seeds, s))]
+    fresh = [s for s in todo if s not in again]
+    left = (split(name, fresh) if fresh else []) + (split(name, again, first=1) if again else [])
+    if left:
+        sys.exit(f"{', '.join(left)}: a part is still missing; make that picture again (make_wardrobe.py)")
+    for i in items:
+        build_wardrobe(name, i)
+
+
 def main():
+    if "--wardrobe" in sys.argv:
+        main_wardrobe(sys.argv[1], [a for a in sys.argv[2:] if a != "--wardrobe"])
+        return
     draft = "--draft" in sys.argv
     name, named = sys.argv[1], [a for a in sys.argv[2:] if a != "--draft"]
     work = REPO / "logs" / "layers" / name / "split"

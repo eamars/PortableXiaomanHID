@@ -129,6 +129,7 @@ typedef struct {
     const char *pass_lid;                                     // an eye opening or shutting shows these lids
     uint16_t pass_ms;
     float blush_s;                                            // her blush comes and goes over this long
+    uint16_t wear_ms;                                         // a change of what she wears takes this long (ADR-013)
 } animation_t;
 static const animation_t ANIMATION = {
     .once = {{"sleepy", 40}, {"closed", 70}, {"sleepy", 50}}, .once_n = 3,
@@ -139,7 +140,7 @@ static const animation_t ANIMATION = {
     .talk_every = {90, 150}, .talk = {"talk_a", "talk", "surprised", "talk", "talk_a", NULL}, .talk_n = 6,
     .moments = {{"happy", "smile", 2500}, {"laugh", "smile", 2000}, {"wink", "smile", 700}, {"surprised", NULL, 1500},
                 {"dizzy", NULL, 2500}},
-    .moments_n = 5, .ease = .12f, .pass_lid = "sleepy", .pass_ms = 50, .blush_s = .3f,
+    .moments_n = 5, .ease = .12f, .pass_lid = "sleepy", .pass_ms = 50, .blush_s = .3f, .wear_ms = 800,
 };
 static animation_t anim;
 static char anim_text[1536];
@@ -367,10 +368,185 @@ static void load_animation(void) {
             anim.pass_ms = atoi(w[2]);
         } else if (strcmp(k, "blush") == 0 && n >= 2) {
             anim.blush_s = atoi(w[1]) / 1000.f;
+        } else if (strcmp(k, "wear") == 0 && n >= 2) {
+            anim.wear_ms = (uint16_t) atoi(w[1]);
         }
     }
     ESP_LOGI(TAG, "Animation from the pack: blinks of %u and %u lids, %u looks, %u talking mouths, %u moments",
              anim.once_n, anim.twice_n, anim.looks_n, anim.talk_n, anim.moments_n);
+}
+
+
+// ---- Her wardrobe (ADR-013), kept across turns of the screen: what her pack offers (its `wardrobe` text), what she
+// wears, and the change under way. A pack without one leaves it empty, and her `body` is drawn as it was. The worn
+// items' images are in PSRAM (face_pack_wear); the others stay in flash. What she wears is kept in NVS, per character
+
+#define WARDROBE_MAX 16
+#define ITEM_LEN 24
+#define WEAR_PSRAM_LEFT (160 * 1024)        // PSRAM kept free after putting something on, for the rest of the firmware
+#define WARDROBE_NVS "wardrobe"
+#define RELEASE_MAX 8
+
+typedef struct {
+    char name[ITEM_LEN];
+    bool outfit;                    // else an accessory
+    const char *words;              // what it is, in the pack's text
+} wear_item_t;
+
+static struct {
+    bool opened;
+    wear_item_t items[WARDROBE_MAX];
+    int n;
+    char own[ITEM_LEN];             // her own outfit: worn unless told otherwise
+    char outfit[ITEM_LEN], accessory[ITEM_LEN];    // what she wears ("" for nothing on her head)
+    char from[ITEM_LEN];            // through a change: what she wore before ("" for nothing on her head)
+    bool changing, change_outfit;   // a change under way, and of which kind
+    uint32_t change_at;
+    uint8_t wear_new, wear_old;
+    char key_outfit[16], key_accessory[16];        // her NVS keys, by her pack's name
+    // Items taken off, let go once a frame without them is composed: the composer keeps the last frame's layers, and
+    // composes from them again where a plane uncovers her
+    char release[RELEASE_MAX][ITEM_LEN];
+    uint32_t release_after[RELEASE_MAX];
+    uint32_t composed;              // frames composed (layers_show)
+} wr;
+
+static const wear_item_t *find_item(const char *name) {
+    for (int i = 0; i < wr.n; i++) {
+        if (strcmp(wr.items[i].name, name) == 0) {
+            return &wr.items[i];
+        }
+    }
+    return NULL;
+}
+
+static void wardrobe_keep(void) {
+    nvs_handle_t h;
+    if (nvs_open(WARDROBE_NVS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_str(h, wr.key_outfit, wr.outfit);
+        nvs_set_str(h, wr.key_accessory, wr.accessory);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+// Her wardrobe from her pack, and what she wore when she last ran put on again (her own outfit if that cannot be)
+static void wardrobe_open(void) {
+    if (wr.opened) {
+        return;
+    }
+    wr.opened = true;
+    const char *text = face_pack_text("wardrobe");
+    const char *name = face_pack_text("name");
+    if (text == NULL) {
+        return;
+    }
+    // A line an item: "<kind> <name>[ own]: <words>"
+    static char lines[1024];
+    snprintf(lines, sizeof lines, "%s", text);
+    char *save = NULL;
+    for (char *line = strtok_r(lines, "\n", &save); line != NULL && wr.n < WARDROBE_MAX; line = strtok_r(NULL, "\n", &save)) {
+        char *colon = strchr(line, ':');
+        if (colon == NULL) {
+            continue;
+        }
+        *colon = '\0';
+        char kind[12], item[ITEM_LEN], own[8] = "";
+        if (sscanf(line, "%11s %23s %7s", kind, item, own) < 2) {
+            continue;
+        }
+        wear_item_t *it = &wr.items[wr.n++];
+        snprintf(it->name, sizeof it->name, "%s", item);
+        it->outfit = strcmp(kind, "outfit") == 0;
+        it->words = colon + 1 + (colon[1] == ' ');
+        if (strcmp(own, "own") == 0) {
+            snprintf(wr.own, sizeof wr.own, "%s", item);
+        }
+    }
+    snprintf(wr.key_outfit, sizeof wr.key_outfit, "o_%.12s", name ? name : "her");
+    snprintf(wr.key_accessory, sizeof wr.key_accessory, "a_%.12s", name ? name : "her");
+    snprintf(wr.outfit, sizeof wr.outfit, "%s", wr.own);
+    nvs_handle_t h;
+    if (nvs_open(WARDROBE_NVS, NVS_READONLY, &h) == ESP_OK) {
+        char v[ITEM_LEN];
+        size_t len = sizeof v;
+        if (nvs_get_str(h, wr.key_outfit, v, &len) == ESP_OK && find_item(v) && find_item(v)->outfit) {
+            snprintf(wr.outfit, sizeof wr.outfit, "%s", v);
+        }
+        len = sizeof v;
+        if (nvs_get_str(h, wr.key_accessory, v, &len) == ESP_OK && find_item(v) && !find_item(v)->outfit) {
+            snprintf(wr.accessory, sizeof wr.accessory, "%s", v);
+        }
+        nvs_close(h);
+    }
+    if (face_pack_wear(wr.outfit, WEAR_PSRAM_LEFT) != ESP_OK) {
+        snprintf(wr.outfit, sizeof wr.outfit, "%s", wr.own);
+        face_pack_wear(wr.own, 0);                      // her own outfit, whatever room is left: else no body at all
+    }
+    if (wr.accessory[0] && face_pack_wear(wr.accessory, WEAR_PSRAM_LEFT) != ESP_OK) {
+        wr.accessory[0] = '\0';
+    }
+    ESP_LOGI(TAG, "Her wardrobe: %d items; she wears %s%s%s", wr.n, wr.outfit, wr.accessory[0] ? " and " : "",
+             wr.accessory);
+}
+
+static bool worn_now(const char *item) {
+    return strcmp(item, wr.outfit) == 0 || strcmp(item, wr.accessory) == 0 || (wr.changing && strcmp(item, wr.from) == 0);
+}
+
+// Let go what was taken off before the last frame composed, unless she wears it again. Not during a move: its frame
+// was composed before, and the composer keeps that frame's layers
+static void release_due(void) {
+    for (int i = 0; i < RELEASE_MAX && !fv.moving; i++) {
+        if (wr.release[i][0] && (int32_t) (wr.composed - wr.release_after[i]) > 0) {
+            if (!worn_now(wr.release[i])) {
+                face_pack_unwear(wr.release[i]);
+            }
+            wr.release[i][0] = '\0';
+        }
+    }
+}
+
+static void release_later(const char *item) {
+    for (int i = 0; i < RELEASE_MAX && item[0]; i++) {
+        if (!wr.release[i][0]) {
+            snprintf(wr.release[i], ITEM_LEN, "%s", item);
+            wr.release_after[i] = wr.composed;
+            return;
+        }
+    }
+    if (item[0]) {
+        ESP_LOGW(TAG, "%s stays in PSRAM: too many changes at once", item);
+    }
+}
+
+// The change under way ended: what she wore before is let go once it is no longer drawn
+static void wear_done(void) {
+    if (wr.changing) {
+        wr.changing = false;
+        release_later(wr.from);
+        wr.from[0] = '\0';
+        wr.wear_new = 255;
+        wr.wear_old = 0;
+    }
+}
+
+// Through a change: the new item's opacity and the old one's (render.wear_opa: the new fades in over the old in the
+// first half, the old fades out in the second, so nothing behind them shows through)
+static bool wear_step(uint32_t now) {
+    release_due();
+    if (!wr.changing) {
+        return false;
+    }
+    const uint32_t t = now - wr.change_at;
+    if (t >= anim.wear_ms) {
+        wear_done();
+        return true;
+    }
+    const uint32_t a = t * 510 / anim.wear_ms, b = (anim.wear_ms - t) * 510 / anim.wear_ms;
+    wr.wear_new = a > 255 ? 255 : (uint8_t) a;
+    wr.wear_old = b > 255 ? 255 : (uint8_t) b;
+    return true;
 }
 
 
@@ -403,9 +579,15 @@ static void layers_show(bool all) {
         .sway_x = fv.sway_px,
         .iris_dx = {fv.iris_off[0][0], fv.iris_off[1][0]}, .iris_dy = {fv.iris_off[0][1], fv.iris_off[1][1]},
         .dip_down = lid ? anim.dip_down : 0, .dip_in = lid ? anim.dip_in : 0,   // under her lids, back when they open
+        .outfit = wr.n ? wr.outfit : NULL,
+        .outfit_from = wr.changing && wr.change_outfit ? wr.from : NULL,
+        .accessory = wr.accessory[0] ? wr.accessory : NULL,
+        .accessory_from = wr.changing && !wr.change_outfit && wr.from[0] ? wr.from : NULL,
+        .wear_new = wr.changing ? wr.wear_new : 255, .wear_old = wr.changing ? wr.wear_old : 0,
     };
     lv_area_t skip[PLANE_COUNT], done[DONE_MAX];
     const int n = face_layers_show(&st, all, skip, planes_covered(skip), done, DONE_MAX);
+    wr.composed++;
     for (int i = 0; i < n; i++) {
         lv_obj_invalidate_area(fv.base, &done[i]);
     }
@@ -534,6 +716,9 @@ static void layers_tick(uint32_t now) {
         if (fv.under == 0) {
             fv.under_face = NULL;
         }
+        changed = true;
+    }
+    if (wear_step(now)) {
         changed = true;
     }
     float *offsets[] = {fv.iris_off[0], fv.iris_off[1], fv.brow_off[0], fv.brow_off[1]};
@@ -1186,6 +1371,7 @@ static void build(lv_obj_t *screen, int deg) {
     anim = ANIMATION;
     fv.expr_count = load_layered_expressions();
     load_animation();
+    wardrobe_open();
     fv.exprs = layered_expressions;
     if (fv.expr_count == 0) {
         show_message("The face in flash has no expressions.");
@@ -1282,6 +1468,77 @@ bool face_view_express(const char *name) {
         return false;
     }
     return screen_run(do_express, n, sizeof n);
+}
+
+
+// Put on an item of her wardrobe ("none": nothing on her head), over what she wore, fading over the animation's wear
+// ms; a change under way ends at once. Dark, she changes at once: nothing is drawn
+static void do_wear(void *arg) {
+    const char *name = arg;
+    const bool none = strcmp(name, "none") == 0;
+    const wear_item_t *it = none ? NULL : find_item(name);
+    if (!fv.ready || (!none && it == NULL)) {
+        return;
+    }
+    const bool outfit = it != NULL && it->outfit;
+    char *slot = outfit ? wr.outfit : wr.accessory;
+    if (strcmp(slot, none ? "" : name) == 0) {
+        return;                                         // worn already
+    }
+    wear_done();
+    if (!none) {
+        const esp_err_t err = face_pack_wear(name, WEAR_PSRAM_LEFT);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "She cannot put on %s: %s", name, esp_err_to_name(err));
+            return;
+        }
+    }
+    snprintf(wr.from, sizeof wr.from, "%s", slot);
+    snprintf(slot, ITEM_LEN, "%s", none ? "" : name);
+    wr.change_outfit = outfit;
+    wr.changing = true;
+    wr.change_at = lv_tick_get();
+    wr.wear_new = 0;
+    wr.wear_old = 255;
+    if (asleep) {
+        wear_done();
+    }
+    wardrobe_keep();
+    layers_show(false);
+    ESP_LOGI(TAG, "{\"wears\":\"%s\",\"accessory\":\"%s\"}", wr.outfit, wr.accessory);
+}
+
+bool face_view_wear(const char *item, char *err, size_t err_size) {
+    char n[ITEM_LEN];
+    if (wr.n == 0) {
+        snprintf(err, err_size, "her face has no wardrobe");
+        return false;
+    }
+    if (strcmp(item, "none") != 0 && find_item(item) == NULL) {
+        snprintf(err, err_size, "not in her wardrobe (GET /wardrobe lists it)");
+        return false;
+    }
+    snprintf(n, sizeof n, "%s", item);
+    if (!screen_run(do_wear, n, sizeof n)) {
+        snprintf(err, err_size, "her screen is busy");
+        return false;
+    }
+    return true;
+}
+
+size_t face_view_wardrobe(char *buf, size_t size) {
+    // Read on another task: the list is written once at start, before any task asks; what she wears may be a change
+    // behind
+    size_t at = snprintf(buf, size, "{\"wears\":\"%s\",\"accessory\":\"%s\",\"items\":[", wr.outfit, wr.accessory);
+    for (int i = 0; i < wr.n && at < size; i++) {
+        at += snprintf(buf + at, size - at, "%s{\"name\":\"%s\",\"kind\":\"%s\",\"own\":%s,\"what\":\"%s\"}",
+                       i ? "," : "", wr.items[i].name, wr.items[i].outfit ? "outfit" : "accessory",
+                       strcmp(wr.items[i].name, wr.own) == 0 ? "true" : "false", wr.items[i].words);
+    }
+    if (at < size) {
+        at += snprintf(buf + at, size - at, "]}");
+    }
+    return at < size ? at : size - 1;
 }
 
 
@@ -1544,6 +1801,7 @@ bool face_view_touch(int32_t x, int32_t y, int32_t to_x, int32_t to_y, uint32_t 
 typedef struct {
     bool face, asleep, landscape, moving, typing, bubble, demo;
     char mood[NAME_MAX_LEN], expr[NAME_MAX_LEN], shown[NAME_MAX_LEN], gaze[NAME_MAX_LEN], layout[NAME_MAX_LEN];
+    char outfit[ITEM_LEN], accessory[ITEM_LEN];
 } snapshot_t;
 
 static snapshot_t snap;
@@ -1563,6 +1821,8 @@ static void take_snapshot(void) {
         snprintf(s.shown, sizeof s.shown, "%s", fv.shown->name);
         snprintf(s.gaze, sizeof s.gaze, "%s", fv.gaze ? fv.gaze : "centre");
         snprintf(s.layout, sizeof s.layout, "%s", fv.layout->name);
+        snprintf(s.outfit, sizeof s.outfit, "%s", wr.outfit);
+        snprintf(s.accessory, sizeof s.accessory, "%s", wr.accessory);
     }
     taskENTER_CRITICAL(&snap_lock);
     snap = s;
@@ -1578,9 +1838,9 @@ size_t face_view_status(char *buf, size_t size) {
     }
     const size_t n = snprintf(buf, size,
                      "{\"face\":true,\"asleep\":%s,\"orientation\":\"%s\",\"mood\":\"%s\",\"expression\":\"%s\",\"shown\":\"%s\",\"gaze\":\"%s\",\"layout\":\"%s\","
-                     "\"moving\":%s,\"talking\":%s,\"bubble\":%s,\"demo\":%s}",
+                     "\"moving\":%s,\"talking\":%s,\"bubble\":%s,\"demo\":%s,\"wears\":\"%s\",\"accessory\":\"%s\"}",
                      s.asleep ? "true" : "false", s.landscape ? "landscape" : "portrait", s.mood, s.expr, s.shown, s.gaze, s.layout,
                      s.moving ? "true" : "false", s.typing ? "true" : "false", s.bubble ? "true" : "false",
-                     s.demo ? "true" : "false");
+                     s.demo ? "true" : "false", s.outfit, s.accessory);
     return n < size ? n : size - 1;
 }

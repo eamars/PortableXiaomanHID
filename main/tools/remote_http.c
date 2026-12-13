@@ -79,6 +79,8 @@ static const char HELP[] =
     "                                state, why, and for lighting the ms to the panel lit and to its first frame\n"
     "POST /standby?face_down=1       as if she were laid face down (1) or lifted (0): her body's part, to test\n"
     "GET  /pm                        ESP-IDF's power management: its locks, who holds them, the time at each speed\n"
+    "GET  /wardrobe                  her wardrobe (ADR-013): what she wears, and each outfit and accessory she has\n"
+    "POST /wear?item=<name>          put one on, fading from what she wore (item=none: nothing on her head)\n"
     "POST /speed?slow=0              the processor kept at full speed (1: allowed to slow when nothing needs it, the\n"
     "                                default; until the next restart)\n"
     "POST /ask                       a question on her screen, body JSON {\"question\":\"Tea or coffee?\",\"answers\":\n"
@@ -427,6 +429,32 @@ static esp_err_t speed_post(httpd_req_t *req) {
         return reply(req, "400 Bad Request", "text/plain", "slow=1 or 0\n");
     }
     speed_slow(value[0] == '1');
+    return reply(req, "200 OK", "text/plain", "ok\n");
+}
+
+
+// Her wardrobe (ADR-013): what she wears and every item she has
+static esp_err_t wardrobe_get(httpd_req_t *req) {
+    char *buf = malloc(4096);
+    if (buf == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    face_view_wardrobe(buf, 4096);
+    const esp_err_t ret = reply(req, "200 OK", "application/json", buf);
+    free(buf);
+    return ret;
+}
+
+// Put on an item of her wardrobe (item=<name>, or none: nothing on her head)
+static esp_err_t wear_post(httpd_req_t *req) {
+    standby_show("the remote control dressed her");      // something to show: the screen lights (ADR-012)
+    char item[32], err[96];
+    if (!query(req, "item", item, sizeof(item))) {
+        return reply(req, "400 Bad Request", "text/plain", "item=<name> (GET /wardrobe), or item=none\n");
+    }
+    if (!face_view_wear(item, err, sizeof err)) {
+        return reply(req, "400 Bad Request", "text/plain", err);
+    }
     return reply(req, "200 OK", "text/plain", "ok\n");
 }
 
@@ -1322,7 +1350,7 @@ esp_err_t remote_http_start(void) {
     cfg.server_port = REMOTE_HTTP_PORT;
     cfg.stack_size = REMOTE_HTTP_STACK;
     cfg.task_priority = PRIO_REMOTE;
-    cfg.max_uri_handlers = 56;   // ours, and the Wi-Fi set-up's while it runs
+    cfg.max_uri_handlers = 64;   // ours, and the Wi-Fi set-up's while it runs
     cfg.recv_wait_timeout = 10;
     cfg.send_wait_timeout = 10;
     cfg.lru_purge_enable = true;
@@ -1340,6 +1368,8 @@ esp_err_t remote_http_start(void) {
         {.uri = "/standby", .method = HTTP_GET, .handler = standby_get},
         {.uri = "/standby", .method = HTTP_POST, .handler = standby_post},
         {.uri = "/pm", .method = HTTP_GET, .handler = pm_get},
+        {.uri = "/wardrobe", .method = HTTP_GET, .handler = wardrobe_get},
+        {.uri = "/wear", .method = HTTP_POST, .handler = wear_post},
         {.uri = "/speed", .method = HTTP_POST, .handler = speed_post},
         {.uri = "/ask", .method = HTTP_POST, .handler = ask_post},
         {.uri = "/questions", .method = HTTP_GET, .handler = questions_get},
