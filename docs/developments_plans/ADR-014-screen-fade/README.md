@@ -1,6 +1,6 @@
 # ADR-014: Her screen fades in and out, and never shows white
 
-**Status: Built** (2026-12-14): approved by the owner ("Approve ADR-014"); built and measured on the unit, the owner's look on it left: [progress.md](progress.md).
+**Status: Built** (2026-12-14): approved by the owner ("Approve ADR-014"); built and measured on the unit; the owner's look taken from the same fades on the Open Weapon Mount Computer: [progress.md](progress.md).
 
 ## What we want
 

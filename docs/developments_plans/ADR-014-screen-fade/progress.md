@@ -16,4 +16,4 @@
 - **Her round trip from dark** (`rtt.py run --kinds tap --when dark`, three taps): the first thing shown 3.78 s after the tap (ADR-012: 3.81 s); the board's part, from asked to drawn, 14 to 54 ms (ADR-012: 27 to 80 ms). Her later answers came slower that run: her engine's time, not the board's.
 - No crash; the build clean.
 
-**Left for the owner's eye:** the start fading in onto her face with no white; Dimming fading down; the fade to dark with no cut when the panel switches off; the fade in on a wake; her brightness setting fading.
+**The owner's eye:** the same fades passed the owner's look on the Open Weapon Mount Computer (its ADR-031), and the owner took that for this unit (2026-12-14). What the look covered: the start fading in onto her face with no white; Dimming fading down; the fade to dark with no cut when the panel switches off; the fade in on a wake; her brightness setting fading.
