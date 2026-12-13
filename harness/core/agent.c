@@ -63,11 +63,19 @@ static bool mute;  // true while a summary is written: it isn't her talking
 
 static void conv_rel(int n, char *out, size_t k) { snprintf(out, k, "conv/%06d.jsonl", n); }
 
+// The transcript's size. Asked many times a turn, and each asking opened the file: kept, as only commit adds to it
+static int sized_conv = -1;   // the conversation whose size is kept (-1: none)
+static long sized_bytes;
+
 static long conv_size(const agent_t *ag) {
-    char rel[40];
-    conv_rel(ag->conv, rel, sizeof rel);
-    long n = store_size(rel);
-    return n < 0 ? 0 : n;
+    if (sized_conv != ag->conv) {
+        char rel[40];
+        conv_rel(ag->conv, rel, sizeof rel);
+        const long n = store_size(rel);
+        sized_bytes = n < 0 ? 0 : n;
+        sized_conv = ag->conv;
+    }
+    return sized_bytes;
 }
 
 static const char *sep(const agent_t *ag) { return (conv_size(ag) > 0 || ag->pending.n) ? "," : ""; }
@@ -281,36 +289,47 @@ static bool request_to(agent_t *ag, const engine_t *e, const buf_t *prefix, cons
     }
     int64_t cpu0 = plat_cpu_ms();
     r->t0 = plat_ms();
-    http_t h;
-    if (!http_open(&h, e->host, e->port, e->tls, e->path, headers, r->req_bytes)) {
-        snprintf(r->err, sizeof r->err, "can't reach her engine: %s", plat_tcp_error());
-        r->broke = h.sock != -2;
+    // The connection and what is read from the transcript to send: 12 KB, on the heap. Her task's stack holds the
+    // turn above this and the TLS handshake below it
+    struct wire {
+        http_t h;
+        char chunk[4096];
+    } *w = hx_alloc(sizeof *w);
+    if (!w) {
+        snprintf(r->err, sizeof r->err, "out of memory for the request");
         return false;
     }
-    bool ok = http_send(&h, prefix->p, prefix->n);
+    http_t *h = &w->h;
+    if (!http_open(h, e->host, e->port, e->tls, e->path, headers, r->req_bytes)) {
+        snprintf(r->err, sizeof r->err, "can't reach her engine: %s", plat_tcp_error());
+        r->broke = h->sock != -2;
+        hx_free(w);
+        return false;
+    }
+    bool ok = http_send(h, prefix->p, prefix->n);
     FILE *f = fsize > 0 ? fopen(path, "rb") : NULL;
     if (f) {
-        char chunk[4096];
         size_t k;
-        while (ok && (k = fread(chunk, 1, sizeof chunk, f)) > 0) ok = http_send(&h, chunk, k);
+        while (ok && (k = fread(w->chunk, 1, sizeof w->chunk, f)) > 0) ok = http_send(h, w->chunk, k);
         fclose(f);
     }
-    ok = ok && http_send(&h, tail->p ? tail->p : "", tail->n) && http_send(&h, "]}", 2);
+    ok = ok && http_send(h, tail->p ? tail->p : "", tail->n) && http_send(h, "]}", 2);
     if (!ok) {
         snprintf(r->err, sizeof r->err, "the request broke off while sending");
         r->broke = true;
-        http_close(&h);
+        http_close(h);
+        hx_free(w);
         return false;
     }
-    int status = http_response(&h);
+    int status = http_response(h);
     buf_t line = {0}, data = {0};
     r->status = status > 0 ? status : 0;
-    r->retry_after_s = h.retry_after_s;
+    r->retry_after_s = h->retry_after_s;
     if (status != 200) {
-        http_body(&h, &data, 2000);
+        http_body(h, &data, 2000);
         engine_error(r, status, data.p ? data.p : "");
     } else {
-        while (http_line(&h, &line) && !r->err[0]) {
+        while (http_line(h, &line) && !r->err[0]) {
             if (!line.n) {
                 if (data.n) event(ag, r, data.p, data.n);
                 buf_reset(&data);
@@ -322,14 +341,15 @@ static bool request_to(agent_t *ag, const engine_t *e, const buf_t *prefix, cons
         }
         if (data.n && !r->err[0]) event(ag, r, data.p, data.n);
         if (!r->err[0] && !r->stop[0]) {
-            snprintf(r->err, sizeof r->err, "the reply ended before it finished%s", h.failed ? " (timeout or network)" : "");
+            snprintf(r->err, sizeof r->err, "the reply ended before it finished%s", h->failed ? " (timeout or network)" : "");
             r->broke = true;
         }
         if (line.oom || data.oom) snprintf(r->err, sizeof r->err, "out of memory reading the reply");
     }
     buf_free(&line);
     buf_free(&data);
-    http_close(&h);
+    http_close(h);
+    hx_free(w);
     r->total_ms = plat_ms() - r->t0;
     r->cpu_ms = plat_cpu_ms() - cpu0;
     return !r->err[0];
@@ -358,7 +378,34 @@ static void stats(agent_t *ag, const char *kind, const reply_t *r) {
     if (ag->ui.stats) ag->ui.stats(s);
 }
 
+static long stat_of(const char *json, const char *key) {
+    char k[40];
+    snprintf(k, sizeof k, "\"%s\":", key);
+    const char *p = strstr(json, k);
+    return p ? atol(p + strlen(k)) : 0;
+}
+
+void agent_stats_words(const char *json, char *out, size_t n) {
+    const long total = stat_of(json, "input") + stat_of(json, "cache_write") + stat_of(json, "cache_read");
+    snprintf(out, n, "%ld tokens, %ld%% from the cache, first token %.1f s, all %.1f s, request %ld KB, harness CPU "
+             "%ld ms, memory peak %ld KB", total, total ? stat_of(json, "cache_read") * 100 / total : 0,
+             stat_of(json, "ttft_ms") / 1000.0, stat_of(json, "total_ms") / 1000.0, stat_of(json, "req_bytes") / 1024,
+             stat_of(json, "cpu_ms"), stat_of(json, "mem_peak") / 1024);
+}
+
 // ------------------------------------------------------------ the reply as a message
+// A tool call's input as her engine wrote it, on one line: a transcript is a message a line, and an engine may spread
+// the input over several (a line break in JSON is only ever space between its parts, never inside a string)
+static void put_on_one_line(buf_t *m, const char *json) {
+    for (;;) {
+        const size_t k = strcspn(json, "\r\n");
+        buf_put(m, json, k);
+        if (!json[k]) return;
+        buf_put(m, " ", 1);
+        json += k + 1;
+    }
+}
+
 static bool assistant_json(const reply_t *r, buf_t *m, char *err, size_t errn) {
     buf_puts(m, "{\"role\":\"assistant\",\"content\":[");
     bool first = true;
@@ -394,7 +441,7 @@ static bool assistant_json(const reply_t *r, buf_t *m, char *err, size_t errn) {
             buf_puts(m, ",\"name\":");
             buf_json_str(m, b->name, strlen(b->name));
             buf_puts(m, ",\"input\":");
-            buf_puts(m, in);
+            put_on_one_line(m, in);
         }
         buf_put(m, "}", 1);
     }
@@ -412,6 +459,8 @@ static bool commit(agent_t *ag, const buf_t *assistant) {
     buf_put(&all, assistant->p, assistant->n);
     buf_put(&all, "\n", 1);
     bool ok = !all.oom && store_append(rel, all.p, all.n);
+    if (ok) sized_bytes += (long)all.n;
+    else sized_conv = -1;   // how much of it was written is not known: asked again
     buf_free(&all);
     if (ok) buf_reset(&ag->pending);
     return ok;
@@ -529,6 +578,14 @@ static bool sum_up(agent_t *ag, const char *why, bool must, int start);
 static bool fits(const agent_t *ag, size_t more);
 static fail_t failure(const reply_t *r);
 
+// What streamed of her words in a request whose reply is not kept: withdrawn from where it shows
+static void retract(agent_t *ag, const reply_t *r) {
+    size_t streamed = 0;
+    for (int i = 0; i < r->nb; i++)
+        if (r->b[i].type == B_TEXT) streamed += r->b[i].text.n;
+    if (streamed && ag->ui.retract) ag->ui.retract(streamed);
+}
+
 // One turn: her message answered and kept, or false with what failed in *why
 static bool turn_once(agent_t *ag, const char *text, fail_t *why) {
     hx_store.written = 0;
@@ -565,6 +622,7 @@ static bool turn_once(agent_t *ag, const char *text, fail_t *why) {
             int wait = r.retry_after_s > 0 ? r.retry_after_s : tries == 0 ? 5 : tries == 1 ? 15 : 45;
             if (wait > 120) wait = 120;
             note(ag, "%s; trying again in %d s", r.err, wait);
+            retract(ag, &r);   // a reply that broke off part way: its words come again with the next
             reply_free(&r);
             plat_sleep_ms(wait * 1000);
             ok = request(ag, &prefix, &r);
@@ -584,11 +642,7 @@ static bool turn_once(agent_t *ag, const char *text, fail_t *why) {
         if (!ok) {
             note(ag, "%s", r.err);
             const fail_t f = declined ? F_DECLINED : mine ? mine : failure(&r);
-            // What streamed of her words in this request is not kept: withdrawn from where it shows
-            size_t streamed = 0;
-            for (int i = 0; i < r.nb; i++)
-                if (r.b[i].type == B_TEXT) streamed += r.b[i].text.n;
-            if (streamed && ag->ui.retract) ag->ui.retract(streamed);
+            retract(ag, &r);
             if (step == 0) {  // her message wasn't answered: take it back, keep what was there before
                 ag->pending.n = keep;
                 if (ag->pending.p) ag->pending.p[keep] = 0;
@@ -651,13 +705,17 @@ static bool turn_once(agent_t *ag, const char *text, fail_t *why) {
         else done = true;
         if (!strcmp(r.stop, "max_tokens")) note(ag, "her reply hit max_tokens and was cut off");
         reply_free(&r);
-        save_state(ag);
     }
     if (!done) note(ag, "stopped after %d steps; her tool results go with the next message", ag->set.tool_steps);
+    // Kept once a turn: a turn cut before this leaves the count of an earlier request, which only makes her
+    // conversation look longer than it is (estimate)
     ag->last_active = plat_epoch();
     save_state(ag);
-    if (!ag->may_wait && ag->tokens >= threshold(ag)) agent_compact(ag, "size");
     return true;
+}
+
+void agent_after_turn(agent_t *ag) {
+    if (!ag->may_wait && ag->tokens >= threshold(ag)) agent_compact(ag, "size");
 }
 
 // When her engine gives nothing usable (ADR-011), two tiers. First her engine answers without what failed: a device
@@ -845,6 +903,13 @@ static bool fits(const agent_t *ag, size_t more) {
 // A summary is held to an eighth of her window, so a new conversation starts well inside any engine's
 static long summary_cap(const agent_t *ag) { return ag->set.window / 8; }
 
+// The words she is asked to keep it under, at two tokens a word: the cap, and no more than half of what her engine's
+// reply can hold (max_tokens, which her thinking shares), or a long summary would be cut off and count as none
+static long summary_words(const agent_t *ag) {
+    const long cap = summary_cap(ag), reply = ag->set.max_tokens / 2;
+    return (cap < reply ? cap : reply) / 2;
+}
+
 // What a failed request means (ADR-011): it passes, it is the user's, declined, too long, or a form it can't read
 static fail_t failure(const reply_t *r) {
     if (!strcmp(r->stop, "refusal")) return F_DECLINED;
@@ -874,7 +939,7 @@ static fail_t sum_try(agent_t *ag, int how, buf_t *sum, char *why, size_t wn) {
         long room = ag->set.window - ag->set.max_tokens - 8192 - (long)(pre.n / 2) - (long)(head.n / 2) - 1024;
         size_t max = room > 0 ? (size_t)room * 2 : 0;
         buf_puts(&text, PLAIN_PROMPT);
-        buf_printf(&text, " Keep it under %ld words.\n\n", cap / 2);
+        buf_printf(&text, " Keep it under %ld words.\n\n", summary_words(ag));
         buf_put(&text, head.p ? head.p : "", head.n);
         buf_puts(&text, "\n\n");
         if (body.n > max) {
@@ -893,7 +958,7 @@ static fail_t sum_try(agent_t *ag, int how, buf_t *sum, char *why, size_t wn) {
         buf_put(&tail, ag->pending.p ? ag->pending.p : "", ag->pending.n);   // her tools' waiting results go first
         buf_puts(&tail, ",{\"role\":\"user\",\"content\":");
         buf_t prompt = {0};
-        buf_printf(&prompt, "%s Keep it under %ld words.", COMPACT_PROMPT, cap / 2);
+        buf_printf(&prompt, "%s Keep it under %ld words.", COMPACT_PROMPT, summary_words(ag));
         buf_json_str(&tail, prompt.p ? prompt.p : "", prompt.n);
         buf_free(&prompt);
         buf_puts(&tail, "}\n");
@@ -1050,7 +1115,7 @@ bool agent_idle(agent_t *ag) {
 }
 
 // ------------------------------------------------------------ open, close
-// A transcript that ends in her tool call (the harness stopped before it ran) gets results that say so.
+// A transcript that ends in her tool call (the harness stopped before its result was kept) gets results that say so.
 static void keep_line(void *ctx, const char *s, size_t n, int no) {
     buf_t *last = ctx;
     (void)no;
@@ -1091,9 +1156,18 @@ static void results_instead(agent_t *ag, const char *why) {
     buf_free(&tail);
 }
 
+static bool open_agent(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);
+
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn) {
+    if (open_agent(ag, settings_file, data_dir, ui, err, errn)) return true;
+    agent_close(ag);   // what it had made before it failed (it is tried again at each message until it opens)
+    return false;
+}
+
+static bool open_agent(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn) {
     memset(ag, 0, sizeof *ag);
     ag->ui = ui;
+    sized_conv = -1;
     ag->tools = tools_build(ag);
     if (!ag->tools) {
         snprintf(err, errn, "out of memory for her tools");
@@ -1157,7 +1231,8 @@ bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx
         snprintf(err, errn, "out of memory for the request's fixed front");
         return false;
     }
-    results_instead(ag, "Not run: the device restarted before it ran.");
+    results_instead(ag, "The device restarted before this call's result was kept, so whether it ran is not known. "
+                        "Check before you do it again.");
     note(ag, "%s on %s at %s:%d; conversation %d, %ld tokens; storage %zu of %zu KB", ag->set.name, ag->set.model,
          ag->set.host, ag->set.port, ag->conv, ag->tokens, hx_store.used / 1024, hx_store.cap / 1024);
     return true;

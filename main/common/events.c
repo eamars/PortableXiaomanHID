@@ -27,9 +27,29 @@ static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static void (*on_add)(void);
 
 
+// Text that was cut ends on a whole character: half of one makes a message her engine may refuse
+static void end_on_a_character(char *s) {
+    const size_t n = strlen(s);
+    size_t lead = n;        // the last character's first byte
+    while (lead > 0 && ((unsigned char) s[lead - 1] & 0xC0) == 0x80) {
+        lead--;
+    }
+    if (lead == 0) {
+        return;
+    }
+    const unsigned char c = (unsigned char) s[lead - 1];
+    const size_t needs = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    if (n - (lead - 1) < needs) {
+        s[lead - 1] = '\0';
+    }
+}
+
+
 static void add(bool tell, const char *fmt, va_list ap) {
     char what[WHAT];
-    vsnprintf(what, sizeof what, fmt, ap);
+    if (vsnprintf(what, sizeof what, fmt, ap) >= (int) sizeof what) {
+        end_on_a_character(what);
+    }
     taskENTER_CRITICAL(&lock);
     ring[added % KEPT].at = time(NULL);
     ring[added % KEPT].us = esp_timer_get_time();
@@ -101,16 +121,37 @@ bool events_sentence(uint32_t from, char *out, size_t size, uint32_t *next) {
         return false;
     }
     size_t at = (size_t) snprintf(out, size, "[device] Something happened to you:");
-    for (unsigned i = 0; i < n && at < size; i++) {
+    unsigned told = 0;
+    for (; told < n; told++) {
         struct tm t;
-        localtime_r(&got[i].at, &t);
-        at += (size_t) snprintf(out + at, size - at, "%s at %02d:%02d %s", i ? ";" : "", t.tm_hour, t.tm_min,
-                                got[i].what);
+        localtime_r(&got[told].at, &t);
+        const int k = snprintf(out + at, size - at, "%s at %02d:%02d %s", told ? ";" : "", t.tm_hour, t.tm_min,
+                               got[told].what);
+        if (k < 0 || at + (size_t) k + 2 > size) {      // with its closing "." and the end
+            if (told > 0) {
+                out[at] = '\0';     // it does not fit with those before it: it and the rest are the next sentence
+                break;
+            }
+            end_on_a_character(out);    // one too long for any sentence: cut, so the feed moves on
+            at = strlen(out);
+            told = 1;
+            break;
+        }
+        at += (size_t) k;
     }
-    if (at < size) {
+    *next = first + told;
+    if (at + 1 < size) {
         snprintf(out + at, size - at, ".");
     }
     return true;
+}
+
+
+int64_t events_newest_us(void) {
+    taskENTER_CRITICAL(&lock);
+    const int64_t us = added > 0 ? ring[(added - 1) % KEPT].us : 0;
+    taskEXIT_CRITICAL(&lock);
+    return us;
 }
 
 

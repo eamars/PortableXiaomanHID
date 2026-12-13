@@ -67,6 +67,9 @@ bool store_write(const char *rel, const void *p, size_t n);  // replaces the fil
 bool store_read(const char *rel, buf_t *out, size_t max);     // false if missing or too big
 bool store_remove(const char *rel);
 bool store_rename(const char *from, const char *to);
+// A folder's entries (by its full path), at most 64, their count in *n (0 if it can't be read): to free with hx_free.
+// On the heap: a listing is 6.6 KB, and a tree walked folder by folder would hold one for each level on the stack
+plat_dirent_t *dir_list(const char *path, int *n);
 // Calls fn for each line of a file, without its newline; holds one line at a time.
 void store_each_line(const char *rel, void (*fn)(void *ctx, const char *line, size_t n, int no), void *ctx);
 
@@ -110,7 +113,7 @@ typedef struct {
     void (*face)(const char *expression, const char *look);
     void (*tool)(const char *name, const char *summary);
     void (*note)(const char *line);             // the harness's own notes
-    void (*stats)(const char *json);            // one line of measurements per request
+    void (*stats)(const char *json);            // one line of measurements per request (agent_stats_words: in words)
     void (*sensors)(char *out, size_t n);       // the device's sensors now, in words; NULL where there are none
     // What her face can show (ADR-008): lines "face<TAB>name<TAB>what it shows" and "look<TAB>name", from her face
     // pack; NULL, or no function: the harness's own list
@@ -162,10 +165,15 @@ typedef struct {
 } agent_t;
 bool agent_open(agent_t *ag, const char *settings_file, const char *data_dir, hx_ui_t ui, char *err, size_t errn);
 bool agent_turn(agent_t *ag, const char *user_text);
+// After a turn, once what she said is shown: sums her conversation up if it has grown past its threshold. Not part
+// of the turn, so her words do not wait for the summary's own request
+void agent_after_turn(agent_t *ag);
 // Compacts if the conversation has been quiet long enough; returns true if it did.
 bool agent_idle(agent_t *ag);
 bool agent_compact(agent_t *ag, const char *why);
 int agent_quiet_left_s(const agent_t *ag);  // seconds until a quiet compaction, or -1 for none
+// A request's measurements (ui.stats' line) in words, for a person: tokens, the cache's share, times, memory
+void agent_stats_words(const char *json, char *out, size_t n);
 void agent_close(agent_t *ag);
 
 // ---- the parts of the agent, used by agent.c ----

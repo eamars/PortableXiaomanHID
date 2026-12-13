@@ -59,8 +59,9 @@ static QueueHandle_t inbox;
 static volatile bool on = true;   // her agent answers (false: another agent drives the unit; ADR-008)
 static uint32_t events_from;      // the first of her events she has not been told of
 
-// Something happened to her (ADR-005, ADR-008): a mark in her inbox, one at a time; events that come within a few
-// seconds of it go in the same turn
+// Something happened to her (ADR-005, ADR-008): a mark in her inbox, one at a time. What follows it goes in the same
+// turn: events gather until none has come for EVENT_QUIET_MS, and no longer than EVENT_GATHER_MS after the first
+#define EVENT_QUIET_MS 700
 #define EVENT_GATHER_MS 3000
 static char event_mark;
 
@@ -356,21 +357,11 @@ static void ui_note(const char *line) {
     chat_line("[harness] %s", line);
 }
 
-static long field(const char *json, const char *key) {
-    char k[40];
-    snprintf(k, sizeof(k), "\"%s\":", key);
-    const char *p = strstr(json, k);
-    return p ? atol(p + strlen(k)) : 0;
-}
-
 static void ui_stats(const char *json) {
     ESP_LOGI(TAG, "Request %s", json);
-    const long in = field(json, "input"), cw = field(json, "cache_write"), cr = field(json, "cache_read");
-    const long total = in + cw + cr;
-    chat_line("[%ld tokens, %ld%% from the cache, first token %.1f s, all %.1f s, request %ld KB, harness CPU %ld ms, "
-              "memory peak %ld KB]",
-              total, total ? cr * 100 / total : 0, field(json, "ttft_ms") / 1000.0, field(json, "total_ms") / 1000.0,
-              field(json, "req_bytes") / 1024, field(json, "cpu_ms"), field(json, "mem_peak") / 1024);
+    char words[200];
+    agent_stats_words(json, words, sizeof words);
+    chat_line("[%s]", words);
 }
 
 // ------------------------------------------------------------ her task
@@ -1001,6 +992,7 @@ static void turn(const char *text) {
         say_words(words);
     }
     rtt_end(answered);
+    agent_after_turn(&ag);   // her conversation summed up if it has grown long: after her words, not before them
 }
 
 static void her_task(void *arg) {
@@ -1030,12 +1022,22 @@ static void her_task(void *arg) {
             continue;
         }
         if (msg == &event_mark) {
-            vTaskDelay(pdMS_TO_TICKS(EVENT_GATHER_MS));
-            event_queued = false;
             static char happened[1024];
             if (!on) {
+                event_queued = false;
                 continue;               // another agent answers them: they wait in the feed
             }
+            // One that came while she was answering has waited already: its turn starts at once
+            const int64_t latest_us = events_told_at_us(events_from) + EVENT_GATHER_MS * 1000LL;
+            for (;;) {
+                const int64_t quiet_us = events_newest_us() + EVENT_QUIET_MS * 1000LL;
+                const int64_t left_us = (quiet_us < latest_us ? quiet_us : latest_us) - esp_timer_get_time();
+                if (left_us <= 0) {
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(left_us / 1000 + 1));
+            }
+            event_queued = false;
             const uint32_t first = events_from;
             if (events_sentence(events_from, happened, sizeof happened, &events_from) && ready) {
                 busy = true;
@@ -1046,6 +1048,9 @@ static void her_task(void *arg) {
                 turn(happened);
                 busy = false;
                 speed_hold(SPEED_HER, false);
+            }
+            if (events_told_at_us(events_from) != 0) {
+                event_arrived();        // more than one message holds: the rest are her next turn
             }
             continue;
         }

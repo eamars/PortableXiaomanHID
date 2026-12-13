@@ -55,8 +55,8 @@ static void make_parents(const char *rel) {
 static void list(const char *rel, int depth, buf_t *out, int *count) {
     char p[300];
     store_path(p, sizeof p, rel);
-    plat_dirent_t ents[64];
-    int n = plat_list_dir(p, ents, 64);
+    int n;
+    plat_dirent_t *ents = dir_list(p, &n);
     for (int i = 0; i < n; i++) {
         char sub[300];
         snprintf(sub, sizeof sub, "%s/%s", rel, ents[i].name);
@@ -68,6 +68,7 @@ static void list(const char *rel, int depth, buf_t *out, int *count) {
         }
         (*count)++;
     }
+    hx_free(ents);
 }
 
 void memory_list(buf_t *out) {
@@ -79,14 +80,15 @@ void memory_list(buf_t *out) {
 static void remove_tree(const char *rel) {
     char p[300];
     store_path(p, sizeof p, rel);
-    plat_dirent_t ents[64];
-    int n = plat_list_dir(p, ents, 64);
+    int n;
+    plat_dirent_t *ents = dir_list(p, &n);
     for (int i = 0; i < n; i++) {
         char sub[300];
         snprintf(sub, sizeof sub, "%s/%s", rel, ents[i].name);
         if (ents[i].dir) remove_tree(sub);
         else store_remove(sub);
     }
+    hx_free(ents);
     plat_remove_dir(p);
 }
 

@@ -21,6 +21,9 @@
 
 void *plat_alloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 void plat_free(void *p) { heap_caps_free(p); }
+size_t plat_count(size_t *counter, ptrdiff_t change) {
+    return __atomic_add_fetch(counter, (size_t)change, __ATOMIC_RELAXED);
+}
 
 int64_t plat_ms(void) { return esp_timer_get_time() / 1000; }
 int64_t plat_epoch(void) { return (int64_t)time(NULL); }
@@ -56,6 +59,13 @@ static char tcp_error[96];
 
 const char *plat_tcp_error(void) { return tcp_error; }
 
+// A request goes out in several writes, and its end is a small one: sent at once, not held until the engine's
+// computer acknowledges the write before it (which it may put off 200 ms), as the computer's harness sends too
+static void send_at_once(int fd) {
+    const int on = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+}
+
 int plat_tcp_connect(const char *host, int port, bool tls) {
     int slot = -1;
     for (int i = 0; i < CONNS && slot < 0; i++)
@@ -84,6 +94,7 @@ int plat_tcp_connect(const char *host, int port, bool tls) {
         }
         int fd = -1;
         esp_tls_get_conn_sockfd(t, &fd);
+        send_at_once(fd);
         conns[slot].used = true;
         conns[slot].sock = fd;
         conns[slot].tls = t;
@@ -106,6 +117,7 @@ int plat_tcp_connect(const char *host, int port, bool tls) {
         snprintf(tcp_error, sizeof tcp_error, "no connection to %s:%d", host, port);
         return -1;
     }
+    send_at_once(s);
     conns[slot].used = true;
     conns[slot].sock = s;
     conns[slot].tls = NULL;

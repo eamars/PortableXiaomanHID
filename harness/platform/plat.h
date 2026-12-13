@@ -1,5 +1,5 @@
 // What the harness's core needs from the system it runs on: memory, time, TCP, files.
-// One implementation per platform: platform/host (Windows) now, ESP-IDF later.
+// One implementation per platform: platform/host (Windows, the computer's harness) and platform/esp (the unit).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -7,6 +7,8 @@
 
 void *plat_alloc(size_t n);
 void plat_free(void *p);
+// Adds to a counter that more than one task changes (the count of the harness's memory); returns its new value
+size_t plat_count(size_t *counter, ptrdiff_t change);
 
 int64_t plat_ms(void);        // monotonic milliseconds
 int64_t plat_epoch(void);     // seconds since 1970

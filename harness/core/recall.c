@@ -120,8 +120,8 @@ static void conv_line(void *ctx, const char *s, size_t n, int no) {
     jv_t *m = json_parse(&a, s, n);
     const char *role = jstr(jget(m, "role"), "");
     const jv_t *c = jget(m, "content");
-    if (!strcmp(role, "system")) {
-        const char *t = strstr(jstr(c, ""), "The time: ");
+    if (c && c->t == J_STR) {   // the device's line: a user message whose content is one string (a system one once)
+        const char *t = strstr(c->s, "The time: ");
         if (t) {
             t += 10;
             const char *e = strchr(t, '.');
@@ -146,8 +146,8 @@ static void conv_line(void *ctx, const char *s, size_t n, int no) {
 static void scan_memories(scan_t *sc, const char *rel, int depth) {
     char p[300];
     store_path(p, sizeof p, rel);
-    plat_dirent_t ents[64];
-    int n = plat_list_dir(p, ents, 64);
+    int n;
+    plat_dirent_t *ents = dir_list(p, &n);
     for (int i = 0; i < n; i++) {
         char sub[300];
         snprintf(sub, sizeof sub, "%s/%s", rel, ents[i].name);
@@ -158,6 +158,7 @@ static void scan_memories(scan_t *sc, const char *rel, int depth) {
             store_each_line(sub, mem_line, sc);
         }
     }
+    hx_free(ents);
 }
 
 bool recall_search(const char *query, int limit, int skip_conv, buf_t *out) {

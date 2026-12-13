@@ -11,6 +11,8 @@
 
 void *plat_alloc(size_t n) { return malloc(n); }
 void plat_free(void *p) { free(p); }
+// The computer's harness allocates on one thread (its other one only reads the keyboard)
+size_t plat_count(size_t *counter, ptrdiff_t change) { return *counter += (size_t)change; }
 
 int64_t plat_ms(void) { return (int64_t)GetTickCount64(); }
 int64_t plat_epoch(void) { return (int64_t)time(NULL); }

@@ -19,15 +19,16 @@ void *hx_alloc(size_t n) {
         return NULL;
     }
     *(size_t *)p = n;
-    hx_mem.now += n + HDR;
-    if (hx_mem.now > hx_mem.peak) hx_mem.peak = hx_mem.now;
+    // Her task is not the only one here: the remote control and the settings build buffers and parse JSON too
+    const size_t now = plat_count(&hx_mem.now, (ptrdiff_t)(n + HDR));
+    if (now > hx_mem.peak) hx_mem.peak = now;
     return p + HDR;
 }
 
 void hx_free(void *p) {
     if (!p) return;
     char *h = (char *)p - HDR;
-    hx_mem.now -= *(size_t *)h + HDR;
+    plat_count(&hx_mem.now, -(ptrdiff_t)(*(size_t *)h + HDR));
     plat_free(h);
 }
 
@@ -236,9 +237,30 @@ static const char *jp_str(jp_t *j, size_t *len) {
     return o;
 }
 
+// A number at j->p. Apart from jp_val and never inlined into it: jp_val's frames nest, and the number's text would
+// be in every one of them
+#if defined(_MSC_VER)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+static bool jp_num(jp_t *j, double *out) {
+    char tmp[64];
+    size_t k = 0;
+    while (j->p < j->end && k < sizeof tmp - 1 && strchr("+-0123456789.eE", *j->p)) tmp[k++] = *j->p++;
+    tmp[k] = 0;
+    char *e;
+    *out = strtod(tmp, &e);
+    return !*e;
+}
+
+// What is parsed nests 5 deep at most (a message, its content, a block, a tool's input); the limit is what the
+// smallest stack that parses a body from the network holds (the remote control's)
+#define JSON_DEPTH 32
+
 static jv_t *jp_val(jp_t *j) {
     ws(j);
-    if (j->p >= j->end || ++j->depth > 64) return NULL;
+    if (j->p >= j->end || ++j->depth > JSON_DEPTH) return NULL;
     jv_t *v = ja_alloc(j->a, sizeof *v);
     if (!v) return NULL;
     memset(v, 0, sizeof *v);
@@ -284,14 +306,8 @@ static jv_t *jp_val(jp_t *j) {
     } else if (c == 'n' && j->end - j->p >= 4 && !memcmp(j->p, "null", 4)) {
         v->t = J_NULL; j->p += 4;
     } else if (c == '-' || (c >= '0' && c <= '9')) {
-        char tmp[64];
-        size_t k = 0;
-        while (j->p < j->end && k < sizeof tmp - 1 && strchr("+-0123456789.eE", *j->p)) tmp[k++] = *j->p++;
-        tmp[k] = 0;
-        char *e;
         v->t = J_NUM;
-        v->num = strtod(tmp, &e);
-        if (*e) return NULL;
+        if (!jp_num(j, &v->num)) return NULL;
     } else {
         return NULL;
     }
@@ -320,15 +336,25 @@ bool jbool(const jv_t *v, bool d) { return v && v->t == J_BOOL ? v->b : d; }
 // ---------------------------------------------------------------- storage
 store_t hx_store;
 
+#define DIR_MAX 64
+
+plat_dirent_t *dir_list(const char *path, int *n) {
+    plat_dirent_t *ents = hx_alloc(DIR_MAX * sizeof *ents);
+    *n = ents ? plat_list_dir(path, ents, DIR_MAX) : 0;
+    if (*n < 0) *n = 0;
+    return ents;
+}
+
 static long dir_bytes(const char *path) {
-    plat_dirent_t ents[64];
-    int n = plat_list_dir(path, ents, 64);
+    int n;
+    plat_dirent_t *ents = dir_list(path, &n);
     long sum = 0;
     for (int i = 0; i < n; i++) {
         char sub[300];
         snprintf(sub, sizeof sub, "%s/%s", path, ents[i].name);
         sum += ents[i].dir ? dir_bytes(sub) : ents[i].size;
     }
+    hx_free(ents);
     return sum;
 }
 

@@ -61,21 +61,12 @@ static void ui_note(const char *s) {
     line_break();
     printf(YELLOW "[harness] %s" RESET "\n", s);
 }
-static long field(const char *json, const char *key) {
-    char k[40];
-    snprintf(k, sizeof k, "\"%s\":", key);
-    const char *p = strstr(json, k);
-    return p ? atol(p + strlen(k)) : 0;
-}
 static void ui_stats(const char *json) {
     if (stats_file) fprintf(stats_file, "%s\n", json), fflush(stats_file);
     line_break();
-    long in = field(json, "input"), cw = field(json, "cache_write"), cr = field(json, "cache_read");
-    long total = in + cw + cr;
-    printf(DIM "[%ld tokens, %ld%% from the cache, first token %.1f s, all %.1f s, request %ld KB, "
-               "harness CPU %ld ms, memory peak %ld KB]" RESET "\n",
-           total, total ? cr * 100 / total : 0, field(json, "ttft_ms") / 1000.0, field(json, "total_ms") / 1000.0,
-           field(json, "req_bytes") / 1024, field(json, "cpu_ms"), field(json, "mem_peak") / 1024);
+    char words[200];
+    agent_stats_words(json, words, sizeof words);
+    printf(DIM "[%s]" RESET "\n", words);
 }
 
 // ---- input: a thread reads lines, the main loop waits for one with a timeout
@@ -241,6 +232,7 @@ int main(int argc, char **argv) {
         } else {
             if (!agent_turn(&ag, msg) && ag.placeholder[0]) printf("[in her place] %s\n", ag.placeholder);
             line_break();
+            agent_after_turn(&ag);
         }
     }
     agent_close(&ag);
