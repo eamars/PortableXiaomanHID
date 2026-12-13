@@ -34,3 +34,5 @@ What it says:
 - **Makeup as a colour on her mouths would hardly show**: most of her mouths are a line, and Qwen's made-up face has a different mouth (parted, full coral lips) where hers is a line. A set of made-up mouths drawn by Qwen from each of her seeds costs about what one outfit does (her 18 mouths are 219 KB), so drawing them is affordable after all; it costs the owner one sheet of her expressions to look over per look. The eyeshadow is faint and sits on her skin around her eyes: a small layer over her skin, a few KB.
 
 **Verdict:** clothes work as planned, at about 160 KB an outfit, with two fixes to the bake. For this wardrobe the face partition must grow, and PSRAM needs room found first. Makeup changes course: drawn mouths per look, not a colour laid on her line mouths.
+
+**The owner's decisions on it** (2026-12-13): grow the face partition by 1 MB, the firmware slots from 4 MB to 3.5 MB each; makeup as a set of mouths drawn per look.
