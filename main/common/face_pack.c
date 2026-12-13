@@ -1,10 +1,11 @@
 #include "face_pack.h"
 
+#include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "app_cfg.h"
-#include <inttypes.h>
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -88,6 +89,27 @@ static bool of_wardrobe(const char *name) {
 }
 
 
+// A layer stored as runs: its table of where each row starts is whole and in order, so no row is read from outside
+// the image (a pack comes over Wi-Fi, and a damaged one must show no face, not stop the unit at each start)
+static bool runs_whole(const uint8_t *data, uint32_t size, uint32_t h) {
+    const uint32_t *rows = (const uint32_t *) data;
+    if (size < 4u * (h + 1u) || rows[0] != 4u * (h + 1u) || rows[h] != size) {
+        return false;
+    }
+    for (uint32_t y = 0; y < h; y++) {
+        if (rows[y] > rows[y + 1]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+
+static int by_name(const void *a, const void *b) {
+    return strcmp(((const pack_image_t *) a)->name, ((const pack_image_t *) b)->name);
+}
+
+
 esp_err_t face_pack_init(void) {
     const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "face");
     ESP_RETURN_ON_FALSE(part != NULL, ESP_ERR_NOT_FOUND, TAG, "no `face` partition");
@@ -115,13 +137,11 @@ esp_err_t face_pack_init(void) {
     uint32_t bytes = 0;
     for (uint32_t i = 0; i < head->count; i++) {
         const pack_entry3_t e = ((const pack_entry3_t *) (head + 1))[i];
-        const uint32_t px = (uint32_t) e.w * e.h;
-        const uint32_t need = e.format == FORMAT_RGB565A8 ? px * 3 : e.format == FORMAT_RGB565 ? px * 2 : e.size;
-        const uint32_t *rows = (const uint32_t *) ((const uint8_t *) map + e.offset);
-        const bool runs_ok = e.format != FORMAT_RUNS ||
-                             (e.offset % 4 == 0 && e.size >= 4u * (e.h + 1u) && e.offset + e.size <= part->size &&
-                              rows[0] == 4u * (e.h + 1u) && rows[e.h] == e.size);
-        if (e.offset + e.size > part->size || e.size != need || e.format > FORMAT_RUNS || !runs_ok) {
+        const uint64_t px = (uint64_t) e.w * e.h;
+        const uint64_t need = e.format == FORMAT_RGB565A8 ? px * 3 : e.format == FORMAT_RGB565 ? px * 2 : e.size;
+        const bool inside = (uint64_t) e.offset + e.size <= part->size && e.size == need && e.format <= FORMAT_RUNS;
+        if (!inside || (e.format == FORMAT_RUNS &&
+                        (e.offset % 4 != 0 || !runs_whole((const uint8_t *) map + e.offset, e.size, e.h)))) {
             ESP_LOGE(TAG, "Image %" PRIu32 " (%.*s) is damaged", i, FACE_PACK_NAME_LEN, e.name);
             continue;
         }
@@ -156,6 +176,8 @@ esp_err_t face_pack_init(void) {
             bytes += e.size;
         }
     }
+    // By name: a layer is looked up some twenty times each time her face changes, among five hundred
+    qsort(images, image_count, sizeof *images, by_name);
     face_part = part;
     lock = xSemaphoreCreateMutex();
     esp_partition_munmap(handle);
@@ -186,9 +208,17 @@ esp_err_t face_pack_init(void) {
 
 
 const face_image_t *face_pack_find(const char *name) {
-    for (uint32_t i = 0; i < image_count; i++) {
-        if (strcmp(images[i].name, name) == 0) {
-            return images[i].image.dsc.data != NULL ? &images[i].image : NULL;
+    uint32_t lo = 0, hi = image_count;      // sorted by name (face_pack_init)
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2;
+        const int c = strcmp(images[mid].name, name);
+        if (c == 0) {
+            return images[mid].image.dsc.data != NULL ? &images[mid].image : NULL;
+        }
+        if (c < 0) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
         }
     }
     return NULL;

@@ -1271,14 +1271,27 @@ static esp_err_t ota_post(httpd_req_t *req) {
 }
 
 
+// A face's first bytes (its mark and its count of images) are written last, once all of it has come: an upload cut
+// short leaves no face ("No face ... upload one"), not the start of one with blank layers after it
+#define FACE_HEAD 16
+
 typedef struct {
     const esp_partition_t *part;
     size_t at, total;
+    uint8_t head[FACE_HEAD];
 } face_write_t;
 
 static esp_err_t face_sink(void *ctx, const void *data, size_t len) {
     face_write_t *w = ctx;
-    esp_err_t ret = esp_partition_write(w->part, w->at, data, len);
+    const uint8_t *p = data;
+    if (w->at < FACE_HEAD) {
+        const size_t k = len < FACE_HEAD - w->at ? len : FACE_HEAD - w->at;
+        memcpy(w->head + w->at, p, k);
+        w->at += k;
+        p += k;
+        len -= k;
+    }
+    const esp_err_t ret = len > 0 ? esp_partition_write(w->part, w->at, p, len) : ESP_OK;
     w->at += len;
     upload_progress(w->at, w->total);
     return ret;
@@ -1300,6 +1313,9 @@ static esp_err_t face_post(httpd_req_t *req) {
     upload_progress(0, req->content_len);
     if (ret == ESP_OK) {
         ret = receive(req, face_sink, &w);
+    }
+    if (ret == ESP_OK) {
+        ret = w.at == req->content_len ? esp_partition_write(part, 0, w.head, FACE_HEAD) : ESP_ERR_INVALID_SIZE;
     }
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Face upload failed: %s", esp_err_to_name(ret));

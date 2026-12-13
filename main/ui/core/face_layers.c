@@ -50,6 +50,18 @@ static const face_image_t *layer(const char *key) {
 }
 
 
+void face_layers_close(void) {
+    fl.composed = false;
+    fl.shown_count = 0;
+    fl.stale = (lv_area_t) {0, 0, -1, -1};
+}
+
+
+bool face_layers_holds(const char *layout, const uint16_t *frame, int32_t w, int32_t h) {
+    return fl.composed && fl.frame == frame && fl.w == w && fl.h == h && strcmp(fl.layout, layout) == 0;
+}
+
+
 bool face_layers_open(const char *layout, uint16_t *frame, int32_t w, int32_t h) {
     snprintf(fl.layout, sizeof(fl.layout), "%s", layout);
     fl.frame = frame;
@@ -203,7 +215,8 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
         add(items, &n, white, s);
         snprintf(key, sizeof(key), "iris_%s_%s", eye[i], side[i]);
         const face_image_t *iris = layer(key);
-        if (white != NULL && iris != NULL && n < ITEMS_MAX) {
+        const bool clips = white != NULL && !white->runs && white->dsc.header.cf == LV_COLOR_FORMAT_RGB565A8;
+        if (clips && iris != NULL && n < ITEMS_MAX) {
             const item_t *w = &items[n - 1];
             add(items, &n, iris, s);
             item_t *it = &items[n - 1];
@@ -262,18 +275,6 @@ static int32_t bend_at(const item_t *it, int32_t top, int32_t y) {
 }
 
 
-static void grow(lv_area_t *to, const lv_area_t *a) {
-    if (to->x2 < to->x1) {
-        *to = *a;
-        return;
-    }
-    to->x1 = LV_MIN(to->x1, a->x1);
-    to->y1 = LV_MIN(to->y1, a->y1);
-    to->x2 = LV_MAX(to->x2, a->x2);
-    to->y2 = LV_MAX(to->y2, a->y2);
-}
-
-
 static bool same(const item_t *a, const item_t *b) {
     return a->img == b->img && a->dx == b->dx && a->dy == b->dy && a->bend == b->bend && a->opa == b->opa &&
            a->clip_dx == b->clip_dx &&
@@ -312,14 +313,27 @@ static void compose_runs(const item_t *it, int32_t iy, int32_t ox, int32_t sx1, 
         if (a2 < a1) {
             continue;
         }
-        if (!soft && opa == 255) {
-            memcpy(&line[a1], rgb + a1, (size_t) (a2 - a1 + 1) * 2);
-            continue;
-        }
-        for (int32_t x = a1; x <= a2; x++) {
-            const uint32_t a = (soft ? alpha[x] : 255u) * opa / 255;
-            if (a != 0) {
-                line[x] = a >= 250 ? rgb[x] : blend(rgb[x], line[x], a);
+        if (!soft) {                        // a solid run: copied, or all of it blended by the layer's opacity
+            if (opa >= 250) {
+                memcpy(&line[a1], rgb + a1, (size_t) (a2 - a1 + 1) * 2);
+            } else if (opa != 0) {
+                for (int32_t x = a1; x <= a2; x++) {
+                    line[x] = blend(rgb[x], line[x], opa);
+                }
+            }
+        } else if (opa == 255) {            // a soft run of a layer shown whole: its own alpha
+            for (int32_t x = a1; x <= a2; x++) {
+                const uint32_t a = alpha[x];
+                if (a != 0) {
+                    line[x] = a >= 250 ? rgb[x] : blend(rgb[x], line[x], a);
+                }
+            }
+        } else {
+            for (int32_t x = a1; x <= a2; x++) {
+                const uint32_t a = alpha[x] * opa / 255;
+                if (a != 0) {
+                    line[x] = a >= 250 ? rgb[x] : blend(rgb[x], line[x], a);
+                }
             }
         }
     }
@@ -389,6 +403,15 @@ static void compose(const item_t *items, int n, const lv_area_t *r) {
                     const uint32_t w0 = a0 * (256 - frac), w1 = a1 * frac;
                     const uint16_t c = w1 == 0 ? rgb[x] : w0 == 0 ? rgb[x - 1] : blend(rgb[x - 1], rgb[x], w1 * 255 / (w0 + w1));
                     line[x] = a >= 250 ? c : blend(c, line[x], a);
+                }
+                continue;
+            }
+            if (clip == NULL && opa == 255) {           // most of them: a layer shown whole, by its own alpha
+                for (int32_t x = sx1; x <= sx2; x++) {
+                    const uint32_t a = alpha[x];
+                    if (a != 0) {
+                        line[x] = a >= 250 ? rgb[x] : blend(rgb[x], line[x], a);
+                    }
                 }
                 continue;
             }
@@ -462,9 +485,10 @@ static int subtract(const lv_area_t *r, const lv_area_t *skip, int skip_n, lv_ar
 }
 
 
-// Compose `r` but where `skip` covers it; what was skipped is left behind (stale). Returns the rectangles composed
+// Compose `r` but where `skip` covers it; what was skipped is left behind (stale). Returns the rectangles composed,
+// and adds what it took to *us and *px
 static int compose_visible(const item_t *items, int n_items, const lv_area_t *r, const lv_area_t *skip, int skip_n,
-                           lv_area_t *done, int done_max) {
+                           lv_area_t *done, int done_max, uint32_t *us, uint32_t *px) {
     int n = subtract(r, skip, skip_n, done, done_max);
     if (n < 0) {
         done[0] = *r;               // too many pieces: all of it, which is only more work
@@ -485,18 +509,25 @@ static int compose_visible(const item_t *items, int n_items, const lv_area_t *r,
         return 0;
     }
     const int64_t t0 = esp_timer_get_time();
-    uint32_t px = 0;
     for (int i = 0; i < n; i++) {
         compose(items, n_items, &done[i]);
-        px += (uint32_t) lv_area_get_size(&done[i]);
+        *px += (uint32_t) lv_area_get_size(&done[i]);
     }
-    const uint32_t us = (uint32_t) (esp_timer_get_time() - t0);
+    *us += (uint32_t) (esp_timer_get_time() - t0);
     fl.composed = true;
+    return n;
+}
+
+
+// One frame composed, for the stats: all the rectangles of one change
+static void count_frame(uint32_t us, uint32_t px) {
+    if (px == 0) {
+        return;
+    }
     fl.frames++;
     fl.us_sum += us;
     fl.us_max = LV_MAX(fl.us_max, us);
     fl.area_sum += (uint32_t) ((int64_t) px * 100 / (fl.w * fl.h));
-    return n;
 }
 
 
@@ -508,7 +539,9 @@ int face_layers_reveal(const lv_area_t *area, const lv_area_t *skip, int skip_n,
     const lv_area_t was = fl.stale;
     const bool all = r.x1 == was.x1 && r.y1 == was.y1 && r.x2 == was.x2 && r.y2 == was.y2;
     fl.stale = (lv_area_t) {0, 0, -1, -1};
-    const int n = compose_visible(fl.shown, fl.shown_count, &r, skip, skip_n, done, done_max);
+    uint32_t us = 0, px = 0;
+    const int n = compose_visible(fl.shown, fl.shown_count, &r, skip, skip_n, done, done_max, &us, &px);
+    count_frame(us, px);
     if (!all) {
         join(&fl.stale, empty(&fl.stale) ? &was : &fl.stale, &was);   // part of it still behind: kept whole
     }
@@ -516,24 +549,68 @@ int face_layers_reveal(const lv_area_t *area, const lv_area_t *skip, int skip_n,
 }
 
 
+// What changed is composed as a few rectangles, not the one that holds them all: a blink is her two eyes, not the band
+// of her face between them
+#define CHANGED_MAX 4
+
+// A changed layer's rectangle into the list: joined with one it overlaps, or one so near that the two as one are
+// hardly more to compose (a quarter more at most) than apart
+static void changed(lv_area_t *list, int *n, const item_t *it) {
+    lv_area_t a, on = {0, 0, fl.w - 1, fl.h - 1};
+    area_of(it, &a);
+    if (!overlap(&a, &a, &on)) {
+        return;
+    }
+    for (int i = 0; i < *n;) {
+        lv_area_t both, common;
+        join(&both, &list[i], &a);
+        if (overlap(&common, &list[i], &a) ||
+            lv_area_get_size(&both) * 4 <= (lv_area_get_size(&list[i]) + lv_area_get_size(&a)) * 5) {
+            a = both;
+            list[i] = list[--*n];
+            i = 0;                  // larger now: it may reach the others
+        } else {
+            i++;
+        }
+    }
+    if (*n < CHANGED_MAX) {
+        list[(*n)++] = a;
+        return;
+    }
+    int nearest = 0;                // no room for one more: with the one it makes the smallest rectangle with
+    uint32_t least = UINT32_MAX;
+    for (int i = 0; i < *n; i++) {
+        lv_area_t both;
+        join(&both, &list[i], &a);
+        if (lv_area_get_size(&both) < least) {
+            least = lv_area_get_size(&both);
+            nearest = i;
+        }
+    }
+    join(&list[nearest], &list[nearest], &a);
+}
+
+
 int face_layers_show(const face_layers_state_t *state, bool all, const lv_area_t *skip, int skip_n, lv_area_t *done,
                      int done_max) {
     item_t items[ITEMS_MAX];
     const int n = items_of(state, items);
-    lv_area_t d = {0, 0, -1, -1};
+    lv_area_t d[CHANGED_MAX];
+    int d_n = 0;
     if (all || !fl.composed) {
-        d = (lv_area_t) {0, 0, fl.w - 1, fl.h - 1};
+        d[d_n++] = (lv_area_t) {0, 0, fl.w - 1, fl.h - 1};
+        if (skip_n == 0) {
+            fl.stale = (lv_area_t) {0, 0, -1, -1};     // all of it is composed: nothing is left behind
+        }
     } else {
         // What is drawn now and was not before, and what was drawn before and is not now
-        lv_area_t a;
         for (int i = 0; i < n; i++) {
             bool found = false;
             for (int j = 0; j < fl.shown_count && !found; j++) {
                 found = same(&items[i], &fl.shown[j]);
             }
             if (!found) {
-                area_of(&items[i], &a);
-                grow(&d, &a);
+                changed(d, &d_n, &items[i]);
             }
         }
         for (int j = 0; j < fl.shown_count; j++) {
@@ -542,21 +619,19 @@ int face_layers_show(const face_layers_state_t *state, bool all, const lv_area_t
                 found = same(&items[i], &fl.shown[j]);
             }
             if (!found) {
-                area_of(&fl.shown[j], &a);
-                grow(&d, &a);
+                changed(d, &d_n, &fl.shown[j]);
             }
         }
-        d.x1 = LV_MAX(d.x1, 0);
-        d.y1 = LV_MAX(d.y1, 0);
-        d.x2 = LV_MIN(d.x2, fl.w - 1);
-        d.y2 = LV_MIN(d.y2, fl.h - 1);
     }
     memcpy(fl.shown, items, sizeof(item_t) * n);
     fl.shown_count = n;
-    if (empty(&d)) {
-        return 0;
+    int total = 0;
+    uint32_t us = 0, px = 0;
+    for (int i = 0; i < d_n; i++) {     // each with its share of `done`: more pieces than that, and it is composed whole
+        total += compose_visible(items, n, &d[i], skip, skip_n, done + total, (done_max - total) / (d_n - i), &us, &px);
     }
-    return compose_visible(items, n, &d, skip, skip_n, done, done_max);
+    count_frame(us, px);
+    return total;
 }
 
 

@@ -34,9 +34,15 @@ typedef struct {
 // Start composing a layout ("face", "talk", "portrait") into `frame` (RGB565, w × h). False if the pack has none
 bool face_layers_open(const char *layout, uint16_t *frame, int32_t w, int32_t h);
 
+// Whether that layout is open and composed in that frame: showing it again needs only what changed since
+bool face_layers_holds(const char *layout, const uint16_t *frame, int32_t w, int32_t h);
+
+// Nothing is open or composed: her face is being taken off the screen or built again
+void face_layers_close(void);
+
 // Compose the parts of the frame that differ between the state shown and `state`, and show `state`; `all`: the whole
 // frame. Nothing is composed where `skip` covers it (the planes over her, ADR-010): it is left behind until
-// face_layers_reveal. The rectangles composed go into `done` (at most done_max); returns how many
+// face_layers_reveal. The rectangles composed go into `done` (at most done_max, which is 4 or more); returns how many
 int face_layers_show(const face_layers_state_t *state, bool all, const lv_area_t *skip, int skip_n, lv_area_t *done,
                      int done_max);
 

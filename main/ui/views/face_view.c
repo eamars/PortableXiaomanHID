@@ -165,6 +165,7 @@ static volatile int rotation_deg;
 #define HAIR_PX_PER_MS2 1.6f
 #define HAIR_HANG_PX 10.f           // with the screen on its side, toward the ground
 #define HAIR_MAX_PX 14.f
+#define HAIR_REDRAW_PX 0.75f
 #define MOTION_DEADBAND 0.2f        // m/s²: below this the chip's noise, not motion
 
 static const char *const DEMO_LINES[] = {
@@ -252,8 +253,11 @@ static uint32_t face_random(void) {
 }
 
 
+// A range her pack wrote backwards is its start (one random number is taken either way: the sequence stays the
+// computer's, animate.py)
 static uint32_t rand_between(uint32_t lo, uint32_t hi) {
-    return lo + face_random() % (hi - lo + 1);
+    const uint32_t r = face_random();
+    return hi > lo ? lo + r % (hi - lo + 1) : lo;
 }
 
 
@@ -589,8 +593,11 @@ static void layers_show(bool all) {
         .changing = wr.changing ? (uint8_t) (wr.change_kind + 1) : 0,
         .wear_new = wr.changing ? wr.wear_new : 255, .wear_old = wr.changing ? wr.wear_old : 0,
     };
+    // All of her is composed whole, also under her bubble or a card: the move's picture shows what they cover, and
+    // after a turn of the screen they are elsewhere. Not under a page that covers all of her
     lv_area_t skip[PLANE_COUNT], done[DONE_MAX];
-    const int n = face_layers_show(&st, all, skip, planes_covered(skip), done, DONE_MAX);
+    const int skip_n = all && !planes_cover_all() ? 0 : planes_covered(skip);
+    const int n = face_layers_show(&st, all, skip, skip_n, done, DONE_MAX);
     wr.composed++;
     for (int i = 0; i < n; i++) {
         lv_obj_invalidate_area(fv.base, &done[i]);
@@ -678,9 +685,10 @@ static void layers_tick(uint32_t now) {
     fv.spring_ms = now;
     if (dt > 0) {
         hair_step(dt);
-        const int16_t px = (int16_t) lroundf(fv.hair);
-        if (px != fv.sway_px) {
-            fv.sway_px = px;
+        // Drawn again once they are most of a pixel from where they are drawn: at rest near half a pixel, the motion
+        // sensor's noise would swing them a pixel back and forth, and each swing composes most of her
+        if (fabsf(fv.hair - fv.sway_px) >= HAIR_REDRAW_PX) {
+            fv.sway_px = (int16_t) lroundf(fv.hair);
             changed = true;
         }
     }
@@ -831,10 +839,14 @@ static void move_exec(void *var, int32_t v) {
 
 static void set_layout(const layout_t *layout) {
     fv.layout = layout;
-    face_layers_open(layout->name, layers_frame, fv.orient->w, fv.orient->h);
+    // A move to the talk layout ends on the picture it began with (start_move): only what changed since is composed
+    const bool held = face_layers_holds(layout->name, layers_frame, fv.orient->w, fv.orient->h);
+    if (!held) {
+        face_layers_open(layout->name, layers_frame, fv.orient->w, fv.orient->h);
+    }
     lv_obj_set_hidden(fv.base, false);
     lv_obj_set_hidden(fv.move, true);
-    layers_show(true);
+    layers_show(!held);
 }
 
 
@@ -870,9 +882,18 @@ static void start_move(const layout_t *to) {
         return;
     }
     // The move scales her as she is now (her expression, where she looks), composed at the talk layout, which covers
-    // the most of her
-    face_layers_open(fv.orient->talk->name, layers_frame, fv.orient->w, fv.orient->h);
-    layers_show(true);
+    // the most of her. At the talk layout already: what changed since, and what her bubble or a card kept from being
+    // composed, which the move's picture shows
+    const orientation_t *o = fv.orient;
+    if (face_layers_holds(o->talk->name, layers_frame, o->w, o->h)) {
+        const lv_area_t whole = {0, 0, o->w - 1, o->h - 1};
+        lv_area_t done[DONE_MAX];
+        layers_show(false);
+        face_layers_reveal(&whole, NULL, 0, done, DONE_MAX);
+    } else {
+        face_layers_open(o->talk->name, layers_frame, o->w, o->h);
+        layers_show(true);
+    }
     lv_image_set_src(fv.move, &layers_dsc);
     fv.moving = true;
     lv_obj_set_hidden(fv.base, true);
@@ -1321,6 +1342,7 @@ static void save_rotation(int deg) {
 // Take everything off the screen: the pictures, the timers and animations that drive them, the touch handler
 static void teardown(void) {
     fv.ready = false;
+    face_layers_close();
     if (fv.timer != NULL) {
         lv_timer_delete(fv.timer);
         fv.timer = NULL;
@@ -1348,6 +1370,7 @@ static void show_message(const char *message) {
 // Build her face for the screen turned `deg` degrees. LVGL lock held
 static void build(lv_obj_t *screen, int deg) {
     memset(&fv, 0, sizeof(fv));
+    face_layers_close();        // composed anew: her state starts again, and the frame may be another orientation's
     rotation_deg = deg;
     fv.screen = screen;
     fv.orient = (deg == 90 || deg == 270) ? &LANDSCAPE : &PORTRAIT;
@@ -1486,6 +1509,9 @@ static void do_wear(void *arg) {
     const char *name = a->name;
     const bool none = strcmp(name, "none") == 0;
     if (!fv.ready || (!none && find_item(name) == NULL)) {
+        if (!none) {
+            face_pack_unwear(name);                     // not put on: what face_view_wear took is let go
+        }
         return;
     }
     char *slot = wr.worn[a->kind];

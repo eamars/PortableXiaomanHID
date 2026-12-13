@@ -10,8 +10,8 @@ extern "C" {
 
 #define DISPLAY_FLUSH_STAGING_BYTES 16384
 
-// Create the LVGL display for the SH8601 panel: two full-frame RGB565 draw
-// buffers in PSRAM (HEAPS_CAPS_ALLOC_DEFAULT_FLAGS, CONFIG_LV_DRAW_BUF_ALIGN),
+// Create the LVGL display for the SH8601 panel: two RGB565 draw buffers of a
+// band of the screen each, in internal RAM (DISPLAY_DRAW_BUF_BYTES, app_cfg.h),
 // partial render mode, two internal DMA staging buffers, the flush callback,
 // the even/odd rounder and LVGL task wake on LV_EVENT_INVALIDATE_AREA and
 // LV_EVENT_REFR_REQUEST, and the panel IO on_color_trans_done callback.
@@ -43,7 +43,8 @@ void display_flush_take_timing(display_flush_timing_t *timing);
 /** @brief Wake profiling (ADR-009): arm, then read when the first frame sent after arming finished (0 until then) */
 void display_flush_arm_first_frame(void);
 
-// Anti-tearing: on (the default), each write waits for the panel's scan to pass its window; off, writes start at once
+// Anti-tearing: on, each write waits for the panel's scan to pass its window; off, writes start at once. The app sets
+// it at start (DISPLAY_TEAR_FREE in app_cfg.h: off)
 void display_flush_set_tear_free(bool on);
 bool display_flush_get_tear_free(void);
 int64_t display_flush_first_frame_us(void);

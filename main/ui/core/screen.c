@@ -46,6 +46,11 @@ static void run_commands(lv_timer_t *timer) {
     (void) timer;
     command_t c;
     while (xQueueReceive(queue, &c, 0) == pdTRUE) {
+        // A sender that stopped waiting took its command as not done: it is not done later, behind its back
+        if (c.waiter != NULL && __atomic_load_n(&c.waiter->refs, __ATOMIC_ACQUIRE) == 1) {
+            let_go(c.waiter);
+            continue;
+        }
         c.fn(c.arg);
         if (c.waiter != NULL) {
             memcpy(c.waiter->arg, c.arg, SCREEN_ARG_MAX);
