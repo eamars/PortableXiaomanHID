@@ -1,6 +1,6 @@
 # ADR-013: Her clothes and her makeup, changed by her
 
-**Status: Draft** (2026-12-13): proposed, not approved. Step 1 is a probe on Xiaoman that builds nothing on the board; it decides what the rest costs.
+**Status: Open** (2026-12-13): approved with the recommended decisions below (decision 3, how many outfits and the partition, waits for step 1's numbers). Step 1 is a probe on Xiaoman that builds nothing on the board; it decides what the rest costs.
 
 ## What we want
 
