@@ -423,9 +423,11 @@ def bake_layers(name, preview):
             sheet.alpha_composite(canvas, (max(back_at[0], 0), max(back_at[1], 0)),
                                   (max(-back_at[0], 0), max(-back_at[1], 0)))
         # In the layer set's order; her body (made from her body's layers and her rest) where her rest is, behind her face
-        for key, (cx0, cy0, a) in sorted(scaled.items(),
-                                         key=lambda kv: order.get("rest" if kv[0].split("@")[0] == "body" else
-                                                                  kv[0].split("@")[0].split("_")[0], 99)):
+        def place_of(key):                               # a layer's kind's place: front_hair as itself, not "front"
+            kind = key.split("@")[0]
+            kind = "rest" if kind == "body" else kind
+            return order.get(kind, order.get(kind.split("_")[0], 99))
+        for key, (cx0, cy0, a) in sorted(scaled.items(), key=lambda kv: place_of(kv[0])):
             ys, xs = np.nonzero(a[..., 3] > 2)
             if not len(xs):
                 continue

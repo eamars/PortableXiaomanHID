@@ -101,3 +101,33 @@ Rebuilt with both: `lifecycle.py` finds no fault in 342 changes; on the unit, a 
 **On the unit**, her own agent, unprompted about what to wear: asked whether she would like to dress up for a summer festival, she put on her sailor uniform, Claude-chan's daisy pin and coral lipstick, and said there was no yukata, so the sailor uniform it was. The remote control then changed her into the hoodie: she was told, and answered that the hoodie suits a summer night, her pin and lipstick still on. The events read as above; what she chose is kept across a restart (step 3's check, the same path).
 
 Left: step 5, the other girls.
+
+## Step 5: the other girls (done)
+
+Claude-chan and DeepSeek-chan each have a wardrobe made the same way from their own pictures, picked by the agent on the owner's word ("take your picks"), every item seen on the owner's sheet (`logs/girls_picks.png`):
+
+| | her own | outfits | accessories (over the one of her own, which stays) | makeup | pack |
+|---|---|---|---|---|---|
+| Claude-chan | `claude_blouse` | sailor, sweater, hoodie, DeepSeek-chan's maid dress | white flower clip, DeepSeek-chan's maid headband | coral | 4.82 MB |
+| DeepSeek-chan | `maid` | sailor, sweater, hoodie, Claude-chan's blouse | white flower clip, Claude-chan's daisy pin | coral | 4.94 MB |
+
+Their own layer sets were rebuilt first with the new mouth cut (the owner's choice from a sheet of every mouth, before and after: Claude-chan's disgust, flushed, sultry and kiss carried a patch of skin). An item keeps its name across girls (`maid` is DeepSeek-chan's dress, worn by Claude-chan or her own). see-through counts DeepSeek-chan's ears, bows and headband as her headwear, so each accessory of hers carries a copy of them, drawn over her own in the same place. Claude-chan's maid dress gave a `handwear` layer (its sleeves); her layer order has no place for it, and the sleeves are in the dress's rest too: 92 of its 185,401 pixels are under nothing else.
+
+**A fault found on the way:** the bake's previews drew her bangs over her accessories (each layer was placed by the first word of its name, and `front_hair` read as "front", which has no place), so a clip in her bangs did not show in the preview. The board's order is its own and was never wrong; the previews now are right.
+
+**Checked on the computer:** `compare.py` (her design against the board, every state and change, every layout): Claude-chan 0.9 to 1.7% of pixels clearly different on average, DeepSeek-chan 0.6 to 1.3% (ADR-008: 0.5 to 1.7%); `lifecycle.py`: no fault in 342 changes, each.
+
+## How the unit shows it works
+
+- **Every item on the unit, in portrait and landscape:** a script of each girl's changes (her outfits, accessories and coral, put on, over each other and taken off, between expressions), recorded on the unit and drawn on the computer: every frame identical, pixel for pixel, for all three girls in both orientations (Xiaoman 230 frames, the others 250, each way).
+- **A change:** from the remote control, her settings pages and her own tool; it starts 60 to 150 ms after it is asked and fades over 0.8 s.
+- **Nothing slower:** composing under the fixed workload (`bench_board.py`), Xiaoman 9.2 ms a frame with nothing on and 9.6 ms in the maid dress, daisy pin and coral, against 11.0 ms before this ADR; her round trip (`rtt.py`, taps), the board's part from asked to drawn 18 to 34 ms (median), against 0 to 39 ms before. Her engine was slower that night (the computer's GPU shared with another agent): not the board's.
+- **Memory:** an hour of use (an expression every 10 s, a change of wardrobe every 30 s, a turn every 5 minutes, a screen grab every 2): the least PSRAM ever free 164 KB (53 KB before this ADR), its largest free block never below 1.06 MB, none of the 120 changes refused, no crash; her pack read from PSRAM throughout.
+- **Kept:** what she wears is put on again after a restart; each girl keeps her own (Claude-chan's sailor uniform and clip were on her again after DeepSeek-chan's face had been on the unit, and Xiaoman came back in her own shirt).
+- **Her own choice:** she dresses herself when the moment invites it (asked whether she would like to dress up for a summer festival, she chose the sailor uniform, daisy pin and coral and said why). In five conversations that never mention clothes (a cold night with the heater broken, going to bed, a sunny morning, friends coming to a party, a photo together; the computer's harness, a scratch data folder, not her own memory) she changed nothing: whether and when is hers, and the tool's words do not push her. She sees what she wears only by asking for her status; telling her at the start of each conversation would let it come to mind as it does to a person: the owner's call. An external agent dresses her over the network with her agent off (`/wear`).
+- **The owner's eye:** every item on her sheet before it went in; on the unit, left to the owner (below).
+
+**Left for the owner's hands and eyes:**
+
+1. Look at each girl's items on the unit's own screen: `POST /wear?item=<name>` or her settings page (Her: Outfit, On her head, Makeup).
+2. Whether she should be told what she wears when each conversation starts (above), or left to ask.

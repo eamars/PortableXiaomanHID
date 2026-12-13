@@ -1,0 +1,42 @@
+{
+ "claude_blouse": {
+  "kind": "outfit",
+  "own": true,
+  "words": "your own cream blouse: ruffled collar, gold chain, orange daisy brooch"
+ },
+ "sailor": {
+  "kind": "outfit",
+  "seed": 20261301,
+  "words": "a navy and white sailor school uniform with a red neckerchief"
+ },
+ "sweater": {
+  "kind": "outfit",
+  "seed": 20261301,
+  "words": "a soft, loose cream knit sweater"
+ },
+ "hoodie": {
+  "kind": "outfit",
+  "seed": 20261302,
+  "words": "a casual pale blue hoodie"
+ },
+ "maid": {
+  "kind": "outfit",
+  "seed": 20261302,
+  "words": "DeepSeek-chan's navy maid dress with a white frilled apron"
+ },
+ "hairclip": {
+  "kind": "accessory",
+  "seed": 20261302,
+  "words": "a small white flower clip in your bangs"
+ },
+ "maid_headband": {
+  "kind": "accessory",
+  "seed": 20261302,
+  "words": "DeepSeek-chan's white frilled maid headband"
+ },
+ "coral": {
+  "kind": "makeup",
+  "seed": 20261302,
+  "words": "coral pink lipstick"
+ }
+}

@@ -1,0 +1,42 @@
+{
+ "maid": {
+  "kind": "outfit",
+  "own": true,
+  "words": "your own navy maid dress with a white frilled apron"
+ },
+ "sailor": {
+  "kind": "outfit",
+  "seed": 20261302,
+  "words": "a navy and white sailor school uniform with a red neckerchief"
+ },
+ "sweater": {
+  "kind": "outfit",
+  "seed": 20261301,
+  "words": "a soft, loose cream knit sweater"
+ },
+ "hoodie": {
+  "kind": "outfit",
+  "seed": 20261302,
+  "words": "a casual pale blue hoodie"
+ },
+ "claude_blouse": {
+  "kind": "outfit",
+  "seed": 20261302,
+  "words": "Claude-chan's cream blouse: ruffled collar, gold chain, orange daisy brooch"
+ },
+ "hairclip": {
+  "kind": "accessory",
+  "seed": 20261302,
+  "words": "a small white flower clip in your bangs"
+ },
+ "daisy_pin": {
+  "kind": "accessory",
+  "seed": 20261302,
+  "words": "Claude-chan's orange daisy hairpin with a black ribbon and gold tassel"
+ },
+ "coral": {
+  "kind": "makeup",
+  "seed": 20261302,
+  "words": "coral pink lipstick"
+ }
+}
