@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_ota_ops.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -25,6 +26,7 @@
 #define KEEP_AFTER_S 30     // up this long, its screen drawing and (with a network stored) on it, answering: kept
 #define GIVE_UP_S 90        // not by then: the one before
 #define TASK_STACK 3072     // it writes the OTA data (flash): internal RAM
+#define RESTART_DELAY_MS 500
 
 static volatile bool screen_ran;
 static const char *state = "kept";
@@ -99,6 +101,18 @@ void firmware_check_start(void) {
     screen_run(watch_screen, NULL, 0);
     xTaskCreatePinnedToCoreWithCaps(check_task, "fw_check", TASK_STACK, NULL, PRIO_BACKGROUND, NULL, tskNO_AFFINITY,
                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+
+static void restart_task(void *arg) {
+    (void) arg;
+    vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
+    esp_restart();
+}
+
+
+void firmware_restart_soon(void) {
+    xTaskCreate(restart_task, "restart", 2048, NULL, PRIO_BACKGROUND, NULL);
 }
 
 

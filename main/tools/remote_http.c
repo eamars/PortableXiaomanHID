@@ -49,14 +49,12 @@
 #include "settings_ui.h"
 #include "settings_view.h"
 #include "power_menu.h"
-#include "hx.h"
 
 #define TAG "RemoteHTTP"
 
 #define REPLY_SIZE 1024
 #define CHUNK 4096
 #define SAY_MAX 2048
-#define RESTART_DELAY_MS 500
 
 // How far the last upload got, kept across a reset (RTC memory survives everything but a power cut), so an upload
 // that ended in a reset says where
@@ -117,7 +115,8 @@ static const char HELP[] =
     "POST /her?on=0                  her own agent off: nothing on the unit answers her events or the chat, for\n"
     "                                another agent to drive her (on=1: on again; kept across restarts). GET: on or off\n"
     "POST /press?x=&y=[&to_x=&to_y=][&ms=80]  a finger on the screen as it is turned now, through LVGL's touch\n"
-    "                                input (a press, a hold, a swipe): pages used as a person uses them\n"    "POST /ui?show=menu              what is over her face, to look at it (GET /screen): menu (the power button's),\n"
+    "                                input (a press, a hold, a swipe): pages used as a person uses them\n"
+    "POST /ui?show=menu              what is over her face, to look at it (GET /screen): menu (the power button's),\n"
     "                                settings (page=Her opens a page; row=N opens its row N), setup (the Wi-Fi set-up's QR\n"
     "                                code), or face (all closed).\n"
     "                                It changes no setting\n"
@@ -146,22 +145,13 @@ static esp_err_t reply_json(httpd_req_t *req, const char *json) {
 }
 
 
+// A value of the request's query string. The string whole: a longer one than this finds nothing
+#define QUERY_MAX 384
+
 static bool query(httpd_req_t *req, const char *key, char *value, size_t size) {
-    char q[128];
+    char q[QUERY_MAX];
     return httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
            httpd_query_key_value(q, key, value, size) == ESP_OK;
-}
-
-
-static void restart_task(void *arg) {
-    (void) arg;
-    vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
-    esp_restart();
-}
-
-
-static void restart_soon(void) {
-    xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
 }
 
 
@@ -367,63 +357,43 @@ static esp_err_t screen_get(httpd_req_t *req) {
 }
 
 
-static esp_err_t events_get(httpd_req_t *req) {
+// What is kept as lines from a position on (her events, her round trips, the screen's states): the lines from `from`
+// as the body, and where the next read starts in a header
+typedef size_t (*lines_read_t)(uint32_t from, char *out, size_t size, uint32_t *next);
+
+static esp_err_t lines_get(httpd_req_t *req, lines_read_t read, size_t size, const char *type, const char *next_hdr) {
     char value[16];
     const uint32_t from = query(req, "from", value, sizeof(value)) ? strtoul(value, NULL, 10) : 0;
-    char *buf = malloc(CHUNK);
+    char *buf = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
     if (buf == NULL) {
         return httpd_resp_send_500(req);
     }
     uint32_t next;
-    const size_t n = events_read(from, buf, CHUNK, &next);
+    const size_t n = read(from, buf, size, &next);
     char at[16];
     snprintf(at, sizeof(at), "%lu", (unsigned long) next);
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    httpd_resp_set_hdr(req, "X-Events-Next", at);
+    httpd_resp_set_type(req, type);
+    httpd_resp_set_hdr(req, next_hdr, at);
     const esp_err_t ret = httpd_resp_send(req, buf, n);
     free(buf);
     return ret;
 }
 
+#define LINES_JSON "application/x-ndjson; charset=utf-8"
+#define RECORDS_CHUNK (24 * 1024)
+
+static esp_err_t events_get(httpd_req_t *req) {
+    return lines_get(req, events_read, CHUNK, "text/plain; charset=utf-8", "X-Events-Next");
+}
 
 // Her round trip, a record a line (ADR-012, rtt.h)
-#define RTT_CHUNK (24 * 1024)
 static esp_err_t rtt_get(httpd_req_t *req) {
-    char value[16];
-    const uint32_t from = query(req, "from", value, sizeof(value)) ? strtoul(value, NULL, 10) : 0;
-    char *buf = heap_caps_malloc(RTT_CHUNK, MALLOC_CAP_SPIRAM);
-    if (buf == NULL) {
-        return httpd_resp_send_500(req);
-    }
-    uint32_t next;
-    const size_t n = rtt_read(from, buf, RTT_CHUNK, &next);
-    char at[16];
-    snprintf(at, sizeof(at), "%lu", (unsigned long) next);
-    httpd_resp_set_type(req, "application/x-ndjson; charset=utf-8");
-    httpd_resp_set_hdr(req, "X-Rtt-Next", at);
-    const esp_err_t ret = httpd_resp_send(req, buf, n);
-    free(buf);
-    return ret;
+    return lines_get(req, rtt_read, RECORDS_CHUNK, LINES_JSON, "X-Rtt-Next");
 }
-
 
 // The screen's changes of state, a record a line (ADR-012, standby.h)
 static esp_err_t standby_get(httpd_req_t *req) {
-    char value[16];
-    const uint32_t from = query(req, "from", value, sizeof(value)) ? strtoul(value, NULL, 10) : 0;
-    char *buf = heap_caps_malloc(RTT_CHUNK, MALLOC_CAP_SPIRAM);
-    if (buf == NULL) {
-        return httpd_resp_send_500(req);
-    }
-    uint32_t next;
-    const size_t n = standby_read(from, buf, RTT_CHUNK, &next);
-    char at[16];
-    snprintf(at, sizeof(at), "%lu", (unsigned long) next);
-    httpd_resp_set_type(req, "application/x-ndjson; charset=utf-8");
-    httpd_resp_set_hdr(req, "X-Standby-Next", at);
-    const esp_err_t ret = httpd_resp_send(req, buf, n);
-    free(buf);
-    return ret;
+    return lines_get(req, standby_read, RECORDS_CHUNK, LINES_JSON, "X-Standby-Next");
 }
 
 
@@ -557,9 +527,9 @@ static esp_err_t look_post(httpd_req_t *req) {
 }
 
 
-// A small body, whole, with its end; false if it is empty, too long or cut
-static bool small_body(httpd_req_t *req, char *buf, size_t size) {
-    if (req->content_len == 0 || req->content_len >= size) {
+// The body as text, whole, with its end; false if it is too long or cut
+static bool text_body(httpd_req_t *req, char *buf, size_t size) {
+    if (req->content_len >= size) {
         return false;
     }
     size_t got = 0;
@@ -572,6 +542,24 @@ static bool small_body(httpd_req_t *req, char *buf, size_t size) {
     }
     buf[got] = '\0';
     return true;
+}
+
+// The same, and not empty
+static bool small_body(httpd_req_t *req, char *buf, size_t size) {
+    return req->content_len > 0 && text_body(req, buf, size);
+}
+
+// A message of up to `max` bytes, to free; NULL, answered, if it is empty, too long or cut
+static char *message_body(httpd_req_t *req, size_t max, const char *wanted) {
+    char *text = malloc(max + 1);
+    if (text == NULL) {
+        httpd_resp_send_500(req);
+    } else if (!small_body(req, text, max + 1)) {
+        free(text);
+        text = NULL;
+        reply(req, "400 Bad Request", "text/plain", wanted);
+    }
+    return text;
 }
 
 
@@ -633,23 +621,10 @@ static esp_err_t answer_post(httpd_req_t *req) {
 
 static esp_err_t say_post(httpd_req_t *req) {
     standby_show("the remote control put words in the bubble");      // something to show: the screen lights (ADR-012)
-    if (req->content_len == 0 || req->content_len > SAY_MAX) {
-        return reply(req, "400 Bad Request", "text/plain", "say 1 to 2048 bytes\n");
-    }
-    char *text = malloc(req->content_len + 1);
+    char *text = message_body(req, SAY_MAX, "say 1 to 2048 bytes\n");
     if (text == NULL) {
-        return httpd_resp_send_500(req);
+        return ESP_OK;
     }
-    size_t got = 0;
-    while (got < req->content_len) {
-        int n = httpd_req_recv(req, text + got, req->content_len - got);
-        if (n <= 0) {
-            free(text);
-            return ESP_FAIL;
-        }
-        got += n;
-    }
-    text[got] = '\0';
     face_view_say(text);
     free(text);
     return reply(req, "200 OK", "text/plain", "ok\n");
@@ -716,7 +691,7 @@ static void url_decode(const char *in, char *out, size_t size) {
 
 
 static esp_err_t event_post(httpd_req_t *req) {
-    char what[288], decoded[96];
+    char what[288], decoded[288];
     if (!query(req, "what", what, sizeof(what))) {
         return reply(req, "400 Bad Request", "text/plain", "what: the event in words, as \"you were ...\" goes on\n");
     }
@@ -807,7 +782,7 @@ static esp_err_t clock_post(httpd_req_t *req) {
 
 static esp_err_t restart_post(httpd_req_t *req) {
     reply(req, "200 OK", "text/plain", "restarting\n");
-    restart_soon();
+    firmware_restart_soon();
     return ESP_OK;
 }
 
@@ -1010,18 +985,9 @@ static esp_err_t settings_post(httpd_req_t *req) {
     if (!query(req, "key", key, sizeof key)) {
         return reply(req, "400 Bad Request", "text/plain", "settings?key=... with the value as the body\n");
     }
-    if (req->content_len >= sizeof value) {
+    if (!text_body(req, value, sizeof value)) {     // empty: a value too (a key cleared)
         return reply(req, "400 Bad Request", "text/plain", "a value of under 160 bytes\n");
     }
-    size_t got = 0;
-    while (got < req->content_len) {
-        const int r = httpd_req_recv(req, value + got, req->content_len - got);
-        if (r <= 0) {
-            return httpd_resp_send_500(req);
-        }
-        got += r;
-    }
-    value[got] = '\0';
     if (!settings_set(key, value, err, sizeof err)) {
         return reply(req, "400 Bad Request", "text/plain", err);
     }
@@ -1040,23 +1006,10 @@ static esp_err_t chat_page_get(httpd_req_t *req) {
 
 
 static esp_err_t chat_post(httpd_req_t *req) {
-    if (req->content_len == 0 || req->content_len > CHAT_MAX) {
-        return reply(req, "400 Bad Request", "text/plain", "a message of 1 to 2048 bytes\n");
-    }
-    char *text = malloc(req->content_len + 1);
+    char *text = message_body(req, CHAT_MAX, "a message of 1 to 2048 bytes\n");
     if (text == NULL) {
-        return httpd_resp_send_500(req);
+        return ESP_OK;
     }
-    size_t got = 0;
-    while (got < req->content_len) {
-        int n = httpd_req_recv(req, text + got, req->content_len - got);
-        if (n <= 0) {
-            free(text);
-            return ESP_FAIL;
-        }
-        got += n;
-    }
-    text[got] = '\0';
     const bool queued = her_send(text);
     free(text);
     return queued ? reply(req, "200 OK", "text/plain", "ok\n")
@@ -1313,7 +1266,7 @@ static esp_err_t ota_post(httpd_req_t *req) {
     }
     ESP_LOGI(TAG, "Firmware written, restarting into it");
     reply(req, "200 OK", "text/plain", "ok, restarting\n");
-    restart_soon();
+    firmware_restart_soon();
     return ESP_OK;
 }
 
@@ -1355,7 +1308,7 @@ static esp_err_t face_post(httpd_req_t *req) {
         ESP_LOGI(TAG, "Face written, restarting");
         reply(req, "200 OK", "text/plain", "ok, restarting\n");
     }
-    restart_soon();
+    firmware_restart_soon();
     return ESP_OK;
 }
 

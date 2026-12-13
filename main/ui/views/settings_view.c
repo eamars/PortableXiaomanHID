@@ -91,8 +91,8 @@ static choice_t *choice_for(const setting_t *s, size_t index) {
     const int n = s->choices(c->text, sizeof c->text - sizeof value - 1);
     bool listed = false;
     const char *o = c->text;
-    for (int i = 0; i < n && i < CHOICES_MAX - 1; i++, o += strlen(o) + 1) {
-        listed = listed || !strcmp(o, value);
+    for (int i = 0; i < n; i++, o += strlen(o) + 1) {
+        listed = listed || (i < CHOICES_MAX - 1 && !strcmp(o, value));
     }
     char *end = (char *) o + 1;   // after the list's closing ""
     if (!listed && value[0]) {

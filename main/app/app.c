@@ -1,6 +1,8 @@
 // XiaomanHID: her face on the Open Weapon Mount Computer's screen, and the remote control that drives it over Wi-Fi.
 // Start-up order: storage and networking first, then the screen with her face, then Wi-Fi and the remote control.
 
+#include <string.h>
+
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_app_desc.h"
@@ -29,7 +31,6 @@
 #include "settings.h"
 #include "settings_view.h"
 #include "ui_theme.h"
-#include <string.h>
 #include "log_ring.h"
 #include "lvgl_display.h"
 #include "crash_report.h"

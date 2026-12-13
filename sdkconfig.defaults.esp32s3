@@ -67,10 +67,8 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 # No compressed fonts: LVGL decodes them through one unlocked state, and its two draw threads corrupt each other's glyphs
 CONFIG_LV_USE_FONT_COMPRESSED=n
 
-# Her agent harness (ADR-003): long file names on her FAT storage; a socket for her requests beside the remote
-# control's; her own run time, for the harness's CPU per request
-CONFIG_FATFS_LFN_HEAP=y
-CONFIG_FATFS_MAX_LFN=255
+# Her agent harness (ADR-003): a socket for her requests beside the remote control's; her own run time, for the
+# harness's CPU per request
 CONFIG_LWIP_MAX_SOCKETS=16
 # The time server the network gives (DHCP) first, pool.ntp.org after it (ADR-011)
 CONFIG_LWIP_DHCP_GET_NTP_SRV=y

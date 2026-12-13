@@ -13,7 +13,6 @@
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
@@ -22,9 +21,7 @@
 static const char *TAG = "Power";
 #define AXP2101_ADDRESS 0x34
 
-static XPowersPMU pmu;
-static SemaphoreHandle_t lock;   // her task and the remote control may both read it
-static bool ready;
+static XPowersPMU pmu;   // talked to by the power task alone, once it runs: the rest read its copy of the readings
 static volatile int level = -1;
 static volatile bool off_asked;
 static void (*long_press_cb)(void);
@@ -96,7 +93,7 @@ static void load_settings(void) {
     nvs_close(h);
 }
 
-// On the power task, or at start before it runs: the chip is talked to by one task at a time
+// On the power task, or at start before it runs
 static void apply_charging(void) {
     pmu.setVbusCurrentLimit(USB_LIMIT_REGS[chosen[POWER_USB_LIMIT]]);
     pmu.setChargerConstantCurr(CHARGE_CURRENT_REGS[chosen[POWER_CHARGE_CURRENT]]);
@@ -175,25 +172,20 @@ static void power_task(void *arg) {
                 before_off_cb();
                 before_off_cb = NULL;
             }
-            xSemaphoreTake(lock, portMAX_DELAY);
             ESP_LOGW(TAG, "Powering off");
             pmu.disableBATFET();
             pmu.shutdown();
-            xSemaphoreGive(lock);
         }
         if (apply_asked) {
-            xSemaphoreTake(lock, portMAX_DELAY);
             apply_asked = false;
             apply_charging();
-            xSemaphoreGive(lock);
         }
         bool long_press = false, short_press = false;
-        if (gpio_get_level(PMIC_AXP2101_INT_PIN) == 0 && xSemaphoreTake(lock, pdMS_TO_TICKS(500)) == pdTRUE) {
+        if (gpio_get_level(PMIC_AXP2101_INT_PIN) == 0) {
             pmu.getIrqStatus();
             long_press = pmu.isPekeyLongPressIrq();
             short_press = pmu.isPekeyShortPressIrq();
             pmu.clearIrqStatus();
-            xSemaphoreGive(lock);
         }
         if (short_press) {
             standby_activity("the power button was pressed");   // lights the screen (ADR-012)
@@ -205,10 +197,8 @@ static void power_task(void *arg) {
                 long_press_cb();
             }
         }
-        if (xTaskGetTickCount() - last_level >= pdMS_TO_TICKS(LEVEL_EVERY_MS) &&
-            xSemaphoreTake(lock, pdMS_TO_TICKS(500)) == pdTRUE) {
+        if (xTaskGetTickCount() - last_level >= pdMS_TO_TICKS(LEVEL_EVERY_MS)) {
             read_level();
-            xSemaphoreGive(lock);
             last_level = xTaskGetTickCount();
         }
     }
@@ -231,8 +221,7 @@ void power_off(void) {
 }
 
 bool power_start(i2c_master_bus_handle_t bus) {
-    lock = xSemaphoreCreateMutex();
-    if (lock == NULL || !pmu.begin(bus, AXP2101_ADDRESS)) {
+    if (!pmu.begin(bus, AXP2101_ADDRESS)) {
         ESP_LOGW(TAG, "No PMIC: no battery readings");
         return false;
     }
@@ -303,7 +292,6 @@ bool power_start(i2c_master_bus_handle_t bus) {
     };
     gpio_config(&io);
     read_level();
-    ready = true;
     // Its stack in PSRAM: internal RAM is the scarce one (ADR-009)
     xTaskCreatePinnedToCoreWithCaps(power_task, "power", 3072, NULL, PRIO_BODY, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "Started");

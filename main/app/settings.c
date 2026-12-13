@@ -1,41 +1,41 @@
 #include "settings.h"
 
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "app_cfg.h"
 #include "body.h"
 #include "esp_app_desc.h"
-#include "esp_system.h"
-#include "face_view.h"
-#include "standby.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "freertos/queue.h"
-#include "esp_log.h"
 #include "esp_heap_caps.h"
-#include "her.h"
+#include "esp_log.h"
 #include "face_pack.h"
 #include "face_view.h"
-#include <ctype.h>
-#include <strings.h>
+#include "firmware.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "her.h"
 #include "lvgl_display.h"
-#include <stdlib.h>
 #include "power.h"
+#include "standby.h"
 #include "wifi.h"
 
-#define RESTART_DELAY_MS 500   // the answer gets out first
-
 // ------------------------------------------------------------------------------------------------ choices
-static int put_list(const char *const *labels, size_t n, char *out, size_t size) {
+// A setting's choices as its page takes them: each name followed by a NUL, the list ending with ""; returns how many.
+// The names are `n` strings `stride` bytes apart: a list of names, or the first member of each row of a table
+static int put_names(const char *const *first, size_t stride, size_t n, char *out, size_t size) {
     size_t at = 0;
     int count = 0;
     for (size_t i = 0; i < n; i++) {
-        const size_t len = strlen(labels[i]);
+        const char *name = *(const char *const *) ((const char *) first + i * stride);
+        const size_t len = strlen(name);
         if (at + len + 2 > size) {
             break;
         }
-        memcpy(out + at, labels[i], len + 1);
+        memcpy(out + at, name, len + 1);
         at += len + 1;
         count++;
     }
@@ -44,6 +44,10 @@ static int put_list(const char *const *labels, size_t n, char *out, size_t size)
     }
     return count;
 }
+
+#define NAMES_OF(table, out, size) \
+    put_names(&(table)[0].name, sizeof (table)[0], sizeof (table) / sizeof (table)[0], out, size)
+#define LIST_OF(list, out, size) put_names(list, sizeof (list)[0], sizeof (list) / sizeof (list)[0], out, size)
 
 // ------------------------------------------------------------------------------------------------ her
 static void agent_get(char *out, size_t size) {
@@ -74,13 +78,7 @@ static const struct {
              {"1 hour", 3600}, {"3 hours", 10800}};
 #define N_QUIET (sizeof QUIET / sizeof QUIET[0])
 
-static int quiet_choices(char *out, size_t size) {
-    const char *names[N_QUIET];
-    for (size_t i = 0; i < N_QUIET; i++) {
-        names[i] = QUIET[i].name;
-    }
-    return put_list(names, N_QUIET, out, size);
-}
+static int quiet_choices(char *out, size_t size) { return NAMES_OF(QUIET, out, size); }
 
 static void quiet_get(char *out, size_t size) {
     char v[16];
@@ -114,13 +112,7 @@ static const struct {
               {"Extra high", "xhigh"}, {"Max", "max"}};
 #define N_EFFORT (sizeof EFFORT / sizeof EFFORT[0])
 
-static int effort_choices(char *out, size_t size) {
-    const char *names[N_EFFORT];
-    for (size_t i = 0; i < N_EFFORT; i++) {
-        names[i] = EFFORT[i].name;
-    }
-    return put_list(names, N_EFFORT, out, size);
-}
+static int effort_choices(char *out, size_t size) { return NAMES_OF(EFFORT, out, size); }
 
 static void effort_get(char *out, size_t size) {
     char v[16];
@@ -190,13 +182,7 @@ static const struct {
 };
 #define N_ZONES (sizeof ZONES / sizeof ZONES[0])
 
-static int zone_choices(char *out, size_t size) {
-    const char *names[N_ZONES];
-    for (size_t i = 0; i < N_ZONES; i++) {
-        names[i] = ZONES[i].name;
-    }
-    return put_list(names, N_ZONES, out, size);
-}
+static int zone_choices(char *out, size_t size) { return NAMES_OF(ZONES, out, size); }
 
 static void zone_get(char *out, size_t size) {
     char posix[64];
@@ -223,9 +209,7 @@ static bool zone_set(const char *value, char *err, size_t err_size) {
 // ------------------------------------------------------------------------------------------------ screen
 static const char *const BRIGHTS[] = {"30 %", "40 %", "50 %", "60 %", "70 %", "80 %", "90 %", "100 %"};
 
-static int bright_choices(char *out, size_t size) {
-    return put_list(BRIGHTS, sizeof BRIGHTS / sizeof BRIGHTS[0], out, size);
-}
+static int bright_choices(char *out, size_t size) { return LIST_OF(BRIGHTS, out, size); }
 
 static void bright_get(char *out, size_t size) { snprintf(out, size, "%u %%", (unsigned) display_brightness()); }
 
@@ -247,13 +231,7 @@ static const struct { const char *name; int32_t seconds; } OFFS[] = {
 };
 #define N_OFFS (sizeof OFFS / sizeof OFFS[0])
 
-static int off_choices(char *out, size_t size) {
-    const char *names[N_OFFS];
-    for (size_t i = 0; i < N_OFFS; i++) {
-        names[i] = OFFS[i].name;
-    }
-    return put_list(names, N_OFFS, out, size);
-}
+static int off_choices(char *out, size_t size) { return NAMES_OF(OFFS, out, size); }
 
 static void off_get(char *out, size_t size) {
     const int32_t s = standby_off_s();
@@ -284,9 +262,7 @@ static const char *const TURNS[] = {"With gravity", "Portrait", "Landscape", "Po
                                     "Landscape, upside down"};
 static const int TURN_DEG[] = {-1, 0, 90, 180, 270};
 
-static int turn_choices(char *out, size_t size) {
-    return put_list(TURNS, sizeof TURNS / sizeof TURNS[0], out, size);
-}
+static int turn_choices(char *out, size_t size) { return LIST_OF(TURNS, out, size); }
 
 static void turn_get(char *out, size_t size) {
     if (body_auto_rotating()) {
@@ -346,19 +322,16 @@ static void version_get(char *out, size_t size) {
     snprintf(out, size, "%s", esp_app_get_description()->version);
 }
 
-// The battery's sentence of the power's description: "Battery 21% (3.66 V), charging"
 // ------------------------------------------------------------------------------------------------ power
 static void readings_get(char *out, size_t size) { power_readings(out, size); }
 
 static int power_choices_of(power_setting_t which, char *out, size_t size) {
     const char *const *c = power_choices(which);
-    size_t at = 0;
-    int n = 0;
-    for (; c[n] != NULL && at + strlen(c[n]) + 2 <= size; n++) {
-        at += snprintf(out + at, size - at, "%s", c[n]) + 1;
+    size_t n = 0;
+    while (c[n] != NULL) {
+        n++;
     }
-    out[at] = '\0';
-    return n;
+    return put_names(c, sizeof c[0], n, out, size);
 }
 
 static bool power_set_label(power_setting_t which, const char *value, char *err, size_t err_size) {
@@ -388,15 +361,9 @@ static bool power_reset_set(const char *value, char *err, size_t err_size) {
     return true;
 }
 
-static void restart_task(void *arg) {
-    (void) arg;
-    vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
-    esp_restart();
-}
-
 static bool restart_set(const char *value, char *err, size_t err_size) {
     (void) value, (void) err, (void) err_size;
-    xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
+    firmware_restart_soon();
     return true;
 }
 

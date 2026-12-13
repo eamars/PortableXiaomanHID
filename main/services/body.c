@@ -76,15 +76,14 @@ static int64_t now_ms(void) {
 
 // Something happened to her: into her events, in words ("you were ..."), for her agent and any other (ADR-008)
 static void event(const char *fmt, ...) {
-    char what[96];
+    char what[110] = "you were ";
+    const size_t at = strlen(what);
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(what, sizeof what, fmt, ap);
+    vsnprintf(what + at, sizeof what - at, fmt, ap);
     va_end(ap);
-    events_add("you were %s", what);
-    char cause[110];
-    snprintf(cause, sizeof cause, "you were %s", what);
-    standby_activity(cause);           // someone is with her: the screen lights, and stays on (ADR-012)
+    events_add("%s", what);
+    standby_activity(what);            // someone is with her: the screen lights, and stays on (ADR-012)
 }
 
 

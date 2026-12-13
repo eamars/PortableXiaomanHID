@@ -5,7 +5,7 @@ Without --host it drives the one unit on the network (find).
 
   find                        the units on the network: name and address
   status                      firmware, Wi-Fi, memory and her state
-  express <name>              neutral happy laugh wink shy surprised thinking sad pout sleepy
+  express <name>              one of her faces: smile, shy, thinking... (her face pack's: GET /faces lists them)
   look <dir> [--ms 2000]      left right up down centre
   say <text>                  in the speech bubble
   demo on|off                 she cycles expressions and lines by herself
