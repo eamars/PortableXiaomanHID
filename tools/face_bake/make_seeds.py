@@ -76,8 +76,9 @@ STATES = {
             "rounded pucker filled with soft pink, taller than it is wide, about as big as her mouth is when she is "
             "surprised, clearly visible. Her eyes gently closed and relaxed, a light blush on her cheeks.",
 }
-# A state Qwen draws too strongly, edited again relatively (it does not follow a size or strength given outright): the
-# second edit's prompt, and how far its seed is from the first's
+# A state Qwen draws too strongly, edited again relatively (it does not follow a size or strength given outright), or
+# with something to take out: the second edit's prompt, how far its seed is from the first's, and the words it keeps
+# (KEEP unless given)
 THEN = {
     "disgust": ("Make her eyebrows much less slanted, not angry: only slightly knitted together and raised a little in "
                 "the middle, as in disgust, not rage. Make her blush a little lighter. Keep her narrowed, squinting eyes "
@@ -85,6 +86,12 @@ THEN = {
     "kiss": ("Make her puckered lips about a third smaller and their colour much paler, a soft pink close to her skin "
              "tone, matte, not glossy, drawn as gently as the rest of her face. Keep the kiss pucker's shape, her closed "
              "eyes and her blush as they are.", 300),
+    # "moist eyes" drew tear and sweat drops on her cheek, which show as marks by her mole on the board (the owner's pick)
+    "flushed": ("Remove the small tear drops and sweat drops from her face: the white drops on her cheek below her eye "
+                "and near her beauty mark. Keep her beauty mark. Change nothing else: keep her blush, her moist "
+                "half-lidded eyes, her eyebrows, her open mouth, her face, her head's position, angle and size, her "
+                "hair, her clothes, the art style and line work, and the plain white background exactly the same.",
+                688, ""),
 }
 FIRST_SEED = {"disgust": 20261816, "kiss": 20261416}   # the probes' seeds the owner picked for these
 EXTEND_PROMPT = ("Extend this picture into the plain empty margins on the left, right and bottom: continue whatever of "
@@ -253,7 +260,7 @@ def main():
                 img.save(folder / "_first.png")
                 then = upload(folder / "_first.png")
                 (folder / "_first.png").unlink()
-                img = edit(then, THEN[state][0], seed + THEN[state][1])
+                img = edit(then, THEN[state][0], seed + THEN[state][1], *THEN[state][2:])
             img, dx, dy, changed = align(calm, img)
             print(f"{state}: seed {seed}, moved {dx},{dy} px, changed {changed:.1%}")
             if changed <= MAX_CHANGED:

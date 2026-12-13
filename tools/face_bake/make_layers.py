@@ -346,29 +346,30 @@ def halves(a, cx):
     return {"L": left, "R": right}
 
 
-def cut(src, layer, grow=4, soft=2):
-    """The seed's own pixels where a layer is, its outline grown by `grow` px with a soft edge. see-through redraws a
-    mouth with a pale rim, and a closed one as pale lips; the seed's own mouth, on the seed's own skin around it, has
-    neither."""
-    m = Image.fromarray(((layer[..., 3] > 128) * 255).astype(np.uint8))
-    m = m.filter(ImageFilter.MaxFilter(2 * grow + 1)).filter(ImageFilter.GaussianBlur(soft))
+def cut(src, layer, skin, grow=4, levels=14):
+    """A mouth from its seed: the seed's own pixels where they differ from her skin (its lines, lips, teeth, what is
+    inside), within see-through's mouth grown by `grow` px, holes filled, with a soft edge. see-through redraws a
+    mouth with a pale rim, and a closed one as pale lips, so the seed's own pixels are taken; and only what is not
+    skin, since the skin round it is the seed's, a few levels off the skin the board draws under it, and would show
+    as a patch. `skin`: her calm skin, in the seed's place (the seeds are lined up with it)."""
+    region = np.asarray(Image.fromarray(((layer[..., 3] > 128) * 255).astype(np.uint8))
+                        .filter(ImageFilter.MaxFilter(2 * grow + 1))) > 0
+    d = src[..., :3].astype(np.int16) - skin[..., :3].astype(np.int16)
+    near = region & (skin[..., 3] > 128) & (np.abs(d).max(axis=2) < 40)
+    shift = np.median(d[near], axis=0) if near.sum() >= 50 else np.zeros(3)
+    off = np.abs(d - shift).max(axis=2) * region
+    core = Image.fromarray(((off > levels) * 255).astype(np.uint8))
+    # holes in it (a light lip, a tooth's shine) filled: what the border cannot reach without crossing it
+    outside = Image.new("L", (core.width + 2, core.height + 2), 0)
+    outside.paste(core, (1, 1))
+    ImageDraw.floodfill(outside, (0, 0), 128)
+    filled = np.asarray(outside)[1:-1, 1:-1] != 128
+    soft = np.clip((off - 4) / (levels - 4), 0, 1)
+    a = np.maximum(np.asarray(Image.fromarray((filled * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))) / 255,
+                   soft)
+    a = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1)))
     out = src.copy()
-    out[..., 3] = np.asarray(m)
-    return out
-
-
-def tone(layer, skin):
-    """A layer cut with its seed's skin round it, in the tone of the skin it is drawn on: Qwen's edit shifts a seed's
-    skin a little, which shows as a box round the part. Its colours are moved by how far its skin-coloured pixels are
-    from `skin` at the same place (the median, so the part's own lines do not count)."""
-    a = layer[..., 3] > 128
-    d = skin[..., :3].astype(np.int16) - layer[..., :3].astype(np.int16)
-    on_skin = a & (skin[..., 3] > 128) & (np.abs(d).max(axis=2) < 40)
-    if on_skin.sum() < 50:
-        return layer
-    shift = np.median(d[on_skin], axis=0)
-    out = layer.copy()
-    out[..., :3] = np.clip(layer[..., :3].astype(np.int16) + shift.round().astype(np.int16), 0, 255).astype(np.uint8)
+    out[..., 3] = a
     return out
 
 
@@ -564,9 +565,9 @@ def build(name, out=None):
                     else:
                         keep(f"{part}_{state}_{side}" if part != "eyebrow" else f"brow_{state}_{side}", h)
         if take.get("mouth"):
-            m = cut(np.asarray(Image.open(d / "src_img.png").convert("RGBA")), load(d / "mouth.png"))
-            # drawn on calm's skin unless the state has its own (whose mouth is already on it)
-            keep(f"mouth_{state}", m if take.get("face") else tone(m, face))
+            # what is not skin of it only: it lies on calm's skin, a state with a skin of its own too, since the board
+            # draws that skin only where it differs clearly from calm's (bake_board), which is not round her mouth
+            keep(f"mouth_{state}", cut(np.asarray(Image.open(d / "src_img.png").convert("RGBA")), load(d / "mouth.png"), face))
 
     for (state, side), own in irises.items():
         whole = irises.get((IRIS, side))
@@ -593,7 +594,7 @@ def build(name, out=None):
     return spec, moves
 
 
-def build_wardrobe(name, item):
+def build_wardrobe(name, item, out=None):
     """A wardrobe item's layers (ADR-013), from its splits, in characters/<name>/wardrobe/<item>/ with layers.json:
     an outfit, her body's parts as her calm set has them (her neck, top, what she wears at her neck, and her rest
     beyond the crop), from its own picture; an accessory, what she wears on her head. They sit where her calm set's
@@ -601,7 +602,7 @@ def build_wardrobe(name, item):
     work = REPO / "logs" / "layers" / name / "split"
     kind = json.loads((CHARACTERS / name / "wardrobe" / "wardrobe.json").read_text(encoding="utf-8"))[item]["kind"]
     d = work / (f"{WARDROBE}{item}+calm" if kind == "makeup" else f"{WARDROBE}{item}")
-    out = CHARACTERS / name / "wardrobe" / item
+    out = out or CHARACTERS / name / "wardrobe" / item
     out.mkdir(parents=True, exist_ok=True)
     for f in out.glob("*.png"):
         f.unlink()
@@ -641,8 +642,7 @@ def build_wardrobe(name, item):
         own_face = under_hair(load(work / "calm" / "face.png"), load(work / "calm" / "front hair.png"))
         for st in sorted(p.stem for p in (CHARACTERS / name / "wardrobe" / item / "seeds").glob("*.png")):
             sd = work / f"{WARDROBE}{item}+{st}"
-            m = cut(np.asarray(Image.open(sd / "src_img.png").convert("RGBA")), load(sd / "mouth.png"))
-            keep(f"mouth_{st}", m if TAKES.get(st, {}).get("face") else tone(m, own_face))
+            keep(f"mouth_{st}", cut(np.asarray(Image.open(sd / "src_img.png").convert("RGBA")), load(sd / "mouth.png"), own_face))
     else:
         sys.exit(f"{item}: a {kind} is not built here")
     (out / "layers.json").write_text(json.dumps({"kind": kind, "layers": layers}, indent=1), encoding="utf-8")
