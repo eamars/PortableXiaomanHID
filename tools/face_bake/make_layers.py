@@ -417,6 +417,17 @@ def whole_seed(seeds):
     return seeds / "calm.png", [0, 0]
 
 
+def own_head(whole):
+    """Her head in her calm picture split whole (its parts in front of her body), 0 to 1, and the split's frame."""
+    frame = np.asarray(Image.open(whole / "src_img.png").convert("RGBA"))
+    ys, xs = np.nonzero(frame[..., 3] > 0)
+    head = np.zeros(frame.shape[:2], np.float32)
+    for p in whole.glob("*.png"):
+        if p.stem not in ("src_img", "src_head", "head") and p.stem not in BODY_PARTS and p.stem not in BEHIND_BODY:
+            head = 1 - (1 - head) * (1 - load(p)[..., 3] / 255)
+    return head, (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
+
+
 def rest_of_picture(name, whole, box, picture=None):
     """Her picture beyond the crop (her body below her shoulders), in the layer set's pixels: (x, y, RGBA), x and y may be negative. Its outline is the whole
     split's (all its parts together); its colours are the picture's own, with its background taken out of the soft
@@ -426,7 +437,10 @@ def rest_of_picture(name, whole, box, picture=None):
     whole, so stacked its parts can come out in an order her picture does not have (the back of a collar drawn as a
     ring over her neck), and the skin a collar leaves open is in none of them. Her picture where it is not its background
     and in none of the parts (her skin a wide neckline leaves bare: see-through gives it to no part) is kept too, below
-    her head. `picture` is the picture split whole, if not her calm one (a wardrobe item's)."""
+    her head. "Her head" is her calm picture's (its whole split's parts in front of her body): what the board draws over
+this, whichever picture this is; a wardrobe item's own split may call a strand over her collar front hair where her
+calm one calls it back hair, and a hole there would show the collar through her hair. `picture` is the picture split
+whole, if not her calm one (a wardrobe item's)."""
     if not (whole / "src_img.png").exists():
         return None
     seeds = CHARACTERS / name / "seeds"
@@ -440,23 +454,24 @@ def rest_of_picture(name, whole, box, picture=None):
     ys, xs = np.nonzero(frame[..., 3] > 0)
     fx0, fy0, fx1, fy1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
     a = np.zeros(frame.shape[:2], np.float32)
-    body, head = np.zeros_like(a), np.zeros_like(a)
+    body = np.zeros_like(a)
     for p in whole.glob("*.png"):
         if p.stem not in ("src_img", "src_head", "head"):
             part = load(p)[..., 3] / 255
             a = 1 - (1 - a) * (1 - part)                                 # every part, as one outline
             if p.stem in BODY_PARTS:
                 body = 1 - (1 - body) * (1 - part)
-            elif p.stem not in BEHIND_BODY:
-                head = 1 - (1 - head) * (1 - part)
+    head, own_frame = own_head(whole.parent / WHOLE)
+    if head.shape != body.shape or own_frame != (fx0, fy0, fx1, fy1):
+        sys.exit(f"{whole.name}: its split's frame is not her calm one's; split them alike")
     shown = body * (1 - head)                                            # her body, nothing of her head over it
     shown = np.asarray(Image.fromarray((shown[fy0:fy1, fx0:fx1] * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS))
     a = solid_pieces(np.dstack([np.zeros(a.shape + (3,), np.uint8), (a * 255).astype(np.uint8)])[fy0:fy1, fx0:fx1])
     a = np.asarray(Image.fromarray(a[..., 3]).resize((W, H), Image.LANCZOS)).astype(np.float32) / 255
     bg = np.median(seed[a < 0.02], axis=0)
     # Her picture in none of the parts and not its background, nothing of her head over it: bare skin no part has
-    head_r = np.asarray(Image.fromarray((head[fy0:fy1, fx0:fx1] * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS)) / 255
     fg = np.clip((np.abs(seed - bg).max(axis=2) - GAP_LEVELS) / GAP_LEVELS, 0, 1)
+    head_r = np.asarray(Image.fromarray((head[fy0:fy1, fx0:fx1] * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS)) / 255
     gap = fg * (1 - a) * (1 - head_r)
     gap = np.asarray(Image.fromarray((gap * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(5))
                      .filter(ImageFilter.MaxFilter(5))).astype(np.float32) / 255   # not specks of the background

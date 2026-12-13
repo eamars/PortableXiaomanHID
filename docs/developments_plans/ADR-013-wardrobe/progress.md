@@ -115,6 +115,8 @@ Their own layer sets were rebuilt first with the new mouth cut (the owner's choi
 
 **A fault found on the way:** the bake's previews drew her bangs over her accessories (each layer was placed by the first word of its name, and `front_hair` read as "front", which has no place), so a clip in her bangs did not show in the preview. The board's order is its own and was never wrong; the previews now are right.
 
+**A fault the owner found in the animations:** Claude-chan's sailor collar cut through her hair. An outfit's rest (its picture below the crop) left a hole wherever its own split put something of her head over her body, for the board to draw her own over it; but the sailor's split called her strands over the collar front hair where her calm split calls them back hair, and her own front hair does not reach there, so the collar showed through. The hole now follows her calm split's head, which is what the board draws over the rest. Her own rests are unchanged, byte for byte; Claude-chan's sailor gets 26,704 pixels of her hair back, and DeepSeek-chan's sweater, hoodie and blouse lose the faded tips of her hair over them (the same fault, milder); everything else moves by under 60 pixels on the panel (`logs/rest_fix_sheet.png`).
+
 **Checked on the computer:** `compare.py` (her design against the board, every state and change, every layout): Claude-chan 0.9 to 1.7% of pixels clearly different on average, DeepSeek-chan 0.6 to 1.3% (ADR-008: 0.5 to 1.7%); `lifecycle.py`: no fault in 342 changes, each.
 
 ## How the unit shows it works
