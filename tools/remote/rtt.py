@@ -9,7 +9,7 @@ run: one kind of event at a time, each repeated n times; it waits for her turn t
 `gap` seconds, before the next. Writes logs/rtt_<label>.jsonl (the unit's records, each with the kind driven) and
 prints the table. table: the same table from files written before, side by side by label.
 
-The unit's record (rtt.h), in ms from the event: begin (her turn started; events are gathered for 3 s first), token
+The unit's record (rtt.h), in ms from the event: begin (her turn started; events gather first, until none has come for 0.7 s), token
 (her engine's first token), then for each thing she shows (think: the thinking face, face: her own, words: the bubble)
 when it was asked for, applied on the screen's task, and first drawn. "first" in the table is the first frame of
 anything she showed.
@@ -85,11 +85,11 @@ def run(args):
     got = []
     with out.open("w", encoding="utf-8") as f:
         for kind in args.kinds.split(","):
-            # "overlap": a tap, and a second one while her answer to the first is on its way (5 s later: past the 3 s
-            # the events are gathered in, so it is a turn of its own)
+            # "overlap": a tap, and a second one while her answer to the first is on its way (5 s later: long past
+            # the gathering, so it is a turn of its own)
             sends = [("tap", 0), ("tap", 5)] if kind == "overlap" else [("tap", 0), ("tap", 0.05)] if kind == "double" \
                 else [(kind, 0)]
-            expect = 1 if kind == "double" else len(sends)      # two taps within the 3 s gathering: one turn
+            expect = 1 if kind == "double" else len(sends)      # two taps within the gathering: one turn
             for i in range(args.n):
                 if args.when != "any":
                     wait_for(host, args.when)
@@ -136,8 +136,8 @@ def table(recs):
             v = [get(r) for r in rs if get(r) >= 0]
             cells.append(f"{int(statistics.median(v)):>7} /{max(v):>6}" if v else f"{'-':>15}")
         print(f"{label:<18}{kind:<8}{screen:<7}{len(rs):>3}  " + "".join(f"{c:>15}" for c in cells))
-    print("\nms from the event (a chat message: from its arrival). begin: her turn starts (events wait 3 s to "
-          "gather); token: her engine's first token; think/face/words: first frame showing the thinking face, her "
+    print("\nms from the event (a chat message: from its arrival). begin: her turn starts (events gather "
+          "first: 0.7 s of quiet); token: her engine's first token; think/face/words: first frame showing the thinking face, her "
           "own face, her words; first: the first of them; end: her turn ends. Medians and maxima over the turns "
           "that showed it.")
 

@@ -303,8 +303,16 @@ def main():
         return
     sys.path.insert(0, str(REPO / "tools" / "remote"))
     import xh
-    unit_frames = xh.record(xh.Unit(xh.default_host()), script_path, REPO / "logs" / f"animate_{name}_unit.gif", fps,
-                            seed=seed)
+    # Her own agent off while the unit is recorded: told she is being dressed, she answers with a face and words of
+    # her own, which the computer's frames do not have
+    unit = xh.Unit(xh.default_host())
+    her_on = unit.request("/her")[0].strip() == b"on"
+    unit.post("/her?on=0")
+    try:
+        unit_frames = xh.record(unit, script_path, REPO / "logs" / f"animate_{name}_unit.gif", fps, seed=seed)
+    finally:
+        if her_on:
+            unit.post("/her?on=1")
     worst = []
     for n, (a, b) in enumerate(zip(frames, unit_frames)):
         d = difference(a, b)
