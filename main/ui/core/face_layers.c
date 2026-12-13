@@ -151,8 +151,8 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
     if (s->outfit == NULL) {
         add(items, &n, layer("body"), s);
     } else {
-        worn(items, &n, "body", s->outfit_from, s->wear_old, s);
-        worn(items, &n, "body", s->outfit, s->outfit_from != NULL ? s->wear_new : 255, s);
+        worn(items, &n, "body", s->changing == 1 ? s->outfit_from : NULL, s->wear_old, s);
+        worn(items, &n, "body", s->outfit, s->changing == 1 ? s->wear_new : 255, s);
     }
     add(items, &n, layer("face"), s);
     add(items, &n, layer("nose"), s);
@@ -210,8 +210,8 @@ static int items_of(const face_layers_state_t *s, item_t *items) {
     add(items, &n, layer(key), s);
     add_bent(items, &n, layer("front_hair"), s, s->sway_x);
     add(items, &n, layer("headwear"), s);
-    worn(items, &n, "headwear", s->accessory_from, s->wear_old, s);
-    worn(items, &n, "headwear", s->accessory, s->accessory_from != NULL ? s->wear_new : 255, s);
+    worn(items, &n, "headwear", s->changing == 2 ? s->accessory_from : NULL, s->wear_old, s);
+    worn(items, &n, "headwear", s->accessory, s->changing == 2 ? s->wear_new : 255, s);
     return n;
 }
 

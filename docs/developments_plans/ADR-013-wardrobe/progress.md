@@ -36,3 +36,36 @@ What it says:
 **Verdict:** clothes work as planned, at about 160 KB an outfit, with two fixes to the bake. For this wardrobe the face partition must grow, and PSRAM needs room found first. Makeup changes course: drawn mouths per look, not a colour laid on her line mouths.
 
 **The owner's decisions on it** (2026-12-13): grow the face partition by 1 MB, the firmware slots from 4 MB to 3.5 MB each; makeup as a set of mouths drawn per look.
+
+## Step 2: her clothes and accessories on the board, on Xiaoman (2026-12-13)
+
+**Made:**
+
+- `make_layers.py <name> --wardrobe` splits each item's picture (cut to the crop, and whole) and builds `characters/<name>/wardrobe/<item>/`: an outfit as her body's parts and her picture's rest, an accessory as what is on her head. The sweater's hole is gone: her picture's skin is kept where it is in no part and below her head. A wardrobe split must give her face, both hair layers and the item, or it is split again from the next seed: see-through dropped her back hair in six of the sixteen splits, and with it missing her hair went into the outfit (her pack grew to 6.2 MB). The sailor uniform's chin check is no longer asked of a wardrobe picture: its split is lined up with her calm one, which passed it.
+- `bake_board.py`: pack version 4. Each outfit is `body@<item>` (her own shirt `body@shirt`), each accessory `headwear@<item>`, stored after everything she always uses, with a `wardrobe` text (each item's kind and what it is in words). Her pack: 5.15 MB of the 5.9 MB partition.
+- `render.py`, `animate.py`: what she wears and a change. A change takes `wear` ms (800, `animation.json`): the new item fades in over the old in the first half, the old fades out under it in the second, so nothing behind shows through. `animate.py` and `xh.py record` take `wear`.
+- The board: her worn items are copied into PSRAM; a change fades as on the computer; what she wears is kept per character in NVS; `GET /wardrobe`, `POST /wear?item=`, the settings `wardrobe.outfit` and `wardrobe.accessory`, and what she wears in `/status`.
+- `partitions.csv`: firmware slots 3.5 MB, the face partition 5.9 MB; written by USB.
+
+**What went wrong on the way, and the fixes:**
+
+- **A boot loop.** Copying an item out of flash (and keeping it in NVS) ran on the screen's task, whose stack is in PSRAM: ESP-IDF stops the chip for flash work from such a task. The rule was already the firmware's (settings.c); the wardrobe broke it. Now that work is done at start on `app_main`'s task, and by the settings' task through the two new settings; the screen's task only shows the change and lets items go.
+- **No crash was ever written down.** `MINIMAL_BUILD` left `espcoredump` out of the build, and its settings with it, though `sdkconfig.defaults` asked for core dumps and the partition table has their partition. It is in the build now, and `/status` says the last crash's task, PC and backtrace, so a crash can be read over Wi-Fi.
+- **PSRAM.** With all three layouts in PSRAM, 333 KB was free; an outfit needs up to 195 KB, two during a change, and PSRAM broke into pieces (its largest free block fell to 112 KB after a few changes, under the hoodie's 123 KB portrait image). `/screen` took 255 KB for its picture: it now draws a band of rows at a time (18 KB). **The owner's decision** (2026-12-13): only the layouts of her orientation are in PSRAM. Each image is copied on its own; a turn between portrait and landscape copies the new orientation's layouts on the caller's task, rebuilds her, then lets the old go.
+
+**Measured on the unit:**
+
+| | before | now |
+|---|---|---|
+| PSRAM free, portrait | 333 KB | 3,550 KB (largest block 2.5 MB or more) |
+| PSRAM free, landscape | 333 KB | 1,466 KB |
+| a turn between portrait and landscape | about 130 ms | 400–540 ms (copying her layers from flash) |
+| a turn within an orientation | about 130 ms | 130–140 ms |
+| 40 random wardrobe changes in a row | some refused | none refused |
+| a change (the request to the fade starting) | | 60–150 ms |
+
+What she wears is put on again after a restart.
+
+**The computer against the unit** (`animate.py xiaoman animate_wardrobe.json --unit`, portrait, 11.5 s: five outfit changes, two accessories, one taken off, two expressions): every frame of every change matches within 8 of 255 (RGB565's rounding). The first comparison found two faults, one on each side, now fixed: the computer faded the accessory she wore along with an outfit change, and the board put an accessory on over nothing at once instead of fading it in; both now take the kind of item changing from the frame.
+
+Two frames still differ, at the start and end of her `happy` moment (her head's turn one frame apart). That is not the wardrobe: the expressions-only check (`animate_check.json`) shows the same frames, though ADR-008 found every frame identical. To find in its own work.

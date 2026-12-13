@@ -22,12 +22,20 @@ esp_err_t face_pack_init(void);
 // Any entry by its name, e.g. "face/eyelash_calm_L" or "expressions"; NULL if it is not in the pack
 const face_image_t *face_pack_find(const char *name);
 
-// Her wardrobe (ADR-013): its images ("<layout>/body@<item>", "<layout>/headwear@<item>") are not copied into PSRAM at
-// start. face_pack_wear copies one item's, every layout's, and face_pack_find finds them from then on; face_pack_unwear
-// lets them go. ESP_ERR_NO_MEM when PSRAM would keep less than keep_free; ESP_ERR_NOT_FOUND when the pack has no such
-// item. Each face_pack_wear is matched by one face_pack_unwear, and an item's images go when the last is let go; an
-// image let go must no longer be in what the screen composes. face_pack_wear reads flash: never on a task whose stack
-// is in PSRAM (the screen's)
+// What is in PSRAM (ADR-013): at start all of her but her wardrobe; then only the layouts of her orientation, and of
+// her wardrobe ("<layout>/body@<item>", "<layout>/headwear@<item>") only what she wears. face_pack_find finds only
+// what is in PSRAM (or all of her, when there was no room at start and she is read from flash). The functions that
+// copy read flash: never on a task whose stack is in PSRAM (the screen's). ESP_ERR_NO_MEM when PSRAM would keep less
+// than keep_free, and nothing is changed. What is let go must no longer be in what the screen composes.
+//
+// face_pack_load: these layouts too ("face", "talk"; her texts always). face_pack_keep_only: only these, the others
+// let go (no flash: any task)
+esp_err_t face_pack_load(const char *const *layouts, int n, size_t keep_free);
+void face_pack_keep_only(const char *const *layouts, int n);
+
+// Her wardrobe: an item's images, of the layouts loaded, copied in; each face_pack_wear is matched by one
+// face_pack_unwear (no flash: any task), and an item's images go when the last is let go. ESP_ERR_NOT_FOUND when the
+// pack has no such item
 esp_err_t face_pack_wear(const char *item, size_t keep_free);
 void face_pack_unwear(const char *item);
 

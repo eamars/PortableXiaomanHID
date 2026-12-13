@@ -218,6 +218,8 @@ class Sim:
         wore, fading over wear_ms; one under way ends at once"""
         kind = "accessory" if item == "none" else self.board.kinds[item]
         item = None if item == "none" else item
+        if item == ((self.outfit or self.board.own) if kind == "outfit" else self.accessory):
+            return                                          # worn already: nothing changes
         self.wear_kind = kind
         if kind == "outfit":
             self.wear_from, self.outfit = self.outfit or self.board.own, item
@@ -245,9 +247,10 @@ class Sim:
 
     def worn(self):
         """What she wears, and the change under way, as render.Board takes them"""
-        new, old = wear_opa(self.now - self.wear_at, self.wear_ms) if self.wear_kind else (255, 0)
-        changing = self.wear_kind is not None and old > 0
+        changing = self.wear_kind is not None and self.now - self.wear_at < self.wear_ms   # face_view's wear_step
+        new, old = wear_opa(self.now - self.wear_at, self.wear_ms) if changing else (255, 0)
         return {"outfit": self.outfit, "accessory": self.accessory, "wear_new": new, "wear_old": old,
+                "wear_kind": self.wear_kind if changing else None,
                 "outfit_from": self.wear_from if changing and self.wear_kind == "outfit" else None,
                 "accessory_from": self.wear_from if changing and self.wear_kind == "accessory" else None}
 

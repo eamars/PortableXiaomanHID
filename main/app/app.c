@@ -117,7 +117,7 @@ void app_main(void) {
     ESP_ERROR_CHECK(gpio_install_isr_service(0));   // the panel's TE line and the touch screen
 
     face_pack_init();   // without a face the screen says so, and the remote control can upload one
-    face_view_wardrobe_open();   // what she wore, out of flash: here, not on the screen's task (ADR-013)
+    face_view_start();  // what she wore, out of flash: here, not on the screen's task (ADR-013)
 
     lv_display_t *disp = NULL;
     i2c_master_bus_handle_t i2c0 = i2c0_init();
@@ -129,7 +129,9 @@ void app_main(void) {
     display_flush_set_tear_free(DISPLAY_TEAR_FREE);
     settings_start();   // the task that makes every change of a setting
     screen_start();     // from here, only the screen's task changes the screen: the rest send it commands
-    screen_run_wait(build_views, NULL, 0, 5000);
+    if (screen_run_wait(build_views, NULL, 0, 5000)) {
+        face_view_keep_orientation();   // only her orientation's layouts stay in PSRAM (ADR-013)
+    }
     power_on_long_press(power_button_held);
     power_before_off(her_storage_stop);
     standby_start();   // the screen's state: dark face down, and when nobody is with her (ADR-012)

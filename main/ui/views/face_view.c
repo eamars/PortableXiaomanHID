@@ -11,6 +11,8 @@
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_random.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "events.h"
 #include "face_pack.h"
 #include "face_layers.h"
@@ -381,11 +383,12 @@ static void load_animation(void) {
 // wears, and the change under way. A pack without one leaves it empty, and her `body` is drawn as it was. The worn
 // items' images are in PSRAM (face_pack_wear); the others stay in flash. What she wears is kept in NVS, per character.
 // Copying an item out of flash and keeping it in NVS are flash work, which a task with its stack in PSRAM may not do:
-// they are done at start (face_view_wardrobe_open) and by the settings' task (face_view_wear); the screen's task only
+// they are done at start (face_view_start) and by the settings' task (face_view_wear); the screen's task only
 // shows the change, and lets an item go (each worn state holds one face_pack_wear of its items)
 
 #define WARDROBE_MAX 16
 #define ITEM_LEN 24
+#define TURN_PSRAM_LEFT (96 * 1024)         // the same, after copying the layouts of a new orientation
 #define WEAR_PSRAM_LEFT (96 * 1024)         // PSRAM kept free after putting something on: twice the rest's peak (ADR-013)
 #define WARDROBE_NVS "wardrobe"
 #define RELEASE_MAX 8
@@ -423,7 +426,10 @@ static const wear_item_t *find_item(const char *name) {
     return NULL;
 }
 
-void face_view_wardrobe_open(void) {
+static SemaphoreHandle_t turn_lock;    // one turn of the screen at a time: each changes which layouts are in PSRAM
+
+void face_view_start(void) {
+    turn_lock = xSemaphoreCreateMutex();
     const char *text = face_pack_text("wardrobe");
     const char *name = face_pack_text("name");
     if (text == NULL) {
@@ -567,6 +573,7 @@ static void layers_show(bool all) {
         .outfit_from = wr.changing && wr.change_outfit ? wr.from : NULL,
         .accessory = wr.accessory[0] ? wr.accessory : NULL,
         .accessory_from = wr.changing && !wr.change_outfit && wr.from[0] ? wr.from : NULL,
+        .changing = !wr.changing ? 0 : wr.change_outfit ? 1 : 2,
         .wear_new = wr.changing ? wr.wear_new : 255, .wear_old = wr.changing ? wr.wear_old : 0,
     };
     lv_area_t skip[PLANE_COUNT], done[DONE_MAX];
@@ -1780,15 +1787,38 @@ static void do_rotate(void *arg) {
     }
 }
 
+// The layouts of the screen turned `deg` degrees (landscape: "face" and "talk"; portrait: "portrait")
+static int layouts_of(int deg, const char *names[2]) {
+    const orientation_t *o = (deg == 90 || deg == 270) ? &LANDSCAPE : &PORTRAIT;
+    names[0] = o->face->name;
+    names[1] = o->talk->name;
+    return o->face == o->talk ? 1 : 2;
+}
+
+void face_view_keep_orientation(void) {
+    const char *names[2];
+    face_pack_keep_only(names, layouts_of(rotation_deg, names));
+}
+
+// A turn: on the caller's task, which may read flash, the new orientation's layouts are copied into PSRAM; then her
+// face is built for it on the screen's task; then the old orientation's are let go (ADR-013)
 bool face_view_rotate(int degrees) {
-    if (degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) {
+    if ((degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) || turn_lock == NULL) {
         return false;
     }
-    if (!screen_run(do_rotate, &degrees, sizeof degrees)) {
-        return false;
+    xSemaphoreTake(turn_lock, portMAX_DELAY);
+    const char *names[2];
+    const int n = layouts_of(degrees, names);
+    const esp_err_t err = face_pack_load(names, n, TURN_PSRAM_LEFT);
+    bool ok = err == ESP_OK && screen_run_wait(do_rotate, &degrees, sizeof degrees, 5000);
+    if (ok) {
+        face_pack_keep_only(names, n);
+        save_rotation(degrees);     // on the caller's task: the screen's must not write flash
+    } else {
+        ESP_LOGW(TAG, "No turn to %d degrees: %s", degrees, err != ESP_OK ? esp_err_to_name(err) : "her screen is busy");
     }
-    save_rotation(degrees);     // on the caller's task: the screen's must not write flash
-    return true;
+    xSemaphoreGive(turn_lock);
+    return ok;
 }
 
 

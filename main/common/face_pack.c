@@ -41,15 +41,45 @@ typedef struct __attribute__((packed)) {
 typedef struct {
     char name[FACE_PACK_NAME_LEN];
     face_image_t image;
-    uint32_t offset;                // a wardrobe image's place in the partition: copied only while she wears it
-    uint8_t *worn;                  // its copy in PSRAM while she wears it, else NULL
-    uint16_t wearers;               // face_pack_wear calls not yet let go by face_pack_unwear
+    uint32_t offset;                // its place in the partition
+    uint8_t *copy;                  // its copy in PSRAM, else NULL (not wanted, or all of her read from flash)
+    int8_t group;                   // its layout's index in `groups`
+    uint16_t wearers;               // a wardrobe image: face_pack_wear calls not yet let go by face_pack_unwear
 } pack_image_t;
 
 static pack_image_t *images = NULL;
 static uint32_t image_count = 0;
 static const esp_partition_t *face_part;
-static SemaphoreHandle_t wear_lock;     // putting on (the settings' task) and letting go (the screen's task)
+static SemaphoreHandle_t lock;          // what is in PSRAM: changed by tasks that may read flash, and the screen's (frees)
+static const void *all_mapped;          // all of her read from flash (no room in PSRAM at start), else NULL
+
+// The layouts her images are in ("face", "talk", "portrait"; "" for what no layout has: her texts), and whether each
+// is wanted in PSRAM. Her texts always are
+#define GROUPS_MAX 6
+static struct {
+    char name[12];
+    bool wanted;
+} groups[GROUPS_MAX];
+static int group_count;
+
+static esp_err_t sync(bool copy, size_t keep_free);
+
+static int group_of(const char *name) {
+    const char *slash = strchr(name, '/');
+    const size_t len = slash ? (size_t) (slash - name) : 0;
+    for (int g = 0; g < group_count; g++) {
+        if (strlen(groups[g].name) == len && strncmp(groups[g].name, name, len) == 0) {
+            return g;
+        }
+    }
+    if (group_count == GROUPS_MAX || len >= sizeof groups[0].name) {
+        return -1;
+    }
+    memcpy(groups[group_count].name, name, len);
+    groups[group_count].name[len] = '\0';
+    groups[group_count].wanted = true;
+    return group_count++;
+}
 
 
 // A wardrobe image (ADR-013): "<layout>/body@<item>" or "<layout>/headwear@<item>"
@@ -82,7 +112,7 @@ esp_err_t face_pack_init(void) {
     images = heap_caps_calloc(head->count, sizeof(pack_image_t), HEAPS_CAPS_ALLOC_DEFAULT_FLAGS);
     ESP_RETURN_ON_FALSE(images != NULL, ESP_ERR_NO_MEM, TAG, "table");
 
-    uint32_t bytes = 0, end = sizeof(pack_header_t) + head->count * sizeof(pack_entry3_t);
+    uint32_t bytes = 0;
     for (uint32_t i = 0; i < head->count; i++) {
         const pack_entry3_t e = ((const pack_entry3_t *) (head + 1))[i];
         const uint32_t px = (uint32_t) e.w * e.h;
@@ -115,40 +145,42 @@ esp_err_t face_pack_init(void) {
             .data = (const uint8_t *) map + e.offset,
         };
         img->offset = e.offset;
-        if (of_wardrobe(img->name)) {
-            img->image.dsc.data = NULL;             // in flash until she wears it (face_pack_wear)
+        img->group = (int8_t) group_of(img->name);
+        img->image.dsc.data = NULL;
+        if (img->group < 0) {
+            ESP_LOGE(TAG, "Image %" PRIu32 " (%s): too many layouts", i, img->name);
+            image_count--;
             continue;
         }
-        bytes += e.size;
-        end = e.offset + e.size > end ? e.offset + e.size : end;
+        if (!of_wardrobe(img->name)) {
+            bytes += e.size;
+        }
     }
     face_part = part;
-    wear_lock = xSemaphoreCreateMutex();
+    lock = xSemaphoreCreateMutex();
+    esp_partition_munmap(handle);
 
-    // Her face is copied into PSRAM and the flash let go: while any flash is mapped, every write to flash (her storage,
-    // settings) switches the cache off, PSRAM with it, and the screen stops for each erase (ADR-010). Kept in flash only
-    // if it would not leave the rest of the firmware its PSRAM (FACE_PSRAM_LEFT): without it nothing else starts
-    size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    uint8_t *copy = free_psram >= end + FACE_PSRAM_LEFT ? heap_caps_malloc(end, MALLOC_CAP_SPIRAM) : NULL;
-    if (copy != NULL) {
-        memcpy(copy, map, end);
+    // Her face is copied into PSRAM: while any flash is mapped, every write to flash (her storage, settings) switches
+    // the cache off, PSRAM with it, and the screen stops for each erase (ADR-010). At start all of it, then only her
+    // orientation's layouts once she is up (face_pack_keep_only). Read from flash only if it would not leave the rest
+    // of the firmware its PSRAM (FACE_PSRAM_LEFT): without it nothing else starts
+    const size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (free_psram < bytes + FACE_PSRAM_LEFT || sync(true, FACE_PSRAM_LEFT) != ESP_OK) {
         for (uint32_t i = 0; i < image_count; i++) {
-            if (images[i].image.dsc.data != NULL) {
-                images[i].image.dsc.data = copy + (images[i].image.dsc.data - (const uint8_t *) map);
-            }
+            heap_caps_free(images[i].copy);
+            images[i].copy = NULL;
         }
-        esp_partition_munmap(handle);
-        ESP_LOGI(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, in PSRAM", image_count, bytes / 1024);
-    } else {
+        ESP_RETURN_ON_ERROR(esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &all_mapped, &handle), TAG,
+                            "mmap");
         for (uint32_t i = 0; i < image_count; i++) {
-            if (of_wardrobe(images[i].name)) {
-                images[i].image.dsc.data = (const uint8_t *) map + images[i].offset;   // all of her read from flash
-            }
+            images[i].image.dsc.data = (const uint8_t *) all_mapped + images[i].offset;
         }
         ESP_LOGW(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, read from flash (%u KB of PSRAM free, %u KB kept for the "
                  "rest): each flash erase stops the screen", image_count, bytes / 1024, (unsigned) (free_psram / 1024),
                  (unsigned) (FACE_PSRAM_LEFT / 1024));
+        return ESP_OK;
     }
+    ESP_LOGI(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, in PSRAM", image_count, bytes / 1024);
     return ESP_OK;
 }
 
@@ -170,87 +202,139 @@ static bool of_item(const char *name, const char *item) {
 }
 
 
-static esp_err_t wear_locked(const char *item, size_t keep_free) {
-    uint32_t need = 0, found = 0, lo = UINT32_MAX, hi = 0;
-    for (uint32_t i = 0; i < image_count; i++) {
-        const pack_image_t *img = &images[i];
-        if (!of_item(img->name, item)) {
-            continue;
-        }
-        found++;
-        if (img->image.dsc.data == NULL) {                 // neither copied nor read from flash
+static bool wanted(const pack_image_t *img) {
+    return groups[img->group].wanted && (!of_wardrobe(img->name) || img->wearers > 0);
+}
+
+// Free the copies no longer wanted (no flash: any task); with `copy`, copy those wanted and missing (reads flash),
+// unless PSRAM would keep less than keep_free. Lock held
+static esp_err_t sync(bool copy, size_t keep_free) {
+    uint32_t need = 0, lo = UINT32_MAX, hi = 0;
+    for (uint32_t i = 0; i < image_count && all_mapped == NULL; i++) {
+        pack_image_t *img = &images[i];
+        if (img->copy != NULL && !wanted(img)) {
+            img->image.dsc.data = NULL;
+            heap_caps_free(img->copy);
+            img->copy = NULL;
+        } else if (img->copy == NULL && wanted(img)) {
             need += img->image.dsc.data_size;
             lo = img->offset < lo ? img->offset : lo;
             hi = img->offset + img->image.dsc.data_size > hi ? img->offset + img->image.dsc.data_size : hi;
         }
     }
-    if (found == 0) {
-        return ESP_ERR_NOT_FOUND;
-    }
-    if (need == 0) {
-        return ESP_OK;                              // worn already, or read from flash
+    if (!copy || need == 0) {
+        return ESP_OK;
     }
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < need + keep_free) {
-        ESP_LOGW(TAG, "No room for %s: %" PRIu32 " KB wanted, %u KB of PSRAM free, %u KB kept for the rest", item,
-                 need / 1024, (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned) (keep_free / 1024));
+        ESP_LOGW(TAG, "No room for %" PRIu32 " KB more of her: %u KB of PSRAM free, %u KB kept for the rest", need / 1024,
+                 (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned) (keep_free / 1024));
         return ESP_ERR_NO_MEM;
     }
-    // Only its bytes mapped, and only while they are copied: while any flash is mapped, every write to flash stops the
-    // screen
+    // Each image a block of its own: freeing a layout leaves no hole too large to fill, and copying one needs none.
+    // Only what is copied is mapped, and only while it is
     const void *map = NULL;
     esp_partition_mmap_handle_t handle;
     ESP_RETURN_ON_ERROR(esp_partition_mmap(face_part, lo, hi - lo, ESP_PARTITION_MMAP_DATA, &map, &handle), TAG, "mmap");
     esp_err_t ret = ESP_OK;
     for (uint32_t i = 0; i < image_count && ret == ESP_OK; i++) {
         pack_image_t *img = &images[i];
-        if (!of_item(img->name, item) || img->image.dsc.data != NULL) {
+        if (img->copy != NULL || !wanted(img)) {
             continue;
         }
-        img->worn = heap_caps_malloc(img->image.dsc.data_size, MALLOC_CAP_SPIRAM);
-        if (img->worn == NULL) {
+        img->copy = heap_caps_malloc(img->image.dsc.data_size, MALLOC_CAP_SPIRAM);
+        if (img->copy == NULL) {
             ret = ESP_ERR_NO_MEM;
             break;
         }
-        memcpy(img->worn, (const uint8_t *) map + (img->offset - lo), img->image.dsc.data_size);
-        img->image.dsc.data = img->worn;
+        memcpy(img->copy, (const uint8_t *) map + (img->offset - lo), img->image.dsc.data_size);
+        img->image.dsc.data = img->copy;
     }
     esp_partition_munmap(handle);
     return ret;
 }
 
 
-static void let_go(const char *item) {
-    for (uint32_t i = 0; i < image_count; i++) {
-        pack_image_t *img = &images[i];
-        if (of_item(img->name, item) && img->wearers > 0 && --img->wearers == 0 && img->worn != NULL) {
-            img->image.dsc.data = NULL;
-            heap_caps_free(img->worn);
-            img->worn = NULL;
-        }
-    }
-}
-
-
 esp_err_t face_pack_wear(const char *item, size_t keep_free) {
-    xSemaphoreTake(wear_lock, portMAX_DELAY);
-    const esp_err_t ret = wear_locked(item, keep_free);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    uint32_t found = 0;
     for (uint32_t i = 0; i < image_count; i++) {
         if (of_item(images[i].name, item)) {
-            images[i].wearers++;        // on failure too: let_go below undoes it, and frees what was copied
+            images[i].wearers++;
+            found++;
         }
     }
-    if (ret != ESP_OK) {
-        let_go(item);
+    esp_err_t ret = found ? sync(true, keep_free) : ESP_ERR_NOT_FOUND;
+    if (ret != ESP_OK && found) {
+        for (uint32_t i = 0; i < image_count; i++) {
+            if (of_item(images[i].name, item)) {
+                images[i].wearers--;
+            }
+        }
+        sync(false, 0);             // what was copied of it goes again
     }
-    xSemaphoreGive(wear_lock);
+    xSemaphoreGive(lock);
     return ret;
 }
 
 
 void face_pack_unwear(const char *item) {
-    xSemaphoreTake(wear_lock, portMAX_DELAY);
-    let_go(item);
-    xSemaphoreGive(wear_lock);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    for (uint32_t i = 0; i < image_count; i++) {
+        if (of_item(images[i].name, item) && images[i].wearers > 0) {
+            images[i].wearers--;
+        }
+    }
+    sync(false, 0);
+    xSemaphoreGive(lock);
+}
+
+
+// Whether a layout is one of `layouts`; her texts always are
+static bool named(int g, const char *const *layouts, int n) {
+    if (!groups[g].name[0]) {
+        return true;
+    }
+    for (int i = 0; i < n; i++) {
+        if (strcmp(groups[g].name, layouts[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+esp_err_t face_pack_load(const char *const *layouts, int n, size_t keep_free) {
+    if (lock == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool was[GROUPS_MAX];
+    for (int g = 0; g < group_count; g++) {
+        was[g] = groups[g].wanted;
+        groups[g].wanted = was[g] || named(g, layouts, n);
+    }
+    const esp_err_t ret = sync(true, keep_free);
+    if (ret != ESP_OK) {
+        for (int g = 0; g < group_count; g++) {
+            groups[g].wanted = was[g];
+        }
+        sync(false, 0);
+    }
+    xSemaphoreGive(lock);
+    return ret;
+}
+
+
+void face_pack_keep_only(const char *const *layouts, int n) {
+    if (lock == NULL) {
+        return;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    for (int g = 0; g < group_count; g++) {
+        groups[g].wanted = named(g, layouts, n);
+    }
+    sync(false, 0);
+    xSemaphoreGive(lock);
 }
 
 
