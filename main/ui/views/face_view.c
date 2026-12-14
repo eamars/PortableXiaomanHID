@@ -1935,7 +1935,8 @@ typedef struct {
 
 static void do_touch(void *arg) {
     const touch_t *t = arg;
-    if (fv.ready) {
+    bool waking = false;
+    if (fv.ready && !standby_waking_touch(true, &waking)) {
         touched(t->from, t->to, LV_MAX(abs(t->to.x - t->from.x), abs(t->to.y - t->from.y)), t->ms, lv_tick_get());
     }
 }

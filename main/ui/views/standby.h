@@ -29,6 +29,12 @@ void standby_face_down(bool down);
 // feed ("someone touched it", "you were knocked on"): it is said there quietly when it lights the screen from dark
 void standby_activity(const char *cause);
 
+// A finger on the screen, as the screen's task reads it (`waking`: the input's own flag, false at start): whether this
+// read must reach nothing. A press that starts while the screen is dark is the waking touch: it lights the screen, and
+// until it is lifted reaches nothing, neither her face nor her agent. Only a touch: the button and her body still wake
+// her with an event of their own. Every touch input passes it (display_input_gate), the remote control's too
+bool standby_waking_touch(bool pressed, bool *waking);
+
 // Something to show: lights the screen and counts as someone with her (the remote control showing something, her
 // settings for the screen changed)
 void standby_show(const char *cause);

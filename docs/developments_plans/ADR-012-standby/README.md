@@ -109,7 +109,9 @@ Every change of state is an event in her feed (`events.c`), the one feed her own
 
 **Going dark is quiet:** it goes into the feed but does not start her turn by itself (today every event does, `events_on_add`). She reads it with whatever happens next, as news, so there is nothing to answer when it happens and no turn spent on it. Its words say what happened and that nothing is asked of her: "your screen went dark: nobody has been with you for 5 minutes" (or "you were laid face down, and your screen went dark"). No feeling is put into it.
 
-**Lighting starts her turn,** because someone is there: "your screen lit: someone touched your left cheek", "you were lifted after 12 minutes dark, and your screen lit". The touch or the lift that lit it is the event she answers; the screen lighting is said beside it, once.
+**Lighting starts her turn,** because someone is there: "you were lifted after 12 minutes dark, and your screen lit". The lift, the knock or the button that lit it is the event she answers; the screen lighting is said beside it, once.
+
+**A touch on a dark screen only lights it** (changed by the owner after closing, 2026-12-14, from the Open Weapon Mount Computer's ADR-005 B3): from the moment the finger comes down until it lifts, it reaches nothing, neither her face nor her agent, and she is told quietly "your screen lit: someone touched it", which starts no turn. The next touch is an ordinary one. The button and her body still wake her with their own event. Every touch input passes the same rule (`standby_waking_touch`), the remote control's `/touch` and `/press` too, so a test from the computer meets what a finger meets.
 
 Whether the screen goes dark is the board's (ADR-008: what happens without a thought); what it means to her is hers.
 

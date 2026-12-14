@@ -152,6 +152,18 @@ void standby_activity(const char *cause) {
     }
 }
 
+bool standby_waking_touch(bool pressed, bool *waking) {
+    if (!pressed) {
+        *waking = false;           // lifted: the next touch is an ordinary one
+        return false;
+    }
+    if (!*waking && state == STANDBY_DARK) {
+        *waking = true;
+        standby_activity("someone touched it");
+    }
+    return *waking;
+}
+
 void standby_show(const char *cause) {
     standby_activity(cause);
 }
@@ -248,6 +260,7 @@ void standby_face_down(bool down) {
 static void do_start(void *arg) {
     (void) arg;
     lv_timer_create(tick_cb, TICK_MS, NULL);
+    display_input_gate(standby_waking_touch);
 }
 
 void standby_start(void) {

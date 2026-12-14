@@ -98,9 +98,11 @@ typedef struct {
     lv_indev_read_cb_t read;
     volatile int64_t touched_us;    // a finger came or moved, not yet read
     bool pressed;
+    bool held;                      // the gate's own flag for this input
 } probe_input_t;
 
 static probe_input_t probes[2];
+static display_input_gate_t gate;
 static int64_t answer_from_us, answer_read_us;  // a press read, waiting for a refresh that draws
 static bool answer_in_refresh;                  // the refresh running started after that read
 static bool lit;                                // the panel lit after the start (ADR-014)
@@ -201,6 +203,9 @@ static void probe_read(lv_indev_t *indev, lv_indev_data_t *data) {
         return;
     }
     p->read(indev, data);
+    if (gate != NULL && gate(data->state == LV_INDEV_STATE_PRESSED, &p->held)) {
+        data->state = LV_INDEV_STATE_RELEASED;
+    }
     const int64_t touched = p->touched_us;
     if (touched == 0) {
         p->pressed = data->state == LV_INDEV_STATE_PRESSED;
@@ -231,6 +236,11 @@ void display_probe_indev(lv_indev_t *indev) {
             return;
         }
     }
+}
+
+
+void display_input_gate(display_input_gate_t g) {
+    gate = g;
 }
 
 

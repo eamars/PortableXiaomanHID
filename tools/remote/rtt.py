@@ -38,7 +38,9 @@ KINDS = {
     "chat": ("POST", "/chat", "A quick test of how fast you react: answer in a few words."),
 }
 # Besides KINDS: "overlap", a tap and a second while her answer to the first is on its way; "double", two taps 50 ms
-# apart (from dark: the second while the screen is still lighting)
+# apart (from dark: the first only lights the screen, the second is answered while it is still lighting)
+# From a dark screen a touch only lights it and starts no turn (ADR-012): these have nothing to time there
+DARK_SILENT = {"tap", "stroke", "hold", "overlap"}
 
 
 def request(host, method, path, body=None, timeout=30):
@@ -78,6 +80,10 @@ def first_frame(r):
 
 
 def run(args):
+    silent = DARK_SILENT & set(args.kinds.split(","))
+    if args.when in ("dark", "edge") and silent:
+        sys.exit(f"--when {args.when}: a touch on a dark screen only lights it and starts no turn, so "
+                 f"{', '.join(sorted(silent))} has nothing to time; use double for a touch from dark")
     host = args.host or xh.default_host()
     _, nxt = records(host, 0)
     out = ROOT / "logs" / f"rtt_{args.label}.jsonl"

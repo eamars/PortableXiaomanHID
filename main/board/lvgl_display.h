@@ -44,6 +44,10 @@ void display_stats_take(display_stats_t *stats);
 void display_probe_indev(lv_indev_t *indev);
 // A finger came or moved on that input now (safe in an interrupt)
 void display_probe_touched(lv_indev_t *indev);
+// What every such input reads passes this gate, on the screen's task: given whether the finger is down and the
+// input's own flag (false at start), it says whether LVGL must see the finger lifted for this read (standby.c)
+typedef bool (*display_input_gate_t)(bool pressed, bool *held);
+void display_input_gate(display_input_gate_t gate);
 
 extern esp_lcd_panel_io_handle_t io_handle;
 

@@ -118,3 +118,20 @@ Built as planned, in four steps. For the owner's hands and eyes:
 **Fix:** one lock for the panel's link (`bsp.c`), taken for each transfer by whichever task makes it: the commands, and each strip of a frame.
 
 **On the unit:** her face moving (demo), the brightness changed, laid face down and lifted, 0.15 to 0.9 s apart, each cycle checked for its first frame: the firmware before hung at cycle 21; with the lock, all 300 cycles drew.
+
+## After closing: a touch on a dark screen only lights it (2026-12-14)
+
+**The owner's direction:** while the screen is dark, the first touch triggers nothing; the button and the sensor's wakes stay as they are. Taken from the Open Weapon Mount Computer (`low_power_mode_swallow_wake_press`, its ADR-005 B3).
+
+**Built:** `standby_waking_touch` (`standby.c`): a press that starts while the screen is dark (its fade to dark included) lights it, and until it lifts LVGL sees the finger lifted. It sits on every timed input through the board's gate (`display_input_gate`, `lvgl_display.c`): the touch screen and the remote control's finger (`/press`); `/touch` passes it whole. `/touch` and `/press` no longer light the screen before the touch. Laid face down, the screen stays dark, so every touch there reaches nothing. `rtt.py` refuses single touches with `--when dark|edge`: they start no turn.
+
+**On the unit** ("Screen off after" 1 minute for the test, then 5 again), from dark, a touch at her cheek, then a second:
+
+| Through | First touch | Second touch |
+|---|---|---|
+| `/touch` | screen lit; feed: "your screen lit: someone touched it" | "someone tapped your right cheek", her turn |
+| `/press` (LVGL's touch input) | the same | the same |
+
+Laid face down, a touch added nothing to her feed; lifted, "you were lifted again, and your screen lit" started her turn. Three turns in all, none from a waking touch (`/rtt`).
+
+**For the owner's hand:** a finger on the dark screen lights it and she does not react; a second touch, she answers.

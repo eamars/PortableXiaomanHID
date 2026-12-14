@@ -97,7 +97,8 @@ static const char HELP[] =
     "POST /say                       the body (UTF-8 text) in the speech bubble\n"
     "POST /demo?on=1                 cycle the expressions and lines by herself (on=0 stops)\n"
     "POST /touch?x=300&y=140         a touch, into her events as a real one: a tap; to_x=&to_y= a stroke to there;\n"
-    "                                ms= how long the finger stayed (700 or more, without moving: a hold)\n"
+    "                                ms= how long the finger stayed (700 or more, without moving: a hold). On a\n"
+    "                                dark screen, as a finger there, it only lights the screen\n"
     "POST /clock?run=0               stop her clock (run=1 runs it); step=50 moves it 50 ms on, to record frames;\n"
     "                                run=0&seed=N also puts her at rest with fixed random choices (tools/face_bake/animate.py)\n"
     "POST /rotate?deg=270            turn the screen: 0 or 180 portrait, 90 or 270 landscape (kept; it no longer turns\n"
@@ -115,7 +116,8 @@ static const char HELP[] =
     "POST /her?on=0                  her own agent off: nothing on the unit answers her events or the chat, for\n"
     "                                another agent to drive her (on=1: on again; kept across restarts). GET: on or off\n"
     "POST /press?x=&y=[&to_x=&to_y=][&ms=80]  a finger on the screen as it is turned now, through LVGL's touch\n"
-    "                                input (a press, a hold, a swipe): pages used as a person uses them\n"
+    "                                input (a press, a hold, a swipe): pages used as a person uses them. On a\n"
+    "                                dark screen, as a finger there, it only lights the screen\n"
     "POST /ui?show=menu              what is over her face, to look at it (GET /screen): menu (the power button's),\n"
     "                                settings (page=Her opens a page; row=N opens its row N), setup (the Wi-Fi set-up's QR\n"
     "                                code), or face (all closed).\n"
@@ -720,7 +722,6 @@ static esp_err_t tear_free_post(httpd_req_t *req) {
 
 // A touch, as a finger would make it: from x, y on the screen as she is drawn, to to_x, to_y, ms long
 static esp_err_t touch_post(httpd_req_t *req) {
-    standby_show("someone touched it");      // something to show: the screen lights (ADR-012)
     char x[8], y[8], tx[8], ty[8], ms[8];
     if (!query(req, "x", x, sizeof(x)) || !query(req, "y", y, sizeof(y))) {
         return reply(req, "400 Bad Request", "text/plain", "touch?x=&y=[&to_x=&to_y=][&ms=]\n");
@@ -851,7 +852,6 @@ static void finger_read(lv_indev_t *indev, lv_indev_data_t *data) {
 }
 
 static esp_err_t press_post(httpd_req_t *req) {
-    standby_show("someone touched it");      // something to show: the screen lights (ADR-012)
     char x[8], y[8], tx[8], ty[8], ms[8];
     if (!query(req, "x", x, sizeof(x)) || !query(req, "y", y, sizeof(y))) {
         return reply(req, "400 Bad Request", "text/plain", "press?x=&y=[&to_x=&to_y=][&ms=]\n");
