@@ -134,4 +134,4 @@ Built as planned, in four steps. For the owner's hands and eyes:
 
 Laid face down, a touch added nothing to her feed; lifted, "you were lifted again, and your screen lit" started her turn. Three turns in all, none from a waking touch (`/rtt`).
 
-**For the owner's hand:** a finger on the dark screen lights it and she does not react; a second touch, she answers.
+**By the owner's hand** (2026-12-14): a finger on the dark screen lit it with no event; the next touch worked as usual.
