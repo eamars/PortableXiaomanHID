@@ -15,7 +15,7 @@ extern "C" {
 // own colours (its backgrounds and the colours the owner picks in its settings) are the level's.
 //
 // Each meaning's colour comes from the skin the unit wears (ADR-026): Standard, Claude or DeepSeek, one palette each,
-// chosen in Settings › Screen and read once at start, before any screen is built.
+// worn by the girl whose face is on the unit (her pack's name, app.c) and set once at start, before any screen is built.
 
 // A button's colours: its fill from top to bottom (the same twice for a flat one) and the words on it
 typedef struct {
@@ -68,7 +68,7 @@ void ui_theme_use_skin(int skin);
 /** @brief The skin worn (ui_skin_t) */
 int ui_theme_skin(void);
 
-/** @brief The skins' names, as Settings › Screen lists them */
+/** @brief The skins' names */
 extern const char * const ui_skin_names[UI_SKIN_COUNT];
 
 #define UI_COLOUR_ACTION_INK    lv_color_hex(ui_palette->action.ink)  // words on the action's look, and the one selected

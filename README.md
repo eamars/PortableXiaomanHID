@@ -15,6 +15,8 @@ Later, each girl's agent runs on the unit and chooses what the face shows: her e
 
 - The firmware shows each girl's face on the unit (Xiaoman, Claude-chan, DeepSeek-chan), in landscape or portrait, composed from her layer set: every expression is a Qwen edit of her own picture, split into layers ([tools/face_bake](tools/face_bake)). She blinks and glances around by herself, and her agent chooses her expression and what she says in her speech bubble; a touch, a knock or being picked up reaches her agent in words. A computer on the same Wi-Fi can drive her instead, and updates the unit ([tools/remote/xh.py](tools/remote/xh.py)).
 
+Setting up a unit: [docs/setting_up_a_unit.md](docs/setting_up_a_unit.md). Changing the girl on it (her face, skin and character): [docs/changing_her_girl.md](docs/changing_her_girl.md).
+
 Decisions are recorded as ADRs in [docs/developments_plans](docs/developments_plans/README.md).
 
 ## Working on it
