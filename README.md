@@ -4,10 +4,8 @@ Xiaoman's face, on a small screen that turns to look at you. Claude-chan and Dee
 
 <p align="center">
   <img src="docs/images/xiaoman.gif" width="210" alt="Xiaoman: happy, a wink, shy, a glance, surprised, thinking, laughing">
-  <img src="docs/images/claude.gif" width="210" alt="Claude-chan: the same expressions">
-  <img src="docs/images/deepseek.gif" width="210" alt="DeepSeek-chan: the same expressions">
 </p>
-<p align="center"><sub>Xiaoman, Claude-chan and DeepSeek-chan, drawn on a computer as the board composes her face, in portrait (<code>tools/face_bake/animate.py</code> with <code>animate_readme.json</code>).</sub></p>
+<p align="center"><sub>Xiaoman, drawn on a computer as the board composes her face, in portrait (<code>tools/face_bake/animate.py</code> with <code>animate_readme.json</code>).</sub></p>
 
 XiaomanHID is the firmware for a desktop companion in the spirit of M5Stack's StackChan: a screen showing an animated face, carried by a pan and tilt mount so the whole head can move. The face is Xiaoman's: a black bob, grey-blue eyes, a mole under her left eye (pictures in [references/xiaoman](references/xiaoman)).
 
