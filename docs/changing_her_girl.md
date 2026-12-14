@@ -31,11 +31,15 @@ python -m venv venv
 venv\Scripts\pip install -r requirements.txt
 ```
 
-## Switching to another girl
+## Switching to Claude-chan
+
+<p align="center"><img src="images/claude.gif" width="210" alt="Claude-chan: happy, a wink, shy, a glance, surprised, thinking, laughing"></p>
+
+These steps put Claude-chan on the unit. For another girl, use her name where Claude-chan's is (`deepseek` for DeepSeek-chan, `xiaoman` for Xiaoman).
 
 ### 1. Bake her face
 
-A girl's face is a file made on your computer from her pictures. The repository doesn't store it, so make it once (and again after her pictures, outfits or animation change). It takes a few seconds. Use `claude` for Claude-chan, `deepseek` for DeepSeek-chan or `xiaoman` for Xiaoman:
+A girl's face is a file made on your computer from her pictures. The repository doesn't store it, so make it once (and again after her pictures, outfits or animation change). It takes a few seconds:
 
 ```powershell
 venv\Scripts\python.exe tools/face_bake/bake_board.py claude
@@ -53,7 +57,7 @@ venv\Scripts\python.exe tools/remote/xh.py find
 
 It prints the unit's name and address, such as `xiaoman-1234567.local  192.168.1.50`. If it prints nothing, check that the unit is switched on and on the same Wi-Fi as the computer (on the unit: Settings › Wi-Fi).
 
-Then upload her face (the same name as in step 1):
+Then upload her face:
 
 ```powershell
 venv\Scripts\python.exe tools/remote/xh.py face tools/face_bake/board/claude.bin
@@ -64,18 +68,16 @@ The upload can take a few minutes. The unit then restarts by itself, and the com
 
 ### 3. Switch her character
 
-On the unit, hold the power button for a second, then tap Settings › Her › Character, and pick her. Or open `http://xiaoman-<n>.local/settings` in a browser (the name `find` printed) and do the same under Her. Each character keeps her own chat, memories and mood, so switching back finds them as they were.
+On the unit, hold the power button for a second, then tap Settings › Her › Character, and pick Claude-chan. Or open `http://xiaoman-<n>.local/settings` in a browser (the name `find` printed) and do the same under Her. Each character keeps her own chat, memories and mood, so switching back finds them as they were.
 *The unit shows:* Settings › Her › Face says "Hers".
 
-Xiaoman has a face but no character of her own yet. With her face on, her agent runs Claude-chan or DeepSeek-chan, and the Face row says so. Skip this step for her.
-
-**If the girl is not in the Character list,** her character is not on the unit yet. Put it there once:
+**If Claude-chan is not in the Character list,** her character is not on the unit yet. Put it there once:
 
 ```powershell
-venv\Scripts\python.exe tools/remote/xh.py harness-setup harness/settings/deepseek.json --tz "NZST-12NZDT,M9.5.0,M4.1.0/3"
+venv\Scripts\python.exe tools/remote/xh.py harness-setup harness/settings/local.json --tz "NZST-12NZDT,M9.5.0,M4.1.0/3"
 ```
 
-Use `harness/settings/local.json` for Claude-chan and `harness/settings/deepseek.json` for DeepSeek-chan. The `--tz` value is New Zealand time; without it she reads the time as UTC (you can change it afterwards in Settings › Her › Time zone). This also replaces her engine settings with this computer's address on port 1919, so after it, check Settings › Her › Engine URL points at the computer running her engine.
+(DeepSeek-chan's is `harness/settings/deepseek.json`. Xiaoman has no character of her own yet: with her face on, her agent runs one of the others.) The `--tz` value is New Zealand time; without it she reads the time as UTC (you can change it afterwards in Settings › Her › Time zone). This also replaces her engine settings with this computer's address on port 1919, so after it, check Settings › Her › Engine URL points at the computer running her engine.
 
 ## Changing what she wears
 
