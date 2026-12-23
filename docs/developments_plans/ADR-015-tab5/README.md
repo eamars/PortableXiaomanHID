@@ -1,6 +1,6 @@
 # ADR-015: Her on the Tab5, a visual novel you type to
 
-**Status: Draft** (2026-12-24): the screens are agreed by the owner; this page waits for approval, and two decisions are at its end.
+**Status: Open** (2026-12-24): approved by the owner, with DeepSeek-chan as the first girl. Step 1 is done; what was measured: [progress.md](progress.md).
 
 ## What we want
 
@@ -18,10 +18,11 @@ It is an application the planning station's loader starts from the SD card, besi
 - "Not flash, you shall utilize the SD card."
 - The camera, the speaker, the microphone and other ways in come later: the application first.
 - With the keyboard present, the on-screen keyboard is not shown.
+- DeepSeek-chan first. The local Qwen image service may make what pictures are needed, such as the background.
 
 ## The screens
 
-Drawn at the Tab5's own 1280 × 720 from her real layers, by [mockup/make_mockup.py](mockup/make_mockup.py). The firmware matches them. The sunset is a placeholder (step 7), and the name on the box is the one of whoever answers (decision 1).
+Drawn at the Tab5's own 1280 × 720 from her real layers, by [mockup/make_mockup.py](mockup/make_mockup.py). The firmware matches them. The sunset is a placeholder (step 7); the name on the box is the one of whoever answers.
 
 | | |
 |---|---|
@@ -138,7 +139,7 @@ xiaoman/her/                  her storage: what the unit has at /h
 
 One at a time; each ends on the real device.
 
-1. **The pinyin probe, on the computer.** Google's engine built for Windows and given twenty everyday sentences as pinyin. Done when their words come among the first five; if they don't, another engine is found before anything is built on this one.
+1. **The pinyin probe, on the computer.** (Done.) Google's engine built for Windows and given twenty everyday sentences as pinyin. Done when their words come among the first five; if they don't, another engine is found before anything is built on this one.
 2. **Room for two devices.** The unit's project moves to `devices/face`, the shared parts to `components/`. Nothing about her changes: the unit is updated over Wi-Fi, and `check_board.py` and `bench_board.py` agree with before.
 3. **The Tab5 starts.** From the loader: its screen, touch, keyboard, card and Wi-Fi, and the web interface answering `xh.py`. Loading the station and coming back both work.
 4. **She is on it.** Her pack from the card, the scene behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
@@ -164,9 +165,9 @@ These come next, each as its own ADR, and are in the index's Parked table so the
 - **Her sight:** the camera. The station's record says M5Stack's demo reports the camera failing at start with ESP-IDF 6 on chips below revision 3.0, so its first step is to try it on the owner's Tab5.
 - **A link between the unit and the Tab5,** or one memory for both.
 
-## Decisions for the owner
+## Decided by the owner (2026-12-24)
 
-1. **Who is on the Tab5 first: Claude-chan (recommended).** She has a face and a character, so the name on the box, the face and the words are one girl. Xiaoman, whom the mockup shows, has no character yet: with her face on, the box would carry Claude-chan's or DeepSeek-chan's name. The other way is to write Xiaoman's character first; her words are the owner's to approve.
-2. **Choosing a character changes the face too, on the Tab5 (recommended).** All three packs fit on the card, so nothing needs uploading, and face and character can no longer disagree. On the unit, which holds one face, it stays as it is.
+1. **DeepSeek-chan is on the Tab5 first.** She has a face and a character, so the name on the box, the face and the words are one girl. Claude-chan follows with her own pack; Xiaoman has no character yet, and needs one, approved by the owner, before she answers under her own name.
+2. **Choosing a character changes the face too, on the Tab5.** All three packs fit on the card, so nothing needs uploading, and face and character can no longer disagree. On the unit, which holds one face, it stays as it is.
 
-And one thing to know rather than decide: **a cloud engine's key will be readable on the card** once another application has been loaded, because the loader copies the settings there. With the local engine there is no key. A lost card with a key on it means making a new key.
+To know: **a cloud engine's key will be readable on the card** once another application has been loaded, because the loader copies the settings there. With the local engine there is no key. A lost card with a key on it means making a new key.

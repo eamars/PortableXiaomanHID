@@ -77,23 +77,23 @@ KEYS = "".join("<div class=row>" + r + "</div>" for r in (
     '<div class="k w">Shift</div>' + "".join(f"<div class=k>{c}</div>" for c in "zxcvbnm") + '<div class="k w">Delete</div>',
     '<div class="k w">123</div><div class="k w">中 / En</div><div class="k sp">Space</div><div class="k w go">Send</div>'))
 SCREENS = {
-    "1_talking": scene("smile", box("Xiaoman", SAID) + HINT),
+    "1_talking": scene("smile", box("DeepSeek-chan", SAID) + HINT),
     "2_working": scene("thinking", box("You", "明天要带伞吗？<div class=dots style='margin-top:14px'><span></span><span style='opacity:.6'></span>"
                                        "<span style='opacity:.3'></span></div>", True) + HINT),
-    "3_typing": scene("smile", box("Xiaoman", SAID) +
+    "3_typing": scene("smile", box("DeepSeek-chan", SAID) +
                       "<div class=cand><span class=on><i>1</i>谢谢你</span><span><i>2</i>谢谢</span><span><i>3</i>写写</span>"
                       "<span><i>4</i>谢</span><span><i>5</i>写</span></div>"
                       "<div class=in><span class=mode>中</span><span>好，<span class=py>xie xie ni</span><span class=cur></span></span></div>"),
-    "4_choices": scene("happy", box("Xiaoman", "今晚想吃什么？我陪你。") +
+    "4_choices": scene("happy", box("DeepSeek-chan", "今晚想吃什么？我陪你。") +
                        '<div class="choice pick" style="top:112px">面条</div><div class=choice style="top:204px">火锅</div>'
                        '<div class=choice style="top:296px">还不饿</div>' + HINT),
     "5_history": scene("smile", "<div class=dim></div>" + '<div class=top style="left:26px;right:auto;font-size:28px">'
                        "<span style='font-size:34px'>‹</span><span>History</span></div><div class=hist>"
                        "<div class='who u'>You</div><div>今天好累。</div>"
-                       "<div class=who>Xiaoman</div><div>辛苦了。先坐一会儿，水在你左手边。</div>"
+                       "<div class=who>DeepSeek-chan</div><div>辛苦了。先坐一会儿，水在你左手边。</div>"
                        "<div class=nt>19:40 &nbsp;You were picked up, then put down</div>"
                        "<div class='who u'>You</div><div>明天要带伞吗？</div>"
-                       "<div class=who>Xiaoman</div>"
+                       "<div class=who>DeepSeek-chan</div>"
                        "<div class=th>他问明天要不要带伞。先看看他住在哪里，记忆里写过奥克兰。明天早上是晴的，下午有雨，"
                        "所以他出门时不会想到带伞……</div>"
                        "<div class=tl>Read her memory: home.md</div><div class=tl>Face: smile</div>"
@@ -124,7 +124,7 @@ def cut_out(name, expression, to):
 
 
 def main():
-    name = sys.argv[1] if len(sys.argv) > 1 else "xiaoman"
+    name = sys.argv[1] if len(sys.argv) > 1 else "deepseek"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
         t = pathlib.Path(t)
         for e in ("smile", "thinking", "happy"):
