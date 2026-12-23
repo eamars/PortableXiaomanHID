@@ -14,7 +14,8 @@ Without --host it drives the one unit on the network (find).
   her on|off                  her own agent answers her events and the chat (on), or not: another agent drives her
   screen [file.png]           what the screen shows, as LVGL draws it
   log [--follow]              the unit's log
-  ota [firmware.bin]          upload devices/face/build/XiaomanHID.bin and wait until the unit runs it and keeps it
+  ota [firmware.bin]          upload the build of the device it is (devices/<device>/build) and wait until it runs and
+                              is kept
   face [face.bin]             upload tools/face_bake/board/xiaoman.bin; the unit restarts
   restart
   touch <x> <y> [<to_x> <to_y>] [--ms 100]
@@ -51,7 +52,9 @@ import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-BUILD = ROOT / "devices" / "face" / "build"     # the unit's firmware, as idf.py builds it
+# Each device's firmware as idf.py builds it, by the name its /status gives ("device"; a firmware from before says none)
+BUILDS = {"face": ROOT / "devices" / "face" / "build" / "XiaomanHID.bin",
+          "tab5": ROOT / "devices" / "tab5" / "build" / "XiaomanTab5.bin"}
 
 
 def find(seconds=2.0):
@@ -79,10 +82,13 @@ def find(seconds=2.0):
     return sorted(found.items())
 
 
-def default_host():
-    """The one unit on the network. A unit on firmware from before ADR-009 announces no _xiaoman service and answers
-    at xiaoman.local, so with none found that is tried (to update such a unit)"""
+def default_host(device=None):
+    """The one unit on the network, or the one of a kind ("face": her own unit, "tab5"), for a tool that is made for
+    one. A unit on firmware from before ADR-009 announces no _xiaoman service and answers at xiaoman.local, so with
+    none found that is tried (to update such a unit)"""
     units = find()
+    if device is not None:
+        units = [(n, a) for n, a in units if Unit(a).get_json("/status").get("device", "face") == device]
     if len(units) > 1:
         sys.exit("More than one unit: give --host, one of " + ", ".join(f"{n}.local ({a})" for n, a in units))
     return units[0][1] if units else "xiaoman.local"
@@ -117,8 +123,8 @@ class Unit:
         sys.exit("the unit did not come back")
 
 
-def elf_sha():
-    return hashlib.sha256((BUILD / "XiaomanHID.elf").read_bytes()).hexdigest()[:16]
+def elf_sha(firmware):
+    return hashlib.sha256(firmware.with_suffix(".elf").read_bytes()).hexdigest()[:16]
 
 
 def measure(unit, seconds, demo):
@@ -349,8 +355,8 @@ def main():
                 break
             time.sleep(1)
     elif cmd == "ota":
-        path = pathlib.Path(args[0]) if args else BUILD / "XiaomanHID.bin"
-        want = elf_sha() if not args else None
+        path = pathlib.Path(args[0]) if args else BUILDS[unit.get_json("/status").get("device", "face")]
+        want = elf_sha(path) if not args else None
         t = time.time()
         print(unit.post("/ota", path.read_bytes(), timeout=120), f"({path.stat().st_size // 1024} KB, {time.time() - t:.0f} s)")
         status = unit.wait_back(150)   # a firmware on trial that froze answers slowly, or not until it is replaced

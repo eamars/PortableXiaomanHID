@@ -15,7 +15,23 @@ What it means for step 6:
 - **Picking part of what was typed** fixes that part, and the first candidate is then the whole: the input shows what is fixed and offers the rest.
 - **What it needs from the system:** files, one lock and the time of day. It reads its dictionary and writes its learned words with ordinary file calls, one of them cutting a file short (`ftruncate`): to check on the card.
 
-## Step 2: room for two devices (open)
+## Step 2: room for two devices (2026-12-24)
 
-- **The unit's project is in `devices/face`** (2026-12-24), its own drivers with it; `components/` keeps what a second device can use. Built from there, the firmware is the one before the move: the same 9,700 symbols with the same sizes, the same settings, the same partition table, 32 bytes longer in all.
-- **Left:** the update over Wi-Fi and her checks on the unit itself (it was off); the shared parts moved to `components/`, each when the Tab5 first needs it.
+**Verdict: done; the unit is as it was.** Its project is in `devices/face` with its own drivers. What the Tab5 needed first is in `components/`: `unit_base` (the settings both build with, the log, the crash report), `screen` (the screen's one owner, its picture), `net` (Wi-Fi, a new firmware's trial, the web interface's own part, to which each device adds its requests). The rest of what both will use moves when the Tab5 first needs it: her face at step 4, her agent and the settings after it.
+
+- **On the unit, updated over Wi-Fi and kept:** her screen is the computer's drawing to the pixel in five expressions (`check_board.py`); composing her takes 12.66 ms a frame, 12.67 before (`bench_board.py`); every page of its web interface answers.
+- **The tools find the unit by its kind** when both devices are on the network: `/status` says which it is.
+
+## Step 3: the Tab5 starts (open: the owner's hand)
+
+- **From the loader, at its first try:** the station saved to the card (2.4 s), ours copied (5 s), then its screen, touch, keyboard, card and radio up. It joined the Wi-Fi by itself: the network is kept on the radio. Its picture is there 1.8 s after it starts; the network 5 s.
+- **Back to the station by our Applications button, and to ours again:** 8 and 6 s, each with its own settings put back, the station working as before.
+- **The web interface answers `xh.py`:** its status, its log, its tasks, its screen, a finger, typed text, an update (14 s, kept after its trial).
+- **At rest** it takes under 1 % of the processor; 370 KB of internal memory and 29.5 MB of PSRAM are free.
+- **Left:** a real finger and real keys. Both were tried through the web interface only.
+
+To know for later steps:
+
+- **A computer that opens the USB port restarts the Tab5,** out of the loader too: everything asked of the loader goes in one connection.
+- **The loader keeps every version it finds:** after an update over Wi-Fi, the next change of application saves that version beside the older one on the card. The list grows by one a version until the older are removed.
+- **The board package warns that long file names are off** at every start; they are on. It looks at a setting ESP-IDF no longer has.

@@ -29,6 +29,9 @@ set(ALL_DEPS
     network_provisioning
     joltwallet__littlefs
     harness
+    net
+    screen
+    unit_base
     bno08x
     XPowersLib
 )
@@ -42,10 +45,6 @@ idf_component_register(
     # The skins' button trims (ADR-009, from the Open Weapon Mount Computer: skins/README.md)
     EMBED_FILES skins/claude_action.bin skins/claude_confirm.bin skins/claude_pressed.bin skins/deepseek_action.bin
                 skins/deepseek_confirm.bin skins/deepseek_neutral.bin skins/deepseek_pressed.bin)
-
-# Every call to LVGL's lock outside esp_lvgl_port goes through a check that names the task (ui/core/screen.c, ADR-010:
-# only the screen's own task should take it)
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lvgl_port_lock")
 
 # Her face, baked by tools/face_bake/bake_board.py: `idf.py flash` writes it to the `face` partition when it is there
 # (over Wi-Fi: POST it to the remote control's /face)

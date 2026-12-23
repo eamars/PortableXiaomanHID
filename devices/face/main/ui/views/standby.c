@@ -16,7 +16,7 @@
 #include "nvs.h"
 #include "planes.h"
 #include "questions.h"
-#include "remote_http.h"
+#include "web.h"
 #include "screen.h"
 #include "speed.h"
 
@@ -181,7 +181,7 @@ static const char *held(void) {
     if (planes_cover_all()) {
         return "the menu or her settings are open";
     }
-    if (remote_http_uploading()) {
+    if (web_uploading()) {
         return "a firmware or face upload is running";
     }
     return NULL;

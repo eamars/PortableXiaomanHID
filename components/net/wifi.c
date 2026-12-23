@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "app_cfg.h"
+#include "shared_cfg.h"
 #include "esp_check.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -20,7 +20,8 @@
 #include "network_provisioning/manager.h"
 #include "network_provisioning/scheme_softap.h"
 #include "nvs.h"
-#include "remote_http.h"
+#include "soc/soc_caps.h"
+#include "web.h"
 
 #define TAG "WiFi"
 
@@ -98,7 +99,11 @@ static void event_cb(void *arg, esp_event_base_t base, int32_t id, void *data) {
 const char *wifi_unit_number(void) {
     if (!number[0]) {
         uint8_t mac[6] = {0};
+#if SOC_BT_SUPPORTED
         esp_read_mac(mac, ESP_MAC_BT);
+#else   // a chip with no radio of its own (the Tab5's) has no Bluetooth address: its factory address
+        esp_read_mac(mac, ESP_MAC_EFUSE_FACTORY);
+#endif
         snprintf(number, sizeof(number), "%07" PRIu32, ((uint32_t) mac[3] << 16 | mac[4] << 8 | mac[5]) % 10000000);
     }
     return number;
@@ -133,7 +138,7 @@ static esp_err_t start_setup(void) {
     pop[sizeof(pop) - 1] = '\0';
     setting_up = true;
     esp_netif_create_default_wifi_ap();   // its access point, only while it is set up
-    network_prov_scheme_softap_set_httpd_handle(remote_http_server());   // its pages on the remote control's server
+    network_prov_scheme_softap_set_httpd_handle(web_server());   // its pages on the remote control's server
     return network_prov_mgr_start_provisioning(NETWORK_PROV_SECURITY_1, pop, setup_name, NULL);
 }
 

@@ -132,7 +132,7 @@ xiaoman/her/                  her storage: what the unit has at /h
 
 ### Its body and its screen
 
-- **Body:** picked up, put down, laid face down, knocked and shaken, worked out from the BMI270's motion, in the same words as the unit's. Being carried or riding is left out until it is known to be right: no event beats a false one. The screen turns between the two landscapes.
+- **Body:** picked up, put down, laid face down, knocked and shaken, worked out from the BMI270's motion, in the same words as the unit's. Being carried or riding is left out until it is known to be right: no event beats a false one. The screen does not turn: always the one landscape, the keyboard below it (the owner's decision).
 - **Standby** as the unit's (ADR-012): dimmed, then dark with nobody there. A key lights it too, and that first key does nothing else, as the first touch does.
 
 ## Steps
@@ -140,7 +140,7 @@ xiaoman/her/                  her storage: what the unit has at /h
 One at a time; each ends on the real device.
 
 1. **The pinyin probe, on the computer.** (Done.) Google's engine built for Windows and given twenty everyday sentences as pinyin. Done when their words come among the first five; if they don't, another engine is found before anything is built on this one.
-2. **Room for two devices.** The unit's project moves to `devices/face`, the shared parts to `components/`. Nothing about her changes: the unit is updated over Wi-Fi, and `check_board.py` and `bench_board.py` agree with before.
+2. **Room for two devices.** (Done.) The unit's project moves to `devices/face`, the shared parts to `components/`. Nothing about her changes: the unit is updated over Wi-Fi, and `check_board.py` and `bench_board.py` agree with before.
 3. **The Tab5 starts.** From the loader: its screen, touch, keyboard, card and Wi-Fi, and the web interface answering `xh.py`. Loading the station and coming back both work.
 4. **She is on it.** Her pack from the card, the scene behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
 5. **You talk to her.** The box, the input line in English, the history, her agent with her memory on the card. **From here it is usable, and the owner tries it.**

@@ -305,7 +305,7 @@ def main():
     import xh
     # Her own agent off while the unit is recorded: told she is being dressed, she answers with a face and words of
     # her own, which the computer's frames do not have
-    unit = xh.Unit(xh.default_host())
+    unit = xh.Unit(xh.default_host("face"))
     her_on = unit.request("/her")[0].strip() == b"on"
     unit.post("/her?on=0")
     try:

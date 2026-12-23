@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "app_cfg.h"
+#include "shared_cfg.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
@@ -17,7 +17,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "remote_http.h"
+#include "web.h"
 #include "screen.h"
 #include "wifi.h"
 
@@ -50,7 +50,7 @@ static bool proven(void) {
         return false;
     }
     if (wifi_on() && !wifi_setting_up()) {
-        return wifi_connected() && remote_http_running();
+        return wifi_connected() && web_running();
     }
     return true;    // no network to join: the screen is what it can show
 }
@@ -120,7 +120,7 @@ void firmware_status(char *out, size_t size) {
     char why[96] = "";
     if (!strcmp(state, "checking")) {   // what it has shown so far
         snprintf(why, sizeof why, ",\"screen\":%s,\"network\":%s,\"remote\":%s", screen_ran ? "true" : "false",
-                 wifi_connected() ? "true" : "false", remote_http_running() ? "true" : "false");
+                 wifi_connected() ? "true" : "false", web_running() ? "true" : "false");
     }
     if (failed[0]) {
         snprintf(out, size, "{\"state\":\"%s\",\"failed\":\"%s\"%s}", state, failed, why);

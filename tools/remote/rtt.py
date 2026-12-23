@@ -84,7 +84,7 @@ def run(args):
     if args.when in ("dark", "edge") and silent:
         sys.exit(f"--when {args.when}: a touch on a dark screen only lights it and starts no turn, so "
                  f"{', '.join(sorted(silent))} has nothing to time; use double for a touch from dark")
-    host = args.host or xh.default_host()
+    host = args.host or xh.default_host("face")
     _, nxt = records(host, 0)
     out = ROOT / "logs" / f"rtt_{args.label}.jsonl"
     out.parent.mkdir(exist_ok=True)

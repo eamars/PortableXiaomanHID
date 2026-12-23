@@ -1,0 +1,77 @@
+// XiaomanHID on the M5Stack Tab5 (ADR-015). Start-up order: the console and the log, the settings, the card, the
+// screen, the power and the keyboard, the web interface, then the radio. Nothing waits on a part that may be missing:
+// without a card, a keyboard or a radio it starts all the same, and says what it lacks.
+
+#include "card.h"
+#include "crash_report.h"
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+#include "esp_app_desc.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "firmware.h"
+#include "keyboard.h"
+#include "log_ring.h"
+#include "nvs_flash.h"
+#include "panel.h"
+#include "power.h"
+#include "radio.h"
+#include "remote.h"
+#include "screen.h"
+#include "start_view.h"
+#include "touch.h"
+#include "wifi.h"
+
+#define TAG "App"
+#define LIGHT_PCT 80
+
+
+static void build_views(void *arg) {
+    (void) arg;
+    touch_start();
+    start_view_create();
+}
+
+
+static void network_start(void) {
+    ESP_ERROR_CHECK_WITHOUT_ABORT(wifi_init());
+}
+
+
+void app_main(void) {
+    // The console on the USB-C port, buffered: a computer that stops reading never holds the log
+    usb_serial_jtag_driver_config_t console = {.tx_buffer_size = 4096, .rx_buffer_size = 1024};
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&console));
+    usb_serial_jtag_vfs_use_driver();
+    log_ring_init();
+    ESP_LOGI(TAG, "XiaomanHID on the Tab5, %s", esp_app_get_description()->version);
+
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS unreadable (%s), erasing it", esp_err_to_name(ret));
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+    crash_report_read();
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+
+    card_start();       // before the screen, which says so when there is none
+
+    lv_display_t *disp = NULL;
+    if (panel_start(&disp) == ESP_OK) {
+        screen_start();
+        screen_run_wait(build_views, NULL, 0, 5000);
+        panel_light(LIGHT_PCT);
+    } else {
+        ESP_LOGE(TAG, "No screen: the panel or its touch did not start");
+    }
+    power_start();
+    keyboard_start();   // on the 5 V that power_start switches on
+
+    ESP_ERROR_CHECK_WITHOUT_ABORT(remote_start());      // first: the Wi-Fi set-up serves its pages on it
+    radio_start(network_start);
+    firmware_check_start();     // a new firmware is kept once it shows it works, else the one before runs
+}
