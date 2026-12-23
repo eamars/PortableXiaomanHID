@@ -1,5 +1,5 @@
 #include "her.h"
-#include "app_cfg.h"
+#include "shared_cfg.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -14,37 +14,30 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
-#include "esp_littlefs.h"
 #include "events.h"
 #include "esp_netif_types.h"
-#include "face_view.h"
 #include "her_face.h"
 #include "face_pack.h"
-#include "body.h"
-#include "power.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hx.h"
 #include "plat.h"
+#include "plat_esp.h"
 #include "questions.h"
-#include "settings.h"
 #include "esp_system.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
 #include "rtt.h"
-#include "speed.h"
-#include "standby.h"
 #include "nvs.h"
 #include "wifi.h"
 
 #define STOP_WAIT_MS 2000   // the most a restart or power off waits for her storage (ADR-010)
 #define TAG "Her"
 
-#define SETTINGS HER_ROOT "/settings.json"
-#define SETTINGS_NEW SETTINGS ".new"   // written whole, then put in its place (an upload does the same)
-#define SHARED_DATA HER_ROOT "/data"   // before characters had their own: one folder for whoever she was
+#define SHARED_DATA "data"             // before characters had their own: one folder for whoever she was
+#define PATH_LEN 160
 #define CHAT_BYTES (48 * 1024)
 #define INBOX 4
 #define TASK_STACK (32 * 1024)
@@ -53,6 +46,8 @@
 #define NVS_NAMESPACE "her"
 #define NVS_ON "on"
 
+static const her_device_t *dev;
+static char settings_path[PATH_LEN];
 static agent_t ag;
 static bool ready;            // her harness is open
 static volatile bool busy;
@@ -195,6 +190,16 @@ static void tell_last_stop(void) {
 }
 
 
+const char *her_storage(void) {
+    return dev->storage;
+}
+
+
+static void path_of(char *out, size_t size, const char *rel) {
+    snprintf(out, size, "%s/%s", dev->storage, rel);
+}
+
+
 bool her_busy(void) {
     return busy;
 }
@@ -305,7 +310,6 @@ static void ui_face(const char *expression, const char *look) {
     chat_line("[face: %s, looking %s]", expression, look);
 }
 
-// What her device tool's op sensors reads: her body, then the power
 // What her face can show: her face pack's list
 static const char *ui_faces(void) {
     return face_pack_text("faces");
@@ -318,11 +322,9 @@ static const char *ui_wardrobe(void) {
     return text;
 }
 
-// Put on through her settings, as the owner's pages do (the settings' task reads flash), said as hers
 static bool ui_dress(const char *kind, const char *item, char *out, size_t n) {
-    char key[24], err[96];
-    snprintf(key, sizeof key, "wardrobe.%s", kind);
-    if (!settings_set_by(key, item, "you", err, sizeof err)) {
+    char err[96];
+    if (!dev->dress(kind, item, err, sizeof err)) {
         snprintf(out, n, "%s", err);
         return false;
     }
@@ -335,15 +337,7 @@ static void ui_worn(char *out, size_t n) {
 }
 
 static void ui_sensors(char *out, size_t n) {
-    body_describe(out, n);
-    const size_t at = strlen(out);
-    if (at + 2 < n) {
-        out[at] = ' ';
-        power_describe(out + at + 1, n - at - 1);
-        if (out[at + 1] == '\0') {
-            out[at] = '\0';
-        }
-    }
+    dev->sensors(out, n);
 }
 
 static void ui_tool(const char *name, const char *input) {
@@ -428,8 +422,10 @@ bool her_set_zone(const char *posix, char *err, size_t err_size) {
 }
 
 static void read_settings(char *data, size_t size) {
-    snprintf(data, size, "%s", SHARED_DATA);
-    FILE *f = fopen(SETTINGS, "rb");
+    char shared[PATH_LEN];
+    path_of(shared, sizeof shared, SHARED_DATA);
+    snprintf(data, size, "%s", shared);
+    FILE *f = fopen(settings_path, "rb");
     if (f == NULL) {
         return;
     }
@@ -448,11 +444,11 @@ static void read_settings(char *data, size_t size) {
     const char *dot = strrchr(base, '.');
     const int len = dot ? (int) (dot - base) : (int) strlen(base);
     if (len > 0 && len < 40) {
-        snprintf(data, size, HER_ROOT "/%.*s", len, base);
+        snprintf(data, size, "%s/%.*s", dev->storage, len, base);
         // The shared folder of an older firmware is hers: the character set when the unit started this firmware
         struct stat st;
-        if (stat(data, &st) != 0 && stat(SHARED_DATA, &st) == 0) {
-            if (rename(SHARED_DATA, data) == 0) {
+        if (stat(data, &st) != 0 && stat(shared, &st) == 0) {
+            if (rename(shared, data) == 0) {
                 ESP_LOGI(TAG, "Her data moved to %s", data);
             } else {
                 ESP_LOGW(TAG, "Could not move her data to %s", data);
@@ -518,7 +514,7 @@ static void know_text(const char *text, size_t n) {
 static void know(void) {
     char *text = malloc(KNOWN_TEXT);
     size_t n = 0;
-    if (text != NULL && read_text(SETTINGS, text, KNOWN_TEXT, &n)) {
+    if (text != NULL && read_text(settings_path, text, KNOWN_TEXT, &n)) {
         know_text(text, n);
     }
     free(text);
@@ -579,7 +575,7 @@ static bool write_settings(const setting_kv_t *kv, int kv_n, char *err, size_t e
         return false;
     }
     size_t n = 0;
-    if (!read_text(SETTINGS, text, TEXT_BYTES, &n)) {
+    if (!read_text(settings_path, text, TEXT_BYTES, &n)) {
         n = 0;
         text[0] = '\0';
     }
@@ -618,15 +614,17 @@ static bool write_settings(const setting_kv_t *kv, int kv_n, char *err, size_t e
     free(text);
     // Written whole beside it, then put in its place: a restart or power cut part way leaves the old file or the new
     // one, never an empty one (opening it to write empties it, and a crash there once lost her engine's settings)
+    char coming[PATH_LEN + sizeof PLAT_NEW];
+    snprintf(coming, sizeof coming, "%s" PLAT_NEW, settings_path);
     bool ok = !b.oom;
     plat_writing(true);
-    FILE *f = ok ? fopen(SETTINGS_NEW, "wb") : NULL;
+    FILE *f = ok ? fopen(coming, "wb") : NULL;
     ok = f != NULL && fwrite(b.p, 1, b.n, f) == b.n;
     if (f != NULL) {
         ok = fclose(f) == 0 && ok;
     }
     if (ok) {
-        ok = plat_rename(SETTINGS_NEW, SETTINGS);    // replaced in one step, once nobody is reading it
+        ok = plat_rename(coming, settings_path);    // replaced in one step, once nobody is reading it
     }
     plat_writing(false);
     if (ok) {
@@ -803,8 +801,8 @@ static void keys_by_host(void) {
 
 // A character's name, from the first line of her file ("You are Claude-chan: ..."), or the file's own name
 static void character_name(const char *file, char *name, size_t size) {
-    char path[96], line[120] = "";
-    snprintf(path, sizeof path, HER_ROOT "/%s", file);
+    char path[PATH_LEN], line[120] = "";
+    path_of(path, sizeof path, file);
     FILE *f = fopen(path, "rb");
     const size_t n = f ? fread(line, 1, sizeof line - 1, f) : 0;
     if (f != NULL) {
@@ -824,7 +822,7 @@ static void character_name(const char *file, char *name, size_t size) {
 
 // Each character file on her storage, by name: `visit` stops the walk by returning true
 static void each_character(bool (*visit)(const char *file, const char *name, void *ctx), void *ctx) {
-    DIR *d = opendir(HER_ROOT);
+    DIR *d = opendir(dev->storage);
     for (struct dirent *e = d ? readdir(d) : NULL; e != NULL; e = readdir(d)) {
         const size_t len = strlen(e->d_name);
         if (len > 3 && !strcasecmp(e->d_name + len - 3, ".md")) {
@@ -928,12 +926,12 @@ static void open_her(void) {
     }
     know();   // her settings and characters as her storage has them now
     keys_by_host();
-    char data[64];
+    char data[PATH_LEN];
     read_settings(data, sizeof data);
     const hx_ui_t ui = {ui_text,    ui_thinking, ui_face,  ui_tool, ui_note, ui_stats, ui_sensors, ui_faces, ui_ask,
                         ui_retract, ui_wardrobe, ui_dress, ui_worn};
     char err[300];
-    ready = agent_open(&ag, SETTINGS, data, ui, err, sizeof(err));
+    ready = agent_open(&ag, settings_path, data, ui, err, sizeof(err));
     if (!ready) {
         ESP_LOGW(TAG, "Not started: %s", err);
         chat_line("[harness] Not started: %s. Upload her settings from the computer: "
@@ -943,18 +941,23 @@ static void open_her(void) {
     show_mood();
 }
 
-// Her words go to the bubble as well as the chat page, and light the screen, unless what she answers came from the
-// chat page: whoever typed it reads her there (ADR-012). From the chat page with the screen dark, the bubble is left
-// as it is
+// Her words go to the screen as well as the chat page
 static bool turn_from_chat;
 
 static void say_words(const char *text) {
-    if (!turn_from_chat) {
-        standby_show("she spoke");
-    } else if (standby_state() == STANDBY_DARK) {
-        return;
+    dev->say(text, turn_from_chat);
+}
+
+
+static void working(bool on) {
+    if (dev->working != NULL) {
+        dev->working(on);
     }
-    face_view_say(text);
+}
+
+
+static void round_trip(const char *cause, const char *what, int64_t at_us) {
+    rtt_begin(cause, what, at_us, dev->dark != NULL && dev->dark());
 }
 
 static void turn(const char *text) {
@@ -996,14 +999,49 @@ static void turn(const char *text) {
     agent_after_turn(&ag);   // her conversation summed up if it has grown long: after her words, not before them
 }
 
+// The characters in this repository (harness/characters), in the firmware: each written to her storage when it is not
+// there, so a unit fresh from the flasher can be given her engine in a browser alone (ADR-009). One there already, an
+// upload from harness-setup, is kept
+extern const char claude_chan_start[] asm("_binary_claude_chan_md_start");
+extern const char claude_chan_end[] asm("_binary_claude_chan_md_end");
+extern const char deepseek_chan_start[] asm("_binary_deepseek_chan_md_start");
+extern const char deepseek_chan_end[] asm("_binary_deepseek_chan_md_end");
+
+static void write_builtin_characters(void) {
+    const struct {
+        const char *file, *start, *end;
+    } builtin[] = {
+        {"claude_chan.md", claude_chan_start, claude_chan_end},
+        {"deepseek_chan.md", deepseek_chan_start, deepseek_chan_end},
+    };
+    for (size_t i = 0; i < sizeof builtin / sizeof builtin[0]; i++) {
+        struct stat st;
+        char path[PATH_LEN];
+        path_of(path, sizeof path, builtin[i].file);
+        if (stat(path, &st) == 0) {
+            continue;
+        }
+        FILE *f = fopen(path, "wb");
+        const size_t n = builtin[i].end - builtin[i].start - 1;   // without the NUL EMBED_TXTFILES adds
+        const bool ok = f != NULL && fwrite(builtin[i].start, 1, n, f) == n;
+        if (f != NULL) {
+            fclose(f);
+        }
+        ESP_LOGI(TAG, "%s %s", ok ? "Wrote" : "Could not write", path);
+    }
+}
+
+
 static void her_task(void *arg) {
     (void) arg;
+    plat_finish_changes(dev->storage);
+    write_builtin_characters();
     open_her();
     // A quiet compaction due at start needs the engine: give Wi-Fi a moment to connect first
     for (int i = 0; i < 300 && !wifi_connected(); i++) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
-    speed_hold(SPEED_HER, false);   // opened: full speed again for each turn of hers (ADR-012)
+    working(false);     // opened: again for each turn of hers (ADR-012)
     for (;;) {
         // Woken by a message, a quiet compaction coming due, or each minute: her mood fades with time
         const int left = ready ? agent_quiet_left_s(&ag) : -1;
@@ -1015,10 +1053,10 @@ static void her_task(void *arg) {
             }
             if (on && left >= 0 && left <= wait_s) {
                 busy = true;
-                speed_hold(SPEED_HER, true);
+                working(true);
                 agent_idle(&ag);
                 busy = false;
-                speed_hold(SPEED_HER, false);
+                working(false);
             }
             continue;
         }
@@ -1042,13 +1080,13 @@ static void her_task(void *arg) {
             const uint32_t first = events_from;
             if (events_sentence(events_from, happened, sizeof happened, &events_from) && ready) {
                 busy = true;
-                speed_hold(SPEED_HER, true);
+                working(true);
                 chat_line("\n%s", happened);
-                rtt_begin("event", happened, events_told_at_us(first));
+                round_trip("event", happened, events_told_at_us(first));
                 turn_from_chat = false;
                 turn(happened);
                 busy = false;
-                speed_hold(SPEED_HER, false);
+                working(false);
             }
             if (events_told_at_us(events_from) != 0) {
                 event_arrived();        // more than one message holds: the rest are her next turn
@@ -1056,7 +1094,7 @@ static void her_task(void *arg) {
             continue;
         }
         busy = true;
-        speed_hold(SPEED_HER, true);
+        working(true);
         const int64_t msg_at = sent_take();
         chat_line("\nyou> %s", msg);
         if (!on && strcmp(msg, "/reload") != 0) {
@@ -1069,7 +1107,7 @@ static void her_task(void *arg) {
         } else if (!ready) {
             open_her();   // settings may have arrived since
             if (ready && msg[0] != '/') {
-                rtt_begin("chat", msg, msg_at);
+                round_trip("chat", msg, msg_at);
                 turn_from_chat = true;
                 turn(msg);
             }
@@ -1084,13 +1122,13 @@ static void her_task(void *arg) {
         } else if (msg[0] == '/') {
             chat_line("[harness] commands: /compact, /status, /reload");
         } else {
-            rtt_begin("chat", msg, msg_at);
+            round_trip("chat", msg, msg_at);
             turn_from_chat = true;
             turn(msg);
         }
         free(msg);
         busy = false;
-        speed_hold(SPEED_HER, false);
+        working(false);
     }
 }
 
@@ -1124,38 +1162,9 @@ bool her_send(const char *text) {
 
 
 
-// The characters in this repository (harness/characters), in the firmware: each written to her storage when it is not
-// there, so a unit fresh from the flasher can be given her engine in a browser alone (ADR-009). One there already, an
-// upload from harness-setup, is kept
-extern const char claude_chan_start[] asm("_binary_claude_chan_md_start");
-extern const char claude_chan_end[] asm("_binary_claude_chan_md_end");
-extern const char deepseek_chan_start[] asm("_binary_deepseek_chan_md_start");
-extern const char deepseek_chan_end[] asm("_binary_deepseek_chan_md_end");
-
-static void write_builtin_characters(void) {
-    const struct {
-        const char *file, *start, *end;
-    } builtin[] = {
-        {HER_ROOT "/claude_chan.md", claude_chan_start, claude_chan_end},
-        {HER_ROOT "/deepseek_chan.md", deepseek_chan_start, deepseek_chan_end},
-    };
-    for (size_t i = 0; i < sizeof builtin / sizeof builtin[0]; i++) {
-        struct stat st;
-        if (stat(builtin[i].file, &st) == 0) {
-            continue;
-        }
-        FILE *f = fopen(builtin[i].file, "wb");
-        const size_t n = builtin[i].end - builtin[i].start - 1;   // without the NUL EMBED_TXTFILES adds
-        const bool ok = f != NULL && fwrite(builtin[i].start, 1, n, f) == n;
-        if (f != NULL) {
-            fclose(f);
-        }
-        ESP_LOGI(TAG, "%s %s", ok ? "Wrote" : "Could not write", builtin[i].file);
-    }
-}
-
-
-void her_start(void) {
+void her_start(const her_device_t *device) {
+    dev = device;
+    path_of(settings_path, sizeof settings_path, "settings.json");
     known_lock = xSemaphoreCreateMutex();
     chat = heap_caps_malloc(CHAT_BYTES, MALLOC_CAP_SPIRAM);
     chat_lock = xSemaphoreCreateMutex();
@@ -1188,16 +1197,9 @@ void her_start(void) {
         ESP_LOGW(TAG, "NTP didn't start: she won't know the time");
     }
 
-    // LittleFS (ADR-010): a small write adds to flash, it does not rewrite 4 KB sectors (FAT on wear levelling erased
-    // about seven for each, and every erase stops the screen)
-    const esp_vfs_littlefs_conf_t mount = {
-        .base_path = HER_ROOT,
-        .partition_label = "harness",
-        .format_if_mount_failed = true,
-    };
-    const esp_err_t ret = esp_vfs_littlefs_register(&mount);
+    const esp_err_t ret = dev->mount();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Her storage: %s (is the partition table with `harness` flashed?)", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "Her storage: %s", esp_err_to_name(ret));
         chat_line("[harness] Her storage can't be mounted: %s", esp_err_to_name(ret));
         inbox = NULL;
         return;
@@ -1206,13 +1208,7 @@ void her_start(void) {
     if (esp_register_shutdown_handler(her_storage_stop) != ESP_OK) {    // every restart waits for her storage
         ESP_LOGE(TAG, "A restart won't wait for her storage: no room for its shutdown handler");
     }
-    write_builtin_characters();
-    // Stopped between removing her settings and putting the new ones in their place: the new ones are whole
-    struct stat st;
-    if (stat(SETTINGS, &st) != 0 && stat(SETTINGS_NEW, &st) == 0 && rename(SETTINGS_NEW, SETTINGS) == 0) {
-        ESP_LOGW(TAG, "Her settings taken from %s", SETTINGS_NEW);
-    }
-    know();
+    plat_volume_is(dev->room);
     // Her stack is in internal RAM (tasks that write to flash can't have theirs in PSRAM), kept for her when the
     // firmware is built: taken from the heap at start, it needs one free block this large, which other start-up
     // allocations can leave none of (ADR-010: once they did, and she did not start)

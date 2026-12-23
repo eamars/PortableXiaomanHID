@@ -4,10 +4,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <dirent.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "app_cfg.h"
 #include "esp_app_desc.h"
@@ -30,19 +27,16 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl_display.h"
-#include "rtt.h"
 #include "esp_pm.h"
 #include "speed.h"
 #include "standby.h"
 #include "screen.h"
 #include "display_flush.h"
-#include "her.h"
-#include "plat.h"
-#include "hx.h"
-#include "questions.h"
 #include "face_pack.h"
 #include "events.h"
 #include "body.h"
+#include "hx.h"
+#include "talk_web.h"
 #include "web.h"
 #include "wifi.h"
 #include "settings.h"
@@ -62,42 +56,22 @@ static const char HELP[] =
     "                                it answered a finger: touch_wait, answer, stretch; flash erased and written)\n"
     "GET  /tasks?ms=2000             every task over a window: its share of both cores, priority, core, stack left\n"
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
-    "GET  /events?from=N             what happened to her from position N, in words, a line each \"HH:MM:SS what\"\n"
-    "                                (header X-Events-Next: where the next read starts): touches, knocks, pickups...\n"
-    "GET  /rtt?from=N                her round trip, a JSON line per turn of hers: ms from what started it (an event,\n"
-    "                                a chat message) to her turn, her engine's first token, and each thing she showed\n"
-    "                                (think: the thinking face, face: her own, words: the bubble) asked, applied and\n"
-    "                                first drawn; dark: the screen was dark then (header X-Rtt-Next)\n"
     "GET  /standby?from=N            the screen's changes of state, a JSON line each: when (ms since start), to which\n"
     "                                state, why, and for lighting the ms to the panel lit and to its first frame\n"
     "POST /standby?face_down=1       as if she were laid face down (1) or lifted (0): her body's part, to test\n"
     "GET  /pm                        ESP-IDF's power management: its locks, who holds them, the time at each speed\n"
-    "GET  /wardrobe                  her wardrobe (ADR-013): what she wears, and each outfit, accessory and makeup\n"
     "POST /wear?item=<name>          put one on, fading from what she wore; item=none&kind=accessory|makeup: none\n"
     "POST /speed?slow=0              the processor kept at full speed (1: allowed to slow when nothing needs it, the\n"
     "                                default; until the next restart)\n"
-    "POST /ask                       a question on her screen, body JSON {\"question\":\"Tea or coffee?\",\"answers\":\n"
-    "                                [\"tea\",\"coffee\"],\"default\":\"tea\",\"seconds\":60}: up to 4 answers to tap\n"
-    "                                (none: typed in the chat page), the default standing if nobody answers in time,\n"
-    "                                open 10-600 s; returns {\"id\":N} at once, the answer comes in /events\n"
-    "GET  /questions                 the open questions, as JSON\n"
-    "POST /answer?id=N               answers one, the answer in the body\n"
     "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
-    "GET  /faces                     what her face can show: lines \"face<TAB>name<TAB>what it shows\", then\n"
-    "                                \"look<TAB>name\" (from her face pack)\n"
-    "POST /express?name=smile        one of her faces (GET /faces)\n"
-    "POST /look?dir=left&ms=2000     left right up down centre\n"
     "POST /say                       the body (UTF-8 text) in the speech bubble\n"
     "POST /demo?on=1                 cycle the expressions and lines by herself (on=0 stops)\n"
     "POST /touch?x=300&y=140         a touch, into her events as a real one: a tap; to_x=&to_y= a stroke to there;\n"
     "                                ms= how long the finger stayed (700 or more, without moving: a hold). On a\n"
     "                                dark screen, as a finger there, it only lights the screen\n"
-    "POST /clock?run=0               stop her clock (run=1 runs it); step=50 moves it 50 ms on, to record frames;\n"
-    "                                run=0&seed=N also puts her at rest with fixed random choices (tools/face_bake/animate.py)\n"
     "POST /rotate?deg=270            turn the screen: 0 or 180 portrait, 90 or 270 landscape (kept; it no longer turns\n"
     "                                with gravity); auto=1: it turns with gravity again\n"
     "GET  /body                      her body: gravity (m/s², the IMU's axes), stillness, asleep, knocks, shakes, pickups\n"
-    "POST /nudge?x=150               push her bangs across (px/s), to see them swing\n"
     "POST /event?what=...            an event in words, into her events, to test (URL-encoded: \"you were shaken\")\n"
     "POST /imu?id=30&us=100000       start an SH-2 sensor of the IMU (id in decimal), for finding out what it can do;\n"
     "                                us=0 only reads its newest report; specific=0x1FE its own word. The log shows\n"
@@ -106,8 +80,6 @@ static const char HELP[] =
     "POST /ota                       the body is a new firmware (build/XiaomanHID.bin); restarts into it\n"
     "POST /face                      the body is a new face (tools/face_bake/board/<name>.bin); restarts\n"
     "POST /restart\n"
-    "POST /her?on=0                  her own agent off: nothing on the unit answers her events or the chat, for\n"
-    "                                another agent to drive her (on=1: on again; kept across restarts). GET: on or off\n"
     "POST /press?x=&y=[&to_x=&to_y=][&ms=80]  a finger on the screen as it is turned now, through LVGL's touch\n"
     "                                input (a press, a hold, a swipe): pages used as a person uses them. On a\n"
     "                                dark screen, as a finger there, it only lights the screen\n"
@@ -118,14 +90,7 @@ static const char HELP[] =
     "GET  /settings                  a page of her settings, the same as on the device (ADR-009)\n"
     "GET  /settings/list             every setting as JSON: key, page, label, about, kind, careful (ask: its\n"
     "                                question, %s the new value), value, choices\n"
-    "POST /settings?key=her.agent    the body is the new value (\"on\", a choice's label, typed text); an action is done\n"
-    "GET  /chat                      a page to talk to her (her agent harness)\n"
-    "POST /chat                      the body is a message for her, or /status, /compact, /reload\n"
-    "GET  /chat/log?from=N           the chat from position N (headers X-Chat-Next, X-Busy)\n"
-    "GET  /file?path=settings.json   a file of her storage (/h): her settings, data/conv/000001.jsonl, ...\n"
-    "PUT  /file?path=settings.json   the body replaces that file (up to 2 MB; its folders are made)\n"
-    "DELETE /file?path=...           removes that file\n"
-    "GET  /files                     every file of her storage, with its size, as JSON\n";
+    "POST /settings?key=her.agent    the body is the new value (\"on\", a choice's label, typed text); an action is done\n";
 
 
 static esp_err_t stats_get(httpd_req_t *req) {
@@ -147,17 +112,9 @@ static esp_err_t stats_get(httpd_req_t *req) {
 }
 
 
-#define LINES_JSON "application/x-ndjson; charset=utf-8"
-#define RECORDS_CHUNK (24 * 1024)
-
-// Her round trip, a record a line (ADR-012, rtt.h)
-static esp_err_t rtt_get(httpd_req_t *req) {
-    return web_lines_get(req, rtt_read, RECORDS_CHUNK, LINES_JSON, "X-Rtt-Next");
-}
-
 // The screen's changes of state, a record a line (ADR-012, standby.h)
 static esp_err_t standby_get(httpd_req_t *req) {
-    return web_lines_get(req, standby_read, RECORDS_CHUNK, LINES_JSON, "X-Standby-Next");
+    return web_lines_get(req, standby_read, 24 * 1024, "application/x-ndjson; charset=utf-8", "X-Standby-Next");
 }
 
 
@@ -231,77 +188,6 @@ static esp_err_t pm_get(httpd_req_t *req) {
     const esp_err_t ret = httpd_resp_send(req, buf, len);
     free(buf);
     return ret;
-}
-
-
-static esp_err_t her_get(httpd_req_t *req) {
-    return web_reply(req, "200 OK", "text/plain", her_on() ? "on\n" : "off\n");
-}
-
-
-static esp_err_t her_post(httpd_req_t *req) {
-    char on[4];
-    if (!web_query(req, "on", on, sizeof(on))) {
-        return web_reply(req, "400 Bad Request", "text/plain", "her?on=0|1\n");
-    }
-    her_set_on(on[0] != '0');
-    return her_get(req);
-}
-
-
-// Her questions (ADR-010): asked by another agent, listed, answered from a browser or another agent
-static esp_err_t ask_post(httpd_req_t *req) {
-    EXT_RAM_BSS_ATTR static char body[1024];     // the HTTP server's task only
-    if (!web_small_body(req, body, sizeof body)) {
-        return web_reply(req, "400 Bad Request", "text/plain", "a JSON body of up to 1 KB\n");
-    }
-    jarena_t a = {0};
-    const jv_t *in = json_parse(&a, body, strlen(body));
-    const char *answers[QUESTION_ANSWERS];
-    int n = 0;
-    const jv_t *list = in ? jget(in, "answers") : NULL;
-    bool ok = in != NULL && (list == NULL || list->t == J_ARR);
-    for (const jv_t *k = list ? list->kid : NULL; ok && k != NULL; k = k->next) {
-        ok = k->t == J_STR && n < QUESTION_ANSWERS;
-        if (ok) answers[n++] = k->s;
-    }
-    char err[160] = "the body is not {\"question\":\"...\",\"answers\":[up to 4 strings],\"default\":\"one of them\","
-                    "\"seconds\":N}";
-    const uint32_t id = ok ? questions_ask(jstr(jget(in, "question"), NULL), answers, n, jstr(jget(in, "default"), NULL),
-                                           (int) jnum(jget(in, "seconds"), 0), err, sizeof err) : 0;
-    jarena_free(&a);
-    if (id == 0) {
-        strlcat(err, "\n", sizeof err);
-        return web_reply(req, "400 Bad Request", "text/plain", err);
-    }
-    char out[32];
-    snprintf(out, sizeof out, "{\"id\":%lu}\n", (unsigned long) id);
-    return web_reply(req, "200 OK", "application/json", out);
-}
-
-
-static esp_err_t questions_get(httpd_req_t *req) {
-    EXT_RAM_BSS_ATTR static char out[3072];      // the HTTP server's task only
-    questions_json(out, sizeof out);
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return web_reply(req, "200 OK", "application/json", out);
-}
-
-
-static esp_err_t answer_post(httpd_req_t *req) {
-    char id[12], via[12] = "";
-    EXT_RAM_BSS_ATTR static char body[QUESTION_TEXT];
-    if (!web_query(req, "id", id, sizeof id) || !web_small_body(req, body, sizeof body)) {
-        return web_reply(req, "400 Bad Request", "text/plain", "answer?id=N, the answer in the body (1 to 199 bytes)\n");
-    }
-    web_query(req, "via", via, sizeof via);
-    char err[128];
-    if (!questions_answer((uint32_t) strtoul(id, NULL, 10), body,
-                          !strcmp(via, "browser") ? "in a browser" : "over the network", err, sizeof err)) {
-        strlcat(err, "\n", sizeof err);
-        return web_reply(req, "409 Conflict", "text/plain", err);
-    }
-    return web_reply(req, "200 OK", "text/plain", "ok\n");
 }
 
 
@@ -409,11 +295,6 @@ static esp_err_t touch_post(httpd_req_t *req) {
     return web_reply(req, "200 OK", "text/plain", "ok\n");
 }
 
-
-// Her agent harness: the chat page, her messages, the chat as it happens, the files of her storage
-
-#define CHAT_MAX 2048
-#define FILE_PUT_MAX (2 * 1024 * 1024)   // her longest transcript, with room
 
 typedef struct {
     char show[10], page[24];
@@ -523,187 +404,6 @@ static esp_err_t settings_post(httpd_req_t *req) {
 }
 
 
-extern const char chat_page_start[] asm("_binary_chat_page_html_start");
-extern const char chat_page_end[] asm("_binary_chat_page_html_end");
-
-static esp_err_t chat_page_get(httpd_req_t *req) {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, chat_page_start, chat_page_end - chat_page_start);
-}
-
-
-static esp_err_t chat_post(httpd_req_t *req) {
-    char *text = web_message_body(req, CHAT_MAX, "a message of 1 to 2048 bytes\n");
-    if (text == NULL) {
-        return ESP_OK;
-    }
-    const bool queued = her_send(text);
-    free(text);
-    return queued ? web_reply(req, "200 OK", "text/plain", "ok\n")
-                  : web_reply(req, "503 Service Unavailable", "text/plain", "She has too many messages waiting\n");
-}
-
-
-static esp_err_t chat_log_get(httpd_req_t *req) {
-    char from_s[16];
-    const size_t from = web_query(req, "from", from_s, sizeof(from_s)) ? strtoul(from_s, NULL, 10) : 0;
-    char *buf = malloc(WEB_CHUNK);
-    if (buf == NULL) {
-        return httpd_resp_send_500(req);
-    }
-    size_t next;
-    const size_t n = her_chat_read(from, buf, WEB_CHUNK, &next);
-    char next_s[16];
-    snprintf(next_s, sizeof(next_s), "%u", (unsigned) next);
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    httpd_resp_set_hdr(req, "X-Chat-Next", next_s);
-    httpd_resp_set_hdr(req, "X-Busy", her_busy() ? "1" : "0");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    const esp_err_t ret = httpd_resp_send(req, buf, n);
-    free(buf);
-    return ret;
-}
-
-
-// A path under her storage: letters, digits, '-', '_', '.', '/'; no "..", not absolute
-static bool her_path(httpd_req_t *req, char *full, size_t size) {
-    char rel[96];
-    if (!web_query(req, "path", rel, sizeof(rel)) || !rel[0] || rel[0] == '/' || strstr(rel, "..")) {
-        return false;
-    }
-    for (const char *c = rel; *c; c++) {
-        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr("-_./", *c))) {
-            return false;
-        }
-    }
-    snprintf(full, size, HER_ROOT "/%s", rel);
-    return true;
-}
-
-
-// Every file of her storage, as JSON: [{"path":"settings.json","size":512},...], folders walked to a depth of 4
-static size_t list_files(char *dir, size_t dir_len, char *out, size_t at, size_t size, int depth) {
-    DIR *d = opendir(dir);
-    if (d == NULL) {
-        return at;
-    }
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL && at < size - 160) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || dir_len + 2 + strlen(e->d_name) >= 160) {
-            continue;
-        }
-        snprintf(dir + dir_len, 160 - dir_len, "/%s", e->d_name);
-        struct stat st;
-        if (stat(dir, &st) == 0) {
-            if (S_ISDIR(st.st_mode)) {
-                if (depth < 4) {
-                    at = list_files(dir, strlen(dir), out, at, size, depth + 1);
-                }
-            } else {
-                at += snprintf(out + at, size - at, "%s{\"path\":\"%s\",\"size\":%ld}", at > 1 ? "," : "",
-                               dir + sizeof(HER_ROOT), (long) st.st_size);
-            }
-        }
-        dir[dir_len] = '\0';
-    }
-    closedir(d);
-    return at;
-}
-
-static esp_err_t files_get(httpd_req_t *req) {
-    const size_t size = 32 * 1024;
-    char *out = malloc(size);
-    char dir[160] = HER_ROOT;
-    if (out == NULL) {
-        return httpd_resp_send_500(req);
-    }
-    out[0] = '[';
-    size_t at = list_files(dir, strlen(dir), out, 1, size, 0);
-    snprintf(out + at, size - at, "]");
-    const esp_err_t ret = web_reply_json(req, out);
-    free(out);
-    return ret;
-}
-
-
-static esp_err_t file_get(httpd_req_t *req) {
-    char path[128];
-    if (!her_path(req, path, sizeof(path))) {
-        return web_reply(req, "400 Bad Request", "text/plain", "path=a file under her storage, e.g. settings.json\n");
-    }
-    FILE *f = fopen(path, "rb");
-    if (f == NULL) {
-        return web_reply(req, "404 Not Found", "text/plain", "no such file\n");
-    }
-    char *buf = malloc(WEB_CHUNK);
-    if (buf == NULL) {
-        fclose(f);
-        return httpd_resp_send_500(req);
-    }
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    esp_err_t ret = ESP_OK;
-    size_t n;
-    while (ret == ESP_OK && (n = fread(buf, 1, WEB_CHUNK, f)) > 0) {
-        ret = httpd_resp_send_chunk(req, buf, n);
-    }
-    fclose(f);
-    free(buf);
-    return ret == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : ret;
-}
-
-
-static esp_err_t file_sink(void *ctx, const void *data, size_t len) {
-    return fwrite(data, 1, len, (FILE *) ctx) == len ? ESP_OK : ESP_FAIL;
-}
-
-
-static esp_err_t file_delete(httpd_req_t *req) {
-    char path[128];
-    if (!her_path(req, path, sizeof(path))) {
-        return web_reply(req, "400 Bad Request", "text/plain", "path=a file under her storage\n");
-    }
-    plat_writing(true);     // a restart waits for it (ADR-010)
-    const bool ok = unlink(path) == 0;
-    plat_writing(false);
-    if (!ok) {
-        return web_reply(req, "404 Not Found", "text/plain", "no such file\n");
-    }
-    ESP_LOGI(TAG, "File deleted: %s", path);
-    return web_reply(req, "200 OK", "text/plain", "ok\n");
-}
-
-
-static esp_err_t file_put(httpd_req_t *req) {
-    char path[128], tmp[136];
-    if (!her_path(req, path, sizeof(path)) || req->content_len > FILE_PUT_MAX) {
-        return web_reply(req, "400 Bad Request", "text/plain", "path=a file under her storage, up to 2 MB\n");
-    }
-    for (char *slash = strchr(path + sizeof(HER_ROOT), '/'); slash != NULL; slash = strchr(slash + 1, '/')) {
-        *slash = '\0';     // its folders, made as needed
-        mkdir(path, 0777);
-        *slash = '/';
-    }
-    snprintf(tmp, sizeof(tmp), "%s.new", path);
-    FILE *f = fopen(tmp, "wb");
-    if (f == NULL) {
-        return web_reply(req, "500 Internal Server Error", "text/plain", "can't write there (is her storage mounted?)\n");
-    }
-    esp_err_t ret = web_receive(req, file_sink, f);
-    fclose(f);
-    if (ret == ESP_OK) {
-        plat_writing(true);     // a restart waits for it (ADR-010); LittleFS replaces the file in one step
-        ret = plat_rename(tmp, path) ? ESP_OK : ESP_FAIL;
-        plat_writing(false);
-    }
-    if (ret != ESP_OK) {
-        remove(tmp);
-        return web_reply(req, "500 Internal Server Error", "text/plain", "the upload failed\n");
-    }
-    ESP_LOGI(TAG, "File written: %s (%u bytes)", path, (unsigned) req->content_len);
-    return web_reply(req, "200 OK", "text/plain", "ok\n");
-}
-
-
 // A face's first bytes (its mark and its count of images) are written last, once all of it has come: an upload cut
 // short leaves no face ("No face ... upload one"), not the start of one with blank layers after it
 #define FACE_HEAD 16
@@ -780,17 +480,11 @@ static void busy(bool on) {
 esp_err_t remote_http_start(void) {
     static const httpd_uri_t URIS[] = {
         {.uri = "/stats", .method = HTTP_GET, .handler = stats_get},
-        {.uri = "/rtt", .method = HTTP_GET, .handler = rtt_get},
         {.uri = "/standby", .method = HTTP_GET, .handler = standby_get},
         {.uri = "/standby", .method = HTTP_POST, .handler = standby_post},
         {.uri = "/pm", .method = HTTP_GET, .handler = pm_get},
         {.uri = "/wear", .method = HTTP_POST, .handler = wear_post},
         {.uri = "/speed", .method = HTTP_POST, .handler = speed_post},
-        {.uri = "/ask", .method = HTTP_POST, .handler = ask_post},
-        {.uri = "/questions", .method = HTTP_GET, .handler = questions_get},
-        {.uri = "/answer", .method = HTTP_POST, .handler = answer_post},
-        {.uri = "/her", .method = HTTP_GET, .handler = her_get},
-        {.uri = "/her", .method = HTTP_POST, .handler = her_post},
         {.uri = "/say", .method = HTTP_POST, .handler = say_post},
         {.uri = "/demo", .method = HTTP_POST, .handler = demo_post},
         {.uri = "/rotate", .method = HTTP_POST, .handler = rotate_post},
@@ -804,20 +498,14 @@ esp_err_t remote_http_start(void) {
         {.uri = "/settings", .method = HTTP_GET, .handler = settings_page_get},
         {.uri = "/settings/list", .method = HTTP_GET, .handler = settings_list_get},
         {.uri = "/settings", .method = HTTP_POST, .handler = settings_post},
-        {.uri = "/chat", .method = HTTP_GET, .handler = chat_page_get},
-        {.uri = "/chat", .method = HTTP_POST, .handler = chat_post},
-        {.uri = "/chat/log", .method = HTTP_GET, .handler = chat_log_get},
-        {.uri = "/file", .method = HTTP_GET, .handler = file_get},
-        {.uri = "/files", .method = HTTP_GET, .handler = files_get},
-        {.uri = "/file", .method = HTTP_PUT, .handler = file_put},
-        {.uri = "/file", .method = HTTP_DELETE, .handler = file_delete},
     };
     static const web_device_t DEVICE = {
         .name = "face", .help = HELP, .uris = URIS, .uri_count = sizeof URIS / sizeof URIS[0], .status = status_own,
         .busy = busy, .seen = standby_show, .finger_made = display_probe_indev, .finger_moved = display_probe_touched,
     };
     ESP_RETURN_ON_ERROR(web_start(&DEVICE), TAG, "start");
-    ESP_RETURN_ON_ERROR(her_web_start(), TAG, "her requests");
+    ESP_RETURN_ON_ERROR(her_web_start(), TAG, "requests about her");
+    ESP_RETURN_ON_ERROR(talk_web_start(), TAG, "requests to talk to her");
     speed_hold(SPEED_WEB, false);    // speed_start held it until the server says itself when it is busy
     return ESP_OK;
 }

@@ -23,6 +23,7 @@
 #include "speed.h"
 #include "standby.h"
 #include "her.h"
+#include "her_unit.h"
 #include "power_menu.h"
 #include "question_card.h"
 #include "questions.h"
@@ -141,7 +142,7 @@ void app_main(void) {
     ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());   // first: the Wi-Fi set-up serves its pages on it
     ESP_ERROR_CHECK_WITHOUT_ABORT(wifi_init());   // or its set-up, by the QR code (ADR-009)
     questions_start();   // hers and another agent's, on the screen as a card (ADR-010)
-    her_start();   // her agent harness (ADR-003)
+    her_unit_start();   // her agent harness (ADR-003)
     if (wifi_setting_up()) {
         screen_run(offer_setup, NULL, 0);
     }

@@ -28,9 +28,10 @@ set(ALL_DEPS
     mdns
     network_provisioning
     joltwallet__littlefs
-    harness
     events
     face
+    harness
+    her
     net
     screen
     unit_base
@@ -42,8 +43,7 @@ idf_component_register(
     SRCS ${SRC_FILES}
     INCLUDE_DIRS ${MAIN_INCLUDE_DIRS}
     REQUIRES ${ALL_DEPS}
-    EMBED_TXTFILES tools/chat_page.html tools/settings_page.html
-                   ../../../harness/characters/claude_chan.md ../../../harness/characters/deepseek_chan.md
+    EMBED_TXTFILES tools/settings_page.html
     # The skins' button trims (ADR-009, from the Open Weapon Mount Computer: skins/README.md)
     EMBED_FILES skins/claude_action.bin skins/claude_confirm.bin skins/claude_pressed.bin skins/deepseek_action.bin
                 skins/deepseek_confirm.bin skins/deepseek_neutral.bin skins/deepseek_pressed.bin)

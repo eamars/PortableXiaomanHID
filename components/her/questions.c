@@ -4,7 +4,7 @@
 #include <string.h>
 #include <strings.h>
 
-#include "app_cfg.h"
+#include "shared_cfg.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "events.h"

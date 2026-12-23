@@ -19,10 +19,12 @@ It is an application the planning station's loader starts from the SD card, besi
 - The camera, the speaker, the microphone and other ways in come later: the application first.
 - With the keyboard present, the on-screen keyboard is not shown.
 - DeepSeek-chan first. The local Qwen image service may make what pictures are needed, such as the background.
+- The scene behind her fits her: a maid at home or in a server room; no great effort there. Later perhaps a change of settings, as a real galgame has.
+- The keyboard's two lights show her model's status and other information, by a colour code, as the planning station uses them.
 
 ## The screens
 
-Drawn at the Tab5's own 1280 × 720 from her real layers, by [mockup/make_mockup.py](mockup/make_mockup.py). The firmware matches them. The sunset is a placeholder (step 7); the name on the box is the one of whoever answers.
+Drawn at the Tab5's own 1280 × 720 from her real layers, by [mockup/make_mockup.py](mockup/make_mockup.py). The firmware matches them. The sunset is a placeholder (each girl has her own scene); the name on the box is the one of whoever answers.
 
 | | |
 |---|---|
@@ -43,6 +45,26 @@ How they behave:
 - **The on-screen keyboard is only for a Tab5 without its keyboard.** While the keyboard answers, a tap on the input line shows nothing. With none, the tap opens it; a keyboard plugged in while it is open closes it, keeping what was typed.
 - **A touch on her** is a touch she feels, told to her agent in words, as on the unit (ADR-008). A touch on the box, the line or a choice is not.
 - **The gear** opens her settings: the same table as the unit's (`settings.c`), and Applications, which goes to the loader.
+
+## The keyboard's lights
+
+Under the bottom row are two small lights of any colour. They are for when you do not look at the screen: is she done, does she need me, is something wrong. **The left one is hers, the right one the Tab5's.** Of the states that hold at once, the uppermost in the table shows.
+
+![The lights' colours](mockup/lights.gif)
+
+| Left: her | | Right: the Tab5 | |
+|---|---|---|---|
+| **Red** | Trouble: her engine did not answer. Until it next does | **Red, blinking fast** | The battery at 5 % or less |
+| **Yellow, blinking** | She asks you something, and waits | **Red, blinking** | The battery at 15 % or less |
+| **White** | Talking: her words are coming | **Cyan, blinking slowly** | No Wi-Fi: connecting, or to be set up |
+| **Violet, breathing** | Thinking: she has your message | **Orange** | The line takes Chinese (pinyin) |
+| **The girl's own colour** | Ready. DeepSeek-chan blue, Claude-chan orange | **Green** | Charging |
+| Dark | The screen is dark, or her agent is off | Dark | Nothing to say |
+
+- **What blinks asks for you;** what is steady only tells.
+- **The same as on the station,** whose keyboard this also is: red for the battery, green for charging, cyan for Wi-Fi, the skin's colour at rest. One difference: with Wi-Fi connected the light is dark here, not cyan, so it is free for Chinese.
+- With the screen dark, only the battery and charging show: nothing else lights a room at night.
+- The remote control's `/status` says what each light shows and why.
 
 ## What we know (2026-12-23, measured or checked in the code)
 
@@ -143,9 +165,9 @@ One at a time; each ends on the real device.
 2. **Room for two devices.** (Done.) The unit's project moves to `devices/face`, the shared parts to `components/`. Nothing about her changes: the unit is updated over Wi-Fi, and `check_board.py` and `bench_board.py` agree with before.
 3. **The Tab5 starts.** (Done.) From the loader: its screen, touch, keyboard, card and Wi-Fi, and the web interface answering `xh.py`. Loading the station and coming back both work.
 4. **She is on it.** Her pack from the card, the scene behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
-5. **You talk to her.** The box, the input line in English, the history, her agent with her memory on the card. **From here it is usable, and the owner tries it.**
-6. **Chinese,** on both keyboards.
-7. **The rest of the screens:** choices, settings and Applications, the on-screen keyboard, her body, standby; and backgrounds made with the local Qwen, three or four, of which the owner picks.
+5. **You talk to her.** The box, the input line in English, the history, her agent with her memory on the card, the keyboard's lights. **From here it is usable, and the owner tries it.**
+6. **Chinese,** on both keyboards, and its light.
+7. **The rest of the screens:** choices, settings and Applications, the on-screen keyboard, her body, standby.
 
 ## How the device shows it works
 
@@ -164,6 +186,7 @@ These come next, each as its own ADR, and are in the index's Parked table so the
 - **Her voice and her hearing:** the Tab5's speaker and microphones.
 - **Her sight:** the camera. The station's record says M5Stack's demo reports the camera failing at start with ESP-IDF 6 on chips below revision 3.0, so its first step is to try it on the owner's Tab5.
 - **A link between the unit and the Tab5,** or one memory for both.
+- **A change of settings,** as a real galgame has: she is in another place as the talk goes on. Each scene is its own file on the card, so nothing here stands in its way.
 
 ## Decided by the owner (2026-12-24)
 

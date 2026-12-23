@@ -13,7 +13,7 @@
 
 typedef struct {
     const char *name;               // the device, as its folder in devices/: "face", "tab5" (xh.py takes its build)
-    const char *help;               // GET /: every request it answers, in words
+    const char *help;               // GET /: the requests it answers, in words
     const httpd_uri_t *uris;        // its own requests
     size_t uri_count;
     // Its own part of GET /status: members of the JSON object, none first or last with a comma ("\"her\":{...}")
@@ -27,8 +27,8 @@ typedef struct {
 
 // Serve them. `device` is kept, not copied
 esp_err_t web_start(const web_device_t *device);
-// More requests, from a part two devices share, after web_start. `uris` is kept, not copied
-esp_err_t web_add(const httpd_uri_t *uris, size_t n);
+// More requests, from a part two devices share, after web_start, and what GET / says of them. Both are kept, not copied
+esp_err_t web_add(const httpd_uri_t *uris, size_t n, const char *help);
 // Something came that a person should see (the device's `seen`)
 void web_seen(const char *why);
 bool web_running(void);

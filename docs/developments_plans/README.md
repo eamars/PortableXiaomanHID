@@ -39,4 +39,5 @@ Ideas set aside, each with what brings it back. Pick one up as an ADR.
 | Her glides (gaze, irises, brows) ease by a share a tick, not by the time passed: when a tick is late they are slower on the unit than `animate.py` draws them | The review of 2026-12-14 | Her glides look slower on the unit than in a recording |
 | A whole strip as one transfer to the panel (`LCD_QSPI_MAX_TRANSFER_SIZE` 16384, not 4091): the write measured 156 ns a pixel against 164. Not kept: what the panel itself shows was not looked at | The review of 2026-12-14 | Someone can watch the panel while it is tried; the same on the Open Weapon Mount Computer |
 | Her voice and her hearing on the Tab5: its speaker and microphones | ADR-015 | ADR-015 is built |
+| A change of settings on the Tab5, as a real galgame has: she is in another place as the talk goes on | ADR-015 (the owner) | ADR-015 is built |
 | Her sight on the Tab5: its camera (M5Stack's demo reports it failing at start with ESP-IDF 6 on chips below revision 3.0: try that first) | ADR-015 | ADR-015 is built |

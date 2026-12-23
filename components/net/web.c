@@ -134,8 +134,17 @@ esp_err_t web_lines_get(httpd_req_t *req, web_lines_t read, size_t size, const c
     return ret;
 }
 
+#define PARTS_MAX 4
+static const char *part_help[PARTS_MAX];    // what each part added says of its own requests
+static size_t part_count;
+
 static esp_err_t help_get(httpd_req_t *req) {
-    return web_reply(req, "200 OK", "text/plain", device->help);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    esp_err_t ret = httpd_resp_sendstr_chunk(req, device->help);
+    for (size_t i = 0; i < part_count && ret == ESP_OK; i++) {
+        ret = httpd_resp_sendstr_chunk(req, part_help[i]);
+    }
+    return ret == ESP_OK ? httpd_resp_sendstr_chunk(req, NULL) : ret;
 }
 
 
@@ -514,7 +523,7 @@ void web_seen(const char *why) {
 }
 
 
-esp_err_t web_add(const httpd_uri_t *uris, size_t n) {
+static esp_err_t serve(const httpd_uri_t *uris, size_t n) {
     for (size_t i = 0; i < n; i++) {
         httpd_uri_t u = uris[i];
         u.user_ctx = (void *) u.handler;
@@ -522,6 +531,13 @@ esp_err_t web_add(const httpd_uri_t *uris, size_t n) {
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &u), TAG, "%s", uris[i].uri);
     }
     return ESP_OK;
+}
+
+
+esp_err_t web_add(const httpd_uri_t *uris, size_t n, const char *help) {
+    ESP_RETURN_ON_FALSE(part_count < PARTS_MAX, ESP_ERR_NO_MEM, TAG, "too many parts");
+    part_help[part_count++] = help;
+    return serve(uris, n);
 }
 
 
@@ -547,8 +563,8 @@ esp_err_t web_start(const web_device_t *d) {
         {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
         {.uri = "/press", .method = HTTP_POST, .handler = press_post},
     };
-    ESP_RETURN_ON_ERROR(web_add(URIS, sizeof URIS / sizeof URIS[0]), TAG, "requests");
-    ESP_RETURN_ON_ERROR(web_add(d->uris, d->uri_count), TAG, "the device's requests");
+    ESP_RETURN_ON_ERROR(serve(URIS, sizeof URIS / sizeof URIS[0]), TAG, "requests");
+    ESP_RETURN_ON_ERROR(serve(d->uris, d->uri_count), TAG, "the device's requests");
     ESP_LOGI(TAG, "Remote control on port %d", REMOTE_HTTP_PORT);
     return ESP_OK;
 }

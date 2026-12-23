@@ -114,6 +114,19 @@ static esp_err_t clock_post(httpd_req_t *req) {
 }
 
 
+static const char HELP[] =
+    "GET  /events?from=N             what happened to her from position N, in words, a line each \"HH:MM:SS what\"\n"
+    "                                (header X-Events-Next: where the next read starts): touches, knocks, pickups...\n"
+    "GET  /wardrobe                  her wardrobe (ADR-013): what she wears, and each outfit, accessory and makeup\n"
+    "GET  /faces                     what her face can show: lines \"face<TAB>name<TAB>what it shows\", then\n"
+    "                                \"look<TAB>name\" (from her face pack)\n"
+    "POST /express?name=smile        one of her faces (GET /faces)\n"
+    "POST /look?dir=left&ms=2000     left right up down centre\n"
+    "POST /clock?run=0               stop her clock (run=1 runs it); step=50 moves it 50 ms on, to record frames;\n"
+    "                                run=0&seed=N also puts her at rest with fixed random choices (tools/face_bake/animate.py)\n"
+    "POST /nudge?x=150               push her bangs across (px/s), to see them swing\n";
+
+
 esp_err_t her_web_start(void) {
     static const httpd_uri_t URIS[] = {
         {.uri = "/events", .method = HTTP_GET, .handler = events_get},
@@ -124,5 +137,5 @@ esp_err_t her_web_start(void) {
         {.uri = "/nudge", .method = HTTP_POST, .handler = nudge_post},
         {.uri = "/clock", .method = HTTP_POST, .handler = clock_post},
     };
-    return web_add(URIS, sizeof URIS / sizeof URIS[0]);
+    return web_add(URIS, sizeof URIS / sizeof URIS[0], HELP);
 }

@@ -5,15 +5,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Her round trip (ADR-012): from what happened to her to her first response on the screen, timed on the unit. One
+// Her round trip (ADR-012): from what happened to her to her first response on the screen, timed on the device. One
 // record per turn of hers: when the event was, when her turn began, her engine's first token, and for each thing she
 // shows (the thinking face, her own face, her words) when it was asked for and the first frame drawn after it was
 // applied. Read over the network (GET /rtt)
 
 typedef enum { RTT_THINK, RTT_FACE, RTT_WORDS, RTT_SHOWS } rtt_show_t;
 
-// Her turn begins: what started it ("event" or "chat"), its words, and when it happened (esp_timer µs)
-void rtt_begin(const char *cause, const char *what, int64_t at_us);
+// Her turn begins: what started it ("event" or "chat"), its words, when it happened (esp_timer µs), and whether the
+// screen was dark
+void rtt_begin(const char *cause, const char *what, int64_t at_us, bool dark);
 // Her engine's first token (thinking or words), the first time only
 void rtt_token(void);
 // She asks the screen for one of her shows, the first time in this turn only; `name` for her face

@@ -4,14 +4,32 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-// Her agent harness on the unit (ADR-003): her storage on the `harness` partition at /h, and a task that runs her
-// turns against the engine in /h/settings.json, one message at a time, and compacts after a quiet time. Her face
-// shows what she does; the chat is kept as text for the remote control's chat page.
+#include "esp_err.h"
 
-#define HER_ROOT "/h"
+// Her agent harness on a device (ADR-003): her storage, and a task that runs her turns against the engine in its
+// settings.json, one message at a time, and compacts after a quiet time. Her face shows what she does; the chat is kept
+// as text, for the chat page in a browser and for a screen that shows it.
 
-// Mounts her storage and starts her task (after Wi-Fi). Without settings she says so in the chat
-void her_start(void);
+// What the device supplies
+typedef struct {
+    const char *storage;            // her storage's folder, once it is mounted
+    esp_err_t (*mount)(void);
+    size_t (*room)(void);           // the bytes it can hold; NULL: more than she is allowed (her settings' store_cap)
+    // Her words, whole, at the end of a turn; from_chat: what she answers was typed in the chat page
+    void (*say)(const char *words, bool from_chat);
+    // What she can feel of her body and her power now, in words
+    void (*sensors)(char *out, size_t size);
+    // Put on an item of her wardrobe ("none": take that kind off), by her own choice. False, with why in err
+    bool (*dress)(const char *kind, const char *item, char *err, size_t err_size);
+    // The rest may be NULL
+    void (*working)(bool on);       // she is opening, or in a turn (true from the start until she is open)
+    bool (*dark)(void);             // the screen shows nothing now
+} her_device_t;
+
+// Mounts her storage and starts her task (after Wi-Fi). Without settings she says so in the chat. `device` is kept
+void her_start(const her_device_t *device);
+// Her storage's folder
+const char *her_storage(void);
 
 // A message for her, or a harness command: /compact, /status, /reload. False if her inbox is full
 bool her_send(const char *text);
@@ -32,14 +50,14 @@ bool her_busy(void);
 // what happens from then on
 void her_set_on(bool on);
 bool her_on(void);
-// One of her settings in /h/settings.json ("host", "port", "model", "character", "tz", ...) as text; "" if unset
+// One of her settings in her settings.json ("host", "port", "model", "character", "tz", ...) as text; "" if unset
 void her_setting(const char *key, char *out, size_t size);
 // Change one (a number for "port"), keeping the rest of the file, and reload her. False, with why in err, if not
 bool her_set_setting(const char *key, const char *value, char *err, size_t err_size);
 // Her engine as one URL ("https://api.anthropic.com/v1/messages"), from and into her settings' host, port, path and
 // tls (ADR-011); "" if none
 void her_engine_url(char *out, size_t size);
-// The unit's time zone, POSIX form, kept in NVS: set at start (before anything reads the clock), read, changed
+// The device's time zone, POSIX form, kept in NVS: set at start (before anything reads the clock), read, changed
 void her_zone_start(void);
 void her_zone(char *out, size_t size);
 bool her_set_zone(const char *posix, char *err, size_t err_size);
