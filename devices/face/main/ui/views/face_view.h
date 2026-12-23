@@ -27,8 +27,6 @@ void face_view_brightness(uint8_t pct);
 // How the screen is turned now: 0, 90, 180 or 270
 int face_view_rotation(void);
 
-// Milliseconds since a finger last touched the screen (UINT32_MAX if never)
-uint32_t face_view_touch_ago_ms(void);
 
 // Say a text (UTF-8) in the speech bubble, typed out while her mouth talks
 void face_view_say(const char *text);

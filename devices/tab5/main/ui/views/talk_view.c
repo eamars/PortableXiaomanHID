@@ -22,6 +22,7 @@
 #include "questions.h"
 #include "screen.h"
 #include "settings_view.h"
+#include "standby.h"
 #include "words.h"
 
 // Places and sizes as in the mockup (docs/developments_plans/ADR-015-tab5/mockup)
@@ -507,6 +508,9 @@ static void take_keys(lv_timer_t *t) {
     uint32_t key;
     const uint32_t start = lv_tick_get();               // however many there are, the screen is drawn between them
     while (lv_tick_elaps(start) < KEYS_AT_ONCE_MS && !chinese_busy() && keyboard_next(&key)) {
+        if (standby_waking_key(key & KEY_HELD)) {
+            continue;
+        }
         key &= ~KEY_HELD;
         chinese_typed();
         if (settings_view_shown()) {

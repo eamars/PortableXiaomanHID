@@ -35,6 +35,7 @@ set(ALL_DEPS
     net
     screen
     settings
+    standby
     unit_base
     bno08x
     XPowersLib

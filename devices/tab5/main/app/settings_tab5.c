@@ -9,6 +9,7 @@
 #include "loader.h"
 #include "panel.h"
 #include "settings.h"
+#include "standby.h"
 
 static const char *const BRIGHTS[] = {"10 %", "20 %", "30 %", "40 %", "50 %", "60 %", "70 %", "80 %", "90 %", "100 %"};
 
@@ -25,6 +26,7 @@ static bool bright_set(const char *value, char *err, size_t err_size) {
         snprintf(err, err_size, "could not keep it");
         return false;
     }
+    standby_show("its brightness was changed");
     return true;
 }
 
@@ -41,17 +43,21 @@ static bool applications_set(const char *value, char *err, size_t err_size) {
 static bool reset_set(const char *value, char *err, size_t err_size) {
     (void) value, (void) err, (void) err_size;
     her_set_on(true);
+    standby_set_off_s(300);
     return panel_set_brightness(PANEL_BRIGHTNESS);
 }
 
 static const setting_t OWN[] = {
     {"screen.bright", "Screen", "Brightness", "How bright the screen is", SETTING_CHOICE, false, bright_choices, bright_get,
      bright_set, NULL},
+    {"screen.off", "Screen", "Screen off after", "With nobody typing or touching it this long, the screen dims, then goes dark; "
+     "she still hears messages, and a key or a touch lights it", SETTING_CHOICE, false, standby_off_choices, standby_off_get,
+     standby_off_set, NULL},
     {"tab5.applications", "Tab5", "Applications", "The Tab5's list of applications: the station, or her again", SETTING_ACTION,
      true, NULL, leads_on, applications_set, "Open the list of applications? She is away until you start her again there."},
     {"tab5.version", "Tab5", "Version", "The firmware running", SETTING_STATUS, false, NULL, settings_version, NULL, NULL},
     {"tab5.restart", "Tab5", "Restart", "Starts her again", SETTING_ACTION, true, NULL, NULL, settings_restart, NULL},
-    {"tab5.reset", "Tab5", "Reset settings", "Her agent on, the screen at 80 %; her engine and character stay",
+    {"tab5.reset", "Tab5", "Reset settings", "Her agent on, the screen at 80 % and off after 5 minutes; her engine and character stay",
      SETTING_ACTION, true, NULL, NULL, reset_set, NULL},
 };
 

@@ -20,6 +20,8 @@
 #include "display_flush.h"
 #include "face_pack.h"
 #include "face_view.h"
+#include "bsp.h"
+#include "planes.h"
 #include "speed.h"
 #include "standby.h"
 #include "her.h"
@@ -65,6 +67,36 @@ static void toggle_menu(void *arg) {
 static void power_button_held(void) {
     screen_run(toggle_menu, NULL, 0);
 }
+
+
+// ---- Standby (ADR-012) ----
+
+static int brightness(void) {
+    return display_brightness();
+}
+
+static void light(int percent) {
+    set_display_brightness(&io_handle, (uint8_t) percent);
+}
+
+static void dark(bool on) {
+    if (on) {
+        display_dark(true);
+        speed_hold(SPEED_SCREEN, false);
+    } else {
+        speed_hold(SPEED_SCREEN, true);
+        display_dark(false);
+    }
+}
+
+static const char *holds(void) {
+    return face_view_showing() ? "her words are on the screen"
+           : planes_cover_all() ? "the menu or her settings are open" : NULL;
+}
+
+static const standby_device_t SCREEN = {
+    .brightness = brightness, .light = light, .fade_ms = DISPLAY_FADE_MS, .dimmed = 30, .dark = dark, .holds = holds,
+};
 
 
 static void build_views(void *arg) {
@@ -136,7 +168,7 @@ void app_main(void) {
     }
     power_on_long_press(power_button_held);
     power_before_off(her_storage_stop);
-    standby_start();   // the screen's state: dark face down, and when nobody is with her (ADR-012)
+    standby_start(&SCREEN);   // the screen's state: dark face down, and when nobody is with her (ADR-012)
     body_start();   // the IMU: her hair follows motion, she feels knocks, sleeps face down (ADR-004)
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(remote_http_start());   // first: the Wi-Fi set-up serves its pages on it

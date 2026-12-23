@@ -56,9 +56,6 @@ static const char HELP[] =
     "                                it answered a finger: touch_wait, answer, stretch; flash erased and written)\n"
     "GET  /tasks?ms=2000             every task over a window: its share of both cores, priority, core, stack left\n"
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
-    "GET  /standby?from=N            the screen's changes of state, a JSON line each: when (ms since start), to which\n"
-    "                                state, why, and for lighting the ms to the panel lit and to its first frame\n"
-    "POST /standby?face_down=1       as if she were laid face down (1) or lifted (0): her body's part, to test\n"
     "GET  /pm                        ESP-IDF's power management: its locks, who holds them, the time at each speed\n"
     "POST /speed?slow=0              the processor kept at full speed (1: allowed to slow when nothing needs it, the\n"
     "                                default; until the next restart)\n"
@@ -104,24 +101,6 @@ static esp_err_t stats_get(httpd_req_t *req) {
              (unsigned long) f.erase.time, (unsigned long) f.write.count, (unsigned long) f.write.bytes,
              (unsigned long) f.write.time);
     return web_reply_json(req, buf);
-}
-
-
-// The screen's changes of state, a record a line (ADR-012, standby.h)
-static esp_err_t standby_get(httpd_req_t *req) {
-    return web_lines_get(req, standby_read, 24 * 1024, "application/x-ndjson; charset=utf-8", "X-Standby-Next");
-}
-
-
-// Stands in for her body lying face down (face_down=1) or lifted (0), as /touch for a finger: to test the screen's
-// states without hands
-static esp_err_t standby_post(httpd_req_t *req) {
-    char value[8];
-    if (!web_query(req, "face_down", value, sizeof(value))) {
-        return web_reply(req, "400 Bad Request", "text/plain", "face_down=1 or 0\n");
-    }
-    standby_face_down(value[0] == '1');
-    return web_reply(req, "200 OK", "text/plain", "ok\n");
 }
 
 
@@ -376,8 +355,6 @@ static void busy(bool on) {
 esp_err_t remote_http_start(void) {
     static const httpd_uri_t URIS[] = {
         {.uri = "/stats", .method = HTTP_GET, .handler = stats_get},
-        {.uri = "/standby", .method = HTTP_GET, .handler = standby_get},
-        {.uri = "/standby", .method = HTTP_POST, .handler = standby_post},
         {.uri = "/pm", .method = HTTP_GET, .handler = pm_get},
         {.uri = "/speed", .method = HTTP_POST, .handler = speed_post},
         {.uri = "/say", .method = HTTP_POST, .handler = say_post},
@@ -399,6 +376,7 @@ esp_err_t remote_http_start(void) {
     ESP_RETURN_ON_ERROR(her_web_start(), TAG, "requests about her");
     ESP_RETURN_ON_ERROR(talk_web_start(), TAG, "requests to talk to her");
     ESP_RETURN_ON_ERROR(settings_web_start(), TAG, "requests for the settings");
+    ESP_RETURN_ON_ERROR(standby_web_start(), TAG, "requests about the screen's state");
     speed_hold(SPEED_WEB, false);    // speed_start held it until the server says itself when it is busy
     return ESP_OK;
 }

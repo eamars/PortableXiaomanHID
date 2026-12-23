@@ -7,6 +7,7 @@
 #include "face_layers.h"
 #include "girl.h"
 #include "her_face.h"
+#include "her_touch.h"
 #include "look.h"
 #include "lvgl.h"
 #include "panel.h"
@@ -34,6 +35,7 @@ static lv_obj_t *her;
 static void tick(lv_timer_t *t) {
     (void) t;
     const uint32_t now = lv_tick_get();
+    her_touch_tick(now);
     her_face_tick(now, talk_view_tick(now));
 }
 
@@ -111,6 +113,13 @@ static lv_obj_t *image(lv_obj_t *screen, const lv_image_dsc_t *src) {
 }
 
 
+static const char *layout_now(int *w, int *h) {
+    *w = HER_W;
+    *h = HER_H;
+    return LAYOUT;
+}
+
+
 bool her_view_create(void) {
     lv_obj_t *screen = lv_screen_active();
     const lv_image_dsc_t *scene = girl_scene();
@@ -142,6 +151,8 @@ bool her_view_create(void) {
         lv_obj_clean(screen);
         return false;
     }
+    lv_obj_set_clickable(her, true);
+    her_touch_watch(her, layout_now);
     lv_obj_update_layout(her);
     her_face_show(true);
     her_face_on_shown(on_shown);

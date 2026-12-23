@@ -6,8 +6,13 @@
 // The Tab5's 720 x 1280 panel, drawn landscape by LVGL, and its touch: up, black, its light off
 esp_err_t panel_start(lv_display_t **disp);
 
-// The panel's light now, 0 to 100
+// The panel's light fades to this, 0 to 100, from wherever it is
 void panel_light(int percent);
+#define PANEL_FADE_OUT_MS 600
+#define PANEL_FADE_IN_MS 250
+
+// Nothing is drawn (true), or all of it anew. On the screen's task
+void panel_dark(bool dark);
 
 // How bright it is set to be while it is on, kept over a restart; setting it lights it so
 #define PANEL_BRIGHTNESS 80

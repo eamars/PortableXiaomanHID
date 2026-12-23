@@ -17,6 +17,7 @@
 #include "loader.h"
 #include "radio.h"
 #include "settings.h"
+#include "standby.h"
 #include "talk_web.h"
 #include "web.h"
 
@@ -24,7 +25,7 @@
 
 static const char HELP[] =
     "XiaomanHID remote control, on the Tab5\n"
-    "GET  /status                    the firmware, Wi-Fi, memory, the card, the keyboard, its lights and her state\n"
+    "GET  /status                    the firmware, Wi-Fi, memory, the card, the keyboard, its lights, the screen's state and hers\n"
     "GET  /stats                     what the display did since the previous /stats (refreshes, time, pixels), and the areas of\n"
     "                                her that go straight to the panel (her_areas)\n"
     "GET  /tasks?ms=2000             every task over a window: its share of both cores, priority, core, stack left\n"
@@ -74,12 +75,13 @@ static esp_err_t stats_get(httpd_req_t *req) {
 
 static void status_own(char *out, size_t size) {
     static const char *const CARD[] = {[CARD_NONE] = "none", [CARD_NOT_HERS] = "no xiaoman folder", [CARD_READY] = "ready"};
-    char keys[192], her[320], lights[80];
+    char keys[192], her[320], lights[80], screen[320];
     lights_status(lights, sizeof lights);
     keyboard_status(keys, sizeof keys);
+    standby_describe(screen, sizeof screen);
     const bool here = her_face_status(her, sizeof her);
-    snprintf(out, size, "\"card\":\"%s\",\"radio\":\"%s\",\"keyboard\":%s,\"lights\":%s,\"her\":{\"face\":%s,\"girl\":\"%s\"%s%s}", CARD[card_state()],
-             radio_state(), keys, lights, here ? "true" : "false", girl_name(), here ? "," : "", here ? her : "");
+    snprintf(out, size, "\"card\":\"%s\",\"radio\":\"%s\",\"keyboard\":%s,\"lights\":%s,\"screen\":%s,\"her\":{\"face\":%s,\"girl\":\"%s\"%s%s}", CARD[card_state()],
+             radio_state(), keys, lights, screen, here ? "true" : "false", girl_name(), here ? "," : "", here ? her : "");
 }
 
 
@@ -95,12 +97,14 @@ esp_err_t remote_start(void) {
     };
     static const web_device_t DEVICE = {
         .name = "tab5", .help = HELP, .uris = URIS, .uri_count = sizeof URIS / sizeof URIS[0], .status = status_own,
+        .seen = standby_show, .finger_made = display_probe_indev, .finger_moved = display_probe_touched,
     };
     const esp_err_t ret = web_start(&DEVICE);
     if (ret == ESP_OK) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(her_web_start());
         ESP_ERROR_CHECK_WITHOUT_ABORT(talk_web_start());
         ESP_ERROR_CHECK_WITHOUT_ABORT(settings_web_start());
+        ESP_ERROR_CHECK_WITHOUT_ABORT(standby_web_start());
     }
     return ret;
 }

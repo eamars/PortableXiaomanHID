@@ -12,6 +12,7 @@
 #include "look.h"
 #include "power.h"
 #include "questions.h"
+#include "standby.h"
 #include "talk_view.h"
 #include "wifi.h"
 
@@ -46,6 +47,9 @@ static light_t hers(void) {
     if (s == HER_OFF) {
         return (light_t) {"off", DARK, STEADY};
     }
+    if (standby_state() == STANDBY_DARK) {
+        return (light_t) {"the screen is dark", DARK, STEADY};
+    }
     if (s == HER_TROUBLE) {
         return (light_t) {"trouble", RED, STEADY};
     }
@@ -66,6 +70,9 @@ static light_t the_tab5s(void) {
     }
     if (known && b.draining && b.percent <= 15) {
         return (light_t) {"battery low", RED, BLINK};
+    }
+    if (standby_state() == STANDBY_DARK) {
+        return known && b.charging ? (light_t) {"charging", GREEN, STEADY} : (light_t) {"nothing to say", DARK, STEADY};
     }
     if (!wifi_connected()) {
         return (light_t) {"no Wi-Fi", CYAN, BLINK_SLOW};

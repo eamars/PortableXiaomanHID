@@ -2,7 +2,10 @@
 
 #include "panel.h"
 
+#include <math.h>
+
 #include "bsp/esp-bsp.h"
+#include "driver/ledc.h"
 #include "driver/ppa.h"
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_log.h"
@@ -188,8 +191,78 @@ esp_err_t panel_start(lv_display_t **disp) {
     return ESP_OK;
 }
 
+/* The light behind the panel: its PWM as the BSP sets it up, 10 bits. Faded in steps from the esp_timer task, which runs
+ * before the drawing, so it is even however busy that is; not by the LEDC's own fade, which the station found to go wrong on
+ * this chip. Going dark, most of it first, then gently to black; lighting, a straight line, so that the screen is read soon */
+#define LIGHT_MODE LEDC_LOW_SPEED_MODE
+#define LIGHT_CH CONFIG_BSP_DISPLAY_BRIGHTNESS_LEDC_CH
+#define LIGHT_FULL 1023
+#define OUT_CURVE 2.2f
+#define FADE_STEP_US 5000
+
+static portMUX_TYPE s_light_lock = portMUX_INITIALIZER_UNLOCKED;
+static struct {
+    uint32_t to;
+    bool fresh;                                 /* not taken up by light_step yet */
+} s_light_ask;
+static esp_timer_handle_t s_light_timer;
+
+static void light_step(void *arg) {
+    (void)arg;
+    static float from, to, curve;
+    static uint32_t target;
+    static int64_t begun;
+    static int ms;
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_light_lock);
+    const bool fresh = s_light_ask.fresh;
+    if (fresh) {
+        target = s_light_ask.to;
+        s_light_ask.fresh = false;
+    }
+    portEXIT_CRITICAL(&s_light_lock);
+    if (fresh) {
+        const uint32_t is = ledc_get_duty(LIGHT_MODE, LIGHT_CH);
+        curve = target < is ? OUT_CURVE : 1;
+        ms = target < is ? PANEL_FADE_OUT_MS : PANEL_FADE_IN_MS;
+        from = powf((float)is / LIGHT_FULL, 1 / curve);
+        to = powf((float)target / LIGHT_FULL, 1 / curve);
+        begun = now;
+    }
+    const float part = (float)(now - begun) / (ms * 1000.0f);
+    ledc_set_duty(LIGHT_MODE, LIGHT_CH, part >= 1 ? target : (uint32_t)lroundf(LIGHT_FULL * powf(from + (to - from) * part, curve)));
+    ledc_update_duty(LIGHT_MODE, LIGHT_CH);
+    if (part >= 1) {
+        esp_timer_stop(s_light_timer);
+        portENTER_CRITICAL(&s_light_lock);
+        const bool more = s_light_ask.fresh;    /* asked since, by one who may have found the timer still running */
+        portEXIT_CRITICAL(&s_light_lock);
+        if (more) {
+            esp_timer_start_periodic(s_light_timer, FADE_STEP_US);
+        }
+    }
+}
+
 void panel_light(int percent) {
-    bsp_display_brightness_set(percent);
+    if (s_light_timer == NULL) {
+        const esp_timer_create_args_t t = {.callback = light_step, .name = "light", .skip_unhandled_events = true};
+        if (esp_timer_create(&t, &s_light_timer) != ESP_OK) {
+            return;
+        }
+    }
+    portENTER_CRITICAL(&s_light_lock);
+    s_light_ask.to = (uint32_t)(LIGHT_FULL * percent / 100);
+    s_light_ask.fresh = true;
+    portEXIT_CRITICAL(&s_light_lock);
+    esp_timer_start_periodic(s_light_timer, FADE_STEP_US);      /* refused while it runs: it takes this up */
+}
+
+
+void panel_dark(bool dark) {
+    lv_display_enable_invalidation(lv_display_get_default(), !dark);
+    if (!dark) {
+        lv_obj_invalidate(lv_screen_active());
+    }
 }
 
 

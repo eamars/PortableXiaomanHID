@@ -12,10 +12,10 @@
 #include "esp_lvgl_port.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "events.h"
 #include "face_pack.h"
 #include "face_layers.h"
 #include "her_face.h"
+#include "her_touch.h"
 #include "esp_heap_caps.h"
 #include "bsp.h"
 #include "lvgl_display.h"
@@ -66,17 +66,10 @@ LV_FONT_DECLARE(font_bubble_20)   // Noto Sans SC, ASCII and GB2312 (tools/fonts
 #define LINGER_PER_CHAR_MS 40
 #define LINGER_MAX_MS 6000
 
-// A touch is something that happens to her, told in words (ADR-008): a finger that moves less than STROKE_PX is a
-// tap, or held HOLD_MS a hold; taps on one place with less than TAPS_GAP_MS between them are told together
-#define STROKE_PX 24
-#define HOLD_MS 700
-#define TAPS_GAP_MS 700
-
 static uint16_t *layers_frame;      // the frame her layers are composed into, kept across turns of the screen
 static lv_image_dsc_t layers_dsc;
 
-// Kept across turns of the screen: the last touch, the turn
-static volatile uint32_t last_touch_ms;
+// Kept across turns of the screen
 static volatile int rotation_deg;
 
 #define DONE_MAX 16
@@ -107,18 +100,6 @@ static struct {
     bool demo;
     uint32_t next_demo;
     unsigned demo_at;
-
-    struct {                        // the finger on the screen now
-        bool down;
-        lv_point_t start, last;
-        int32_t travel;             // px, the farthest it went from where it began
-        uint32_t since;
-    } finger;
-    struct {                        // taps not told yet: on one place, how many, the last one's time
-        const char *place;
-        unsigned n;
-        uint32_t last;
-    } taps;
 } fv;
 
 
@@ -336,172 +317,12 @@ static void bubble_draw_cb(lv_event_t *e) {
 }
 
 
-// ---- Touch ----------------------------------------------------------------------------------------------------
-
-static void tell_taps(void);
-
-// Her touch map for the layout shown (`<layout>/touch` in her pack, made by touch_map.py): the screen in squares of
-// `cell` px, each a place on her in words
-#define PLACES_MAX 32
-static struct {
-    const layout_t *of;             // the layout it is for
-    char *text;                     // its text, ours: the places point into it
-    const char *places[PLACES_MAX];
-    unsigned places_n;
-    uint8_t *cells;
-    int cell, w, h;
-} touch_map;
-
-
-static bool load_touch_map(void) {
-    if (touch_map.of == fv.layout) {
-        return touch_map.cells != NULL;
-    }
-    tell_taps();                    // its place is a name in the map that goes
-    free(touch_map.text);
-    free(touch_map.cells);
-    memset(&touch_map, 0, sizeof touch_map);
-    touch_map.of = fv.layout;
-    char key[32];
-    snprintf(key, sizeof key, "%s/touch", fv.layout->name);
-    const face_image_t *t = face_pack_find(key);
-    if (t == NULL) {
-        return false;
-    }
-    const size_t n = t->dsc.data_size;
-    touch_map.text = heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM);
-    if (touch_map.text == NULL) {
-        return false;
-    }
-    memcpy(touch_map.text, t->dsc.data, n);
-    touch_map.text[n] = '\0';
-    char *save = NULL;
-    int row = 0;
-    for (char *line = strtok_r(touch_map.text, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save)) {
-        if (strncmp(line, "cell ", 5) == 0) {
-            touch_map.cell = atoi(line + 5);
-            if (touch_map.cell <= 0) {
-                break;
-            }
-            touch_map.w = (fv.orient->w + touch_map.cell - 1) / touch_map.cell;
-            touch_map.h = (fv.orient->h + touch_map.cell - 1) / touch_map.cell;
-            touch_map.cells = heap_caps_calloc((size_t) touch_map.w * touch_map.h, 1, MALLOC_CAP_SPIRAM);
-        } else if (strncmp(line, "place ", 6) == 0 && touch_map.places_n < PLACES_MAX) {
-            touch_map.places[touch_map.places_n++] = line + 6;
-        } else if (strncmp(line, "row ", 4) == 0 && touch_map.cells != NULL && row < touch_map.h) {
-            int x = 0;
-            char *s = line + 4, *end;
-            for (;;) {
-                const long place = strtol(s, &end, 10);
-                if (end == s) {
-                    break;
-                }
-                const long count = strtol(end, &s, 10);
-                if (s == end || place < 0 || (unsigned long) place >= touch_map.places_n) {
-                    break;
-                }
-                for (long i = 0; i < count && x < touch_map.w; i++) {
-                    touch_map.cells[row * touch_map.w + x++] = (uint8_t) place;
-                }
-            }
-            row++;
-        }
-    }
-    if (touch_map.cells == NULL || touch_map.places_n == 0) {
-        ESP_LOGW(TAG, "Her touch map for %s can't be read", fv.layout->name);
-        free(touch_map.cells);
-        touch_map.cells = NULL;
-        return false;
-    }
-    return true;
+static const char *layout_now(int *w, int *h) {
+    *w = fv.orient->w;
+    *h = fv.orient->h;
+    return fv.layout->name;
 }
 
-
-// Where on her a point of the screen is, in words ("your left cheek")
-static const char *place_at(lv_point_t p) {
-    if (!load_touch_map()) {
-        return "your screen";
-    }
-    const int x = LV_CLAMP(0, p.x / touch_map.cell, touch_map.w - 1);
-    const int y = LV_CLAMP(0, p.y / touch_map.cell, touch_map.h - 1);
-    return touch_map.places[touch_map.cells[y * touch_map.w + x]];
-}
-
-
-static void tell_taps(void) {
-    if (fv.taps.n == 0) {
-        return;
-    }
-    if (fv.taps.n == 1) {
-        events_add("someone tapped %s", fv.taps.place);
-    } else if (fv.taps.n == 2) {
-        events_add("someone tapped %s twice", fv.taps.place);
-    } else {
-        events_add("someone tapped %s %u times", fv.taps.place, fv.taps.n);
-    }
-    fv.taps.n = 0;
-}
-
-
-// A touch made: from `start` to `end`, the finger `travel` px at most from where it began, `ms` long
-static void touched(lv_point_t start, lv_point_t end, int32_t travel, uint32_t ms, uint32_t now) {
-    standby_activity("someone touched it");
-    last_touch_ms = now;
-    if (travel < STROKE_PX && ms < HOLD_MS) {
-        const char *place = place_at(start);
-        if (fv.taps.n > 0 && (fv.taps.place != place || now - fv.taps.last >= TAPS_GAP_MS)) {
-            tell_taps();
-        }
-        fv.taps.place = place;
-        fv.taps.n++;
-        fv.taps.last = now;
-        return;
-    }
-    tell_taps();
-    if (travel < STROKE_PX) {
-        const unsigned s = (ms + 500) / 1000;
-        events_add("someone held a finger on %s for %u second%s", place_at(start), s ? s : 1, s > 1 ? "s" : "");
-        return;
-    }
-    const char *from = place_at(start), *to = place_at(end);
-    if (from == to) {
-        events_add("someone stroked %s", from);
-    } else {
-        events_add("someone stroked you from %s to %s", from, to);
-    }
-}
-
-
-static void screen_event_cb(lv_event_t *e) {
-    lv_point_t p;
-    lv_indev_get_point(lv_indev_active(), &p);
-    const uint32_t now = lv_tick_get();
-    last_touch_ms = now;
-    switch (lv_event_get_code(e)) {
-    case LV_EVENT_PRESSED:
-        standby_activity("someone touched it");
-        fv.finger.down = true;
-        fv.finger.start = fv.finger.last = p;
-        fv.finger.travel = 0;
-        fv.finger.since = now;
-        break;
-    case LV_EVENT_PRESSING: {
-        if (!fv.finger.down) {
-            break;
-        }
-        fv.finger.last = p;
-        const int32_t d = LV_MAX(abs(p.x - fv.finger.start.x), abs(p.y - fv.finger.start.y));
-        fv.finger.travel = LV_MAX(fv.finger.travel, d);
-        break;
-    }
-    default:                        // released, or lost
-        if (fv.finger.down) {
-            fv.finger.down = false;
-            touched(fv.finger.start, fv.finger.last, fv.finger.travel, now - fv.finger.since, now);
-        }
-        break;
-    }
-}
 
 static void demo_tick(uint32_t now) {
     if (!fv.demo || (int32_t) (now - fv.next_demo) < 0 || fv.typing || fv.bubble_shown || fv.moving) {
@@ -520,9 +341,7 @@ static void demo_tick(uint32_t now) {
 static void tick_cb(lv_timer_t *t) {
     (void) t;
     const uint32_t now = lv_tick_get();
-    if (fv.taps.n > 0 && now - fv.taps.last >= TAPS_GAP_MS) {
-        tell_taps();
-    }
+    her_touch_tick(now);
     const bool runs = fv.ready && !her_face_dark();
     if (runs && fv.moving && planes_cover_all()) {
         lv_anim_delete(&fv.move_anim, move_exec);   // covered part way: the move ends now
@@ -578,7 +397,7 @@ static void teardown(void) {
     free(fv.text);
     fv.text = NULL;
     if (fv.screen != NULL) {
-        lv_obj_remove_event_cb(fv.screen, screen_event_cb);
+        her_touch_unwatch(fv.screen);
         lv_obj_clean(fv.screen);
     }
 }
@@ -670,10 +489,7 @@ static void build(lv_obj_t *screen, int deg) {
     lv_obj_set_style_text_color(fv.label, lv_color_hex(0x262030), 0);
     lv_label_set_text(fv.label, "");
 
-    lv_obj_add_event_cb(screen, screen_event_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(screen, screen_event_cb, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(screen, screen_event_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(screen, screen_event_cb, LV_EVENT_PRESS_LOST, NULL);
+    her_touch_watch(screen, layout_now);
 
     fv.ready = true;
     fv.timer = lv_timer_create(tick_cb, TICK_MS, NULL);
@@ -722,10 +538,6 @@ int face_view_rotation(void) {
     return rotation_deg;
 }
 
-
-uint32_t face_view_touch_ago_ms(void) {
-    return last_touch_ms == 0 ? UINT32_MAX : lv_tick_get() - last_touch_ms;
-}
 
 static void do_say(void *arg) {
     char *text = *(char **) arg;
@@ -822,7 +634,7 @@ static void do_touch(void *arg) {
     const touch_t *t = arg;
     bool waking = false;
     if (fv.ready && !standby_waking_touch(true, &waking)) {
-        touched(t->from, t->to, LV_MAX(abs(t->to.x - t->from.x), abs(t->to.y - t->from.y)), t->ms, lv_tick_get());
+        her_touch_made(t->from, t->to, t->ms);
     }
 }
 

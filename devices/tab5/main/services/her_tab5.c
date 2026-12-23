@@ -9,6 +9,7 @@
 #include "power.h"
 #include "questions.h"
 #include "settings.h"
+#include "standby.h"
 
 #define STORAGE HER_FOLDER "/her"
 
@@ -35,8 +36,23 @@ static void sensors(char *out, size_t size) {
 }
 
 
+// Her words are in the box as they come. A dark screen lights for them, but for an answer to somebody's browser (ADR-012)
+static void say(const char *words, bool from_chat) {
+    (void) words;
+    if (!from_chat) {
+        standby_show("she spoke");
+    }
+}
+
+static bool dark(void) {
+    return standby_state() == STANDBY_DARK;
+}
+
+
 void her_tab5_start(void) {
-    static const her_device_t TAB5 = {.storage = STORAGE, .mount = mount, .sensors = sensors, .dress = settings_dress, .earlier = true};
+    static const her_device_t TAB5 = {
+        .storage = STORAGE, .mount = mount, .sensors = sensors, .dress = settings_dress, .say = say, .dark = dark, .earlier = true,
+    };
     questions_start();
     her_start(&TAB5);
 }

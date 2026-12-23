@@ -6,6 +6,7 @@
 #include "chinese.h"
 #include "crash_report.h"
 #include "display_stats.h"
+#include "bsp/esp-bsp.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_app_desc.h"
@@ -29,18 +30,48 @@
 #include "rtt.h"
 #include "screen.h"
 #include "settings_tab5.h"
+#include "settings_view.h"
+#include "standby.h"
 #include "start_view.h"
+#include "talk_view.h"
 #include "touch.h"
 #include "wifi.h"
 
 #define TAG "App"
 
 
+static void on_frame(int64_t start_us) {
+    rtt_frame(start_us);
+    standby_frame(start_us);
+}
+
+
+static void dark(bool on) {
+    panel_dark(on);
+    if (!on) {
+        panel_light(panel_brightness());
+    }
+}
+
+// Dark already, her words to somebody's browser do not light it
+static const char *holds(void) {
+    return settings_view_shown() ? "her settings are open"
+           : standby_state() != STANDBY_DARK && (her_busy() || talk_view_saying()) ? "she is answering" : NULL;
+}
+
+static const standby_device_t SCREEN = {
+    .brightness = panel_brightness, .light = panel_light, .fade_ms = PANEL_FADE_OUT_MS, .dimmed = 10, .dark = dark, .holds = holds,
+};
+
+
 static void build_views(void *arg) {
     touch_start();
-    display_stats_start(lv_display_get_default(), rtt_frame);
-    if (!*(bool *) arg || !her_view_create()) {
-        start_view_create();
+    display_stats_start(lv_display_get_default(), on_frame);
+    display_probe_indev(bsp_display_get_input_dev());
+    if (*(bool *) arg && her_view_create()) {
+        standby_start(&SCREEN);
+    } else {
+        start_view_create();        // says what is missing, and stays lit
     }
 }
 

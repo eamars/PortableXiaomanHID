@@ -30,40 +30,6 @@ static bool bright_set(const char *value, char *err, size_t err_size) {
     return true;
 }
 
-// The screen dark after this long with nobody with her (ADR-012)
-static const struct { const char *name; int32_t seconds; } OFFS[] = {
-    {"Never", 0}, {"1 minute", 60}, {"2 minutes", 120}, {"5 minutes", 300}, {"10 minutes", 600},
-    {"30 minutes", 1800}, {"1 hour", 3600},
-};
-#define N_OFFS (sizeof OFFS / sizeof OFFS[0])
-
-static int off_choices(char *out, size_t size) { return SETTINGS_NAMES(OFFS, out, size); }
-
-static void off_get(char *out, size_t size) {
-    const int32_t s = standby_off_s();
-    for (size_t i = 0; i < N_OFFS; i++) {
-        if (OFFS[i].seconds == s) {
-            snprintf(out, size, "%s", OFFS[i].name);
-            return;
-        }
-    }
-    snprintf(out, size, "%ld seconds", (long) s);
-}
-
-static bool off_set(const char *v, char *err, size_t n) {
-    for (size_t i = 0; i < N_OFFS; i++) {
-        if (!strcmp(v, OFFS[i].name)) {
-            if (!standby_set_off_s(OFFS[i].seconds)) {
-                snprintf(err, n, "could not keep it");
-                return false;
-            }
-            return true;
-        }
-    }
-    snprintf(err, n, "one of the times offered");
-    return false;
-}
-
 static const char *const TURNS[] = {"With gravity", "Portrait", "Landscape", "Portrait, upside down",
                                     "Landscape, upside down"};
 static const int TURN_DEG[] = {-1, 0, 90, 180, 270};
@@ -157,7 +123,7 @@ static const setting_t OWN[] = {
      bright_get, bright_set, NULL},
     {"screen.off", "Screen", "Screen off after", "With nobody touching or moving her this long, the screen dims, then "
      "goes dark; she still hears messages, and a touch, the button or picking her up lights it", SETTING_CHOICE, false,
-     off_choices, off_get, off_set, NULL},
+     standby_off_choices, standby_off_get, standby_off_set, NULL},
     {"power.readings", "Power", "", "The battery, USB and system supply, and the board's temperature",
      SETTING_STATUS, false, NULL, readings_get, NULL, NULL},
     {"power.usb_limit", "Power", "USB current limit", "What it takes from USB, for itself and the charge", SETTING_CHOICE,

@@ -158,3 +158,15 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 - **What was tried:** the sensor read 200 times a second, and a judge of knocks, shakes, lifting and putting down, written and run on the Tab5 for a short while. It worked at rest (the noise is 1.2 thousandths of g, and no false event came). No real hand was recorded: the owner was away.
 - **Why it goes, on made-up motion:** a keystroke is told apart by the keyboard's own report, also one 0.1 s late. A hand set down on the case has none: from 0.6 s before the first key on it counted as a knock. That is how typing begins.
 - **Taken out again,** with the part shared with the unit that was to carry the words. The unit is as it was. She is told that she does not feel being moved.
+
+## Step 7, last part: standby, and touches on her (2026-12-24)
+
+**Verdict: works on both devices, tested over the network; the owner's hands and eyes have not tried it.** The unit's standby is a part both use now (`components/standby`); each device says how its own panel dims, goes dark and lights, and what on its screen holds it on.
+
+- **Going dark on the Tab5:** dimmed to 10 % for the last ten seconds, then out in 0.6 s, along the station's curve. Nothing is drawn in the dark. Of the keyboard's lights only the battery and charging may show.
+- **Waking:** by a key or a touch, ten times: the light rises at once, over 0.25 s, and the first new picture is there after 79 to 82 ms. The key or the touch that woke it did nothing else.
+- **What holds it on:** her settings open, a question, her answering. A question and a face shown over the network light it.
+- **With her agent answering:** a message from a browser, answered in words, left the screen dark; a tap on her nose, answered after it had gone dark, lit it.
+- **"Screen off after"** is on the Screen page, 5 minutes by default, as on the unit.
+- **Found on the way: touches on her were never told to her on the Tab5,** though the plan has them. They are now, by the unit's own code (`her_touch.c`, shared): six places, two taps, a finger held and a stroke across, each in the right words. A touch on the scene beside her or on the line is not one on her.
+- **The unit** passes the same tests, and lying face down as before.

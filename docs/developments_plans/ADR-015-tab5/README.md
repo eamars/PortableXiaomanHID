@@ -158,7 +158,7 @@ xiaoman/her/                  her storage: what the unit has at /h
 ### Its body and its screen
 
 - **She does not feel being moved,** and is told so: the motion sensor is not used (the owner's decision). It cannot tell a hand set down on the case to type from a knock, and no event beats a false one. A touch on her on the screen she feels. The screen does not turn: always the one landscape, the keyboard below it.
-- **Standby** as the unit's (ADR-012): dimmed, then dark with nobody there. A key lights it too, and that first key does nothing else, as the first touch does.
+- **Standby** as the unit's (ADR-012): dimmed, then dark with nobody there. A key lights it too, and that first key does nothing else, as the first touch does. While she answers, asks, or her settings are open, it stays on. Her words to somebody's browser leave a dark screen dark; words to whoever is at the Tab5 light it.
 
 ## Steps
 
@@ -170,7 +170,7 @@ One at a time; each ends on the real device.
 4. **She is on it.** (Done.) Her pack from the card, the scene behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
 5. **You talk to her.** (Works; the owner tries it.) The box, the input line in English, the history, her agent with her memory on the card, the keyboard's lights. **From here it is usable, and the owner tries it.**
 6. **Chinese,** and its light. (Works on the hardware keyboard; the owner tries it.)
-7. **The rest of the screens:** choices (done), settings and Applications (done), standby.
+7. **The rest of the screens:** choices (done), settings and Applications (done), standby (done).
 
 ## How the device shows it works
 

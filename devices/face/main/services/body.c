@@ -16,6 +16,7 @@
 #include "events.h"
 #include "face_view.h"
 #include "her_face.h"
+#include "her_touch.h"
 #include "standby.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -313,7 +314,7 @@ static void body_task(void *arg) {
             detector_report(&shake_d, v.un.shakeDetector.shake & (SHAKE_X | SHAKE_Y | SHAKE_Z));
         }
         const bool tapped = detector_fired(&tap_d), shaken = detector_fired(&shake_d);
-        if (tapped && face_view_touch_ago_ms() > TOUCH_NOT_KNOCK_MS) {
+        if (tapped && her_touch_ago_ms() > TOUCH_NOT_KNOCK_MS) {
             b.all_knocks += double_tap ? 2 : 1;
             event(double_tap ? "knocked on twice" : "knocked on");
         }
