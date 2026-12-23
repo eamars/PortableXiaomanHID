@@ -1,10 +1,11 @@
 """The Tab5's screens as the ADR shows them, 1280 x 720, drawn by a browser (Edge) from her own layer set.
 
-usage (repo venv):  venv\\Scripts\\python.exe docs\\developments_plans\\ADR-015-tab5\\mockup\\make_mockup.py [name]
+usage (repo venv):  venv\\Scripts\\python.exe docs\\developments_plans\\ADR-015-tab5\\mockup\\make_mockup.py [name [screen ...]]
 """
 import json
 import math
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,18 @@ body{margin:0;width:1280px;height:720px;overflow:hidden;position:relative;color:
 .th{color:#a9a6c2;font-size:24px;border-left:3px solid #5d5b80;padding-left:16px}.tl{color:#8fd6cf;font-size:22px}.nt{color:#8a88a3;font-size:22px}
 .kb{position:absolute;left:0;right:0;bottom:0;height:372px;background:#23264a;padding:10px 12px}
 .row{display:flex;gap:8px;height:80px;margin-bottom:8px;justify-content:center}
+.home{position:absolute;inset:0;background:url(scene.png)}
+.set{position:absolute;left:560px;top:24px;width:696px;height:672px;border-radius:18px;background:#171a34;border:1px solid #ffffff33;overflow:hidden}
+.set .head{height:76px;display:flex;align-items:center;font-size:30px;padding:0 30px;gap:18px}.set .x{margin-left:auto;font-size:32px}
+.tabs{height:56px;display:flex;gap:8px;padding:0 22px;font-size:26px}
+.tabs span{height:52px;padding:0 24px;border-radius:12px;display:flex;align-items:center;color:#a9a6c2}.tabs .on{background:#3f5fb5;color:#fff}
+.rows{position:absolute;left:12px;right:12px;top:148px;bottom:0;font-size:26px}
+.r{height:64px;border-radius:12px;padding:0 18px;display:flex;align-items:center;border-bottom:1px solid #ffffff14}
+.r b{margin-left:auto;font-weight:400;color:#a9bdf5;white-space:nowrap}.r.at{background:#262b52}.r i{font-style:normal;color:#8a88a3;margin-left:14px}
+.sw{margin-left:auto;width:62px;height:34px;border-radius:17px;background:#3f5fb5;position:relative}.sw::after{content:"";position:absolute;right:4px;top:4px;width:26px;height:26px;border-radius:13px;background:#fff}
+.about{padding:0 18px 14px;font-size:22px;line-height:1.45;color:#a9a6c2}.r.on{background:#3f5fb5}
+.field{margin:4px 18px;height:62px;border-radius:14px;background:#faf8ff;color:#23243d;font-size:26px;display:flex;align-items:center;padding:0 16px;white-space:nowrap;overflow:hidden}
+.act{display:flex;gap:14px;padding:18px}.act span{flex:1;height:64px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:#262b52;font-size:26px}.act .go{background:#3f5fb5}
 .k{flex:1;max-width:118px;background:#3a3f6e;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:30px}
 .w{max-width:180px;flex:1.5;background:#2f3360;font-size:24px}.sp{max-width:640px;flex:6}.go{background:#3f5fb5}
 """
@@ -105,13 +118,52 @@ SCREENS = {
 }
 
 
-def cut_out(name, expression, to):
+def settings(face, inside):
+    return f"<div class=home></div><img class=her src={face}.png><div class=set>{inside}</div>"
+
+
+def tabs(on):
+    return ("<div class=head><span>Settings</span><span class=x>✕</span></div><div class=tabs>" +
+            "".join(f"<span class={'on' if t == on else ''}>{t}</span>" for t in ("Her", "Wi-Fi", "Screen", "Tab5")) + "</div>")
+
+
+def row(label, value, more="›", at=False):
+    end = "<span class=sw></span>" if value is True else f"<b>{value}</b>" + (f"<i>{more}</i>" if more else "")
+    return f"<div class='r{' at' if at else ''}'>{label}{end}</div>"
+
+
+SCREENS.update({
+    "7_settings": settings("smile", tabs("Her") + "<div class=rows>" + row("Her agent", True) + row("Character", "DeepSeek-chan") +
+                           row("Outfit", "maid", at=True) + row("On her head", "none") + row("Makeup", "none") +
+                           row("Time zone", "New Zealand") + row("Engine URL", "http://192.168.1.10:1919/…") +
+                           row("Engine key", "not set") + row("Engine model", "qwen38") + "</div>"),
+    "8_settings_choice": settings("hoodie", "<div class=head><span>‹</span><span>Outfit</span><span class=x>✕</span></div>"
+                                  "<div class=rows style='top:76px'><div class=about>What she wears, of her face's wardrobe</div>" +
+                                  "".join(f"<div class='r{' on' if o == 'hoodie' else ''}'>{o}</div>"
+                                          for o in ("maid", "sailor", "sweater", "hoodie", "claude_blouse")) + "</div>"),
+    "9_settings_typed": settings("smile", "<div class=head><span>‹</span><span>Engine URL</span><span class=x>✕</span></div>"
+                                 "<div class=rows style='top:76px'><div class=about>Where her engine answers, as Anthropic's Messages API: a "
+                                 "computer at home (http://192.168.1.10:1919/v1/messages) or a service "
+                                 "(https://api.anthropic.com/v1/messages)</div><div class=field>http://192.168.1.10:1919/v1/messages"
+                                 "<span class=cur></span></div><div class=act><span>Cancel</span><span class=go>Save</span></div></div>"),
+    "10_settings_tab5": settings("smile", tabs("Tab5") + "<div class=rows>" + row("Applications", "", at=True) + row("Version", "1.0", "") +
+                                 row("Restart", "", "") + row("Reset settings", "", "") + "</div>"),
+})
+
+
+def cut_out(name, expression, to, outfit=None):
     """Her picture in one expression with nothing behind it: from her layers over white and over black"""
     folder = BAKE / "characters" / name / "layers"
     spec = json.loads((folder / "layers.json").read_text(encoding="utf-8"))
     # `compose` leaves out her body beyond the crop (`rest`), which the board draws: here it goes by its path instead
     rest = "../layers/rest"
     x, y, w, h = spec["layers"][rest] = spec["layers"]["rest"]
+    if outfit:
+        for part, place in json.loads((folder.parent / "wardrobe" / outfit / "layers.json").read_text(encoding="utf-8"))["layers"].items():
+            worn = f"../wardrobe/{outfit}/{part}"
+            spec["layers"][worn] = place
+            spec["order"] = [worn if p in (part, f"../layers/{part}") else p for p in spec["order"]]
+        x, y, w, h = spec["layers"][f"../wardrobe/{outfit}/rest"]
     size = spec["size"][0]
     spec["size"] = [size, max(size, y + h)]
     spec["order"] = [rest if part == "rest" else part for part in spec["order"]]
@@ -129,7 +181,11 @@ def main():
         t = pathlib.Path(t)
         for e in ("smile", "thinking", "happy"):
             cut_out(name, e, t / f"{e}.png")
+        cut_out(name, "smile", t / "hoodie.png", "hoodie")
+        shutil.copy(BAKE / "characters" / name / "scene.png", t)
         for screen, body in SCREENS.items():
+            if len(sys.argv) > 2 and not screen.startswith(tuple(sys.argv[2:])):
+                continue
             (t / "page.html").write_text(f"<!doctype html><meta charset=utf-8><style>{CSS}</style>{body}", encoding="utf-8")
             subprocess.run([EDGE, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--window-size=1280,720",
                             f"--user-data-dir={t / 'profile'}", f"--screenshot={HERE / (screen + '.png')}",

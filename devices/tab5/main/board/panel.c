@@ -14,7 +14,9 @@
 
 static const char *TAG = "panel";
 
-static ppa_client_handle_t s_srm, s_show;    /* LVGL's parts; what panel_show puts there itself */
+static ppa_client_handle_t s_copier;
+#define JOBS_WAITING 4
+static SemaphoreHandle_t s_free;     /* one for each job that may wait at once; all taken back: all done */
 static void *s_fb;
 static int s_panel_w, s_panel_h;
 
@@ -32,11 +34,15 @@ typedef struct {
     lv_display_t *disp_drv;
 } port_display_t;
 
-static bool turned(ppa_client_handle_t client, ppa_event_data_t *event, void *disp) {
+static bool copied(ppa_client_handle_t client, ppa_event_data_t *event, void *disp) {
     (void)client;
     (void)event;
-    lv_display_flush_ready(disp);
-    return false;
+    if (disp != NULL) {
+        lv_display_flush_ready(disp);
+    }
+    BaseType_t woke = pdFALSE;
+    xSemaphoreGiveFromISR(s_free, &woke);
+    return woke == pdTRUE;
 }
 
 /* The screen is landscape, the panel scans out portrait: the PPA turns each part drawn straight into the panel's frame
@@ -59,22 +65,53 @@ static ppa_srm_oper_config_t turn(const void *px, uint32_t pic_w, uint32_t pic_h
     };
 }
 
+/* This chip's copier works in pieces, 16 by 64 of the screen's pixels, and now and then stops for good at a part whose last
+ * piece is small: seen with 96 to 127 pixels, once in 3,000 to 26,000 parts (ADR-015). Below 96 its driver knows, and goes
+ * another way about it. How much of such a part's width to copy first, so that neither that nor the rest is one */
+#define PIECE_W 16
+#define PIECE_H 64
+#define LAST_BAD_FROM 96
+#define LAST_BAD_TO 256             /* with room */
+
+static int32_t safe_width(int32_t w, int32_t h) {
+    const int32_t last_w = (w - 1) % PIECE_W + 1, last_h = (h - 1) % PIECE_H + 1, last = last_w * last_h;
+    if ((w <= PIECE_W && h <= PIECE_H) || last < LAST_BAD_FROM || last >= LAST_BAD_TO) {
+        return w;
+    }
+    return w - last_w + (LAST_BAD_FROM - 1) / last_h;
+}
+
+/* `part` of a picture to x, y on the screen. `disp`: whose flush is done with it, or NULL */
+static bool copy(const void *px, int32_t pic_w, int32_t pic_h, const lv_area_t *part, int32_t x, int32_t y, lv_display_t *disp) {
+    lv_area_t p = *part;
+    while (p.x1 <= part->x2) {
+        p.x2 = p.x1 + safe_width(part->x2 - p.x1 + 1, lv_area_get_height(part)) - 1;
+        ppa_srm_oper_config_t op = turn(px, (uint32_t)pic_w, (uint32_t)pic_h, &p, x + p.x1 - part->x1, y);
+        op.mode = PPA_TRANS_MODE_NON_BLOCKING;
+        op.user_data = p.x2 == part->x2 ? disp : NULL;
+        xSemaphoreTake(s_free, portMAX_DELAY);
+        if (ppa_do_scale_rotate_mirror(s_copier, &op) != ESP_OK) {
+            xSemaphoreGive(s_free);
+            return false;
+        }
+        p.x1 = p.x2 + 1;
+    }
+    return true;
+}
+
 static void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
     const lv_area_t part = {0, 0, lv_area_get_width(area) - 1, lv_area_get_height(area) - 1};
-    ppa_srm_oper_config_t op = turn(px, (uint32_t)part.x2 + 1, (uint32_t)part.y2 + 1, &part, area->x1, area->y1);
-    op.mode = PPA_TRANS_MODE_NON_BLOCKING;
-    op.user_data = disp;
-    if (ppa_do_scale_rotate_mirror(s_srm, &op) != ESP_OK) {
+    if (!copy(px, part.x2 + 1, part.y2 + 1, &part, area->x1, area->y1, disp)) {
         lv_display_flush_ready(disp);
     }
 }
 
 #define NVS_SPACE "screen"
 #define NVS_BRIGHTNESS "brightness"
-#define SHOW_PENDING 4
+
+static int s_brightness;        // 0: not read yet
 
 static panel_shown_t s_shown;
-static SemaphoreHandle_t s_show_free;       /* one for each that may wait at once; all taken back: all done */
 
 panel_shown_t panel_shown_take(void) {
     const panel_shown_t s = s_shown;
@@ -82,24 +119,8 @@ panel_shown_t panel_shown_take(void) {
     return s;
 }
 
-static bool shown(ppa_client_handle_t client, ppa_event_data_t *event, void *arg) {
-    (void)client;
-    (void)event;
-    (void)arg;
-    BaseType_t woke = pdFALSE;
-    xSemaphoreGiveFromISR(s_show_free, &woke);
-    return woke == pdTRUE;
-}
-
 bool panel_show(const uint16_t *picture, int32_t pic_w, int32_t pic_h, const lv_area_t *part, int32_t x, int32_t y) {
-    if (s_show == NULL) {
-        return false;
-    }
-    ppa_srm_oper_config_t op = turn(picture, (uint32_t)pic_w, (uint32_t)pic_h, part, x, y);
-    op.mode = PPA_TRANS_MODE_NON_BLOCKING;
-    xSemaphoreTake(s_show_free, portMAX_DELAY);
-    if (ppa_do_scale_rotate_mirror(s_show, &op) != ESP_OK) {
-        xSemaphoreGive(s_show_free);
+    if (s_copier == NULL || !copy(picture, pic_w, pic_h, part, x, y, NULL)) {
         return false;
     }
     s_shown.calls++;
@@ -109,11 +130,11 @@ bool panel_show(const uint16_t *picture, int32_t pic_w, int32_t pic_h, const lv_
 
 void panel_show_wait(void) {
     const int64_t t0 = esp_timer_get_time();
-    for (int i = 0; s_show != NULL && i < SHOW_PENDING; i++) {
-        xSemaphoreTake(s_show_free, portMAX_DELAY);
+    for (int i = 0; s_copier != NULL && i < JOBS_WAITING; i++) {
+        xSemaphoreTake(s_free, portMAX_DELAY);
     }
-    for (int i = 0; s_show != NULL && i < SHOW_PENDING; i++) {
-        xSemaphoreGive(s_show_free);
+    for (int i = 0; s_copier != NULL && i < JOBS_WAITING; i++) {
+        xSemaphoreGive(s_free);
     }
     s_shown.us += (uint32_t)(esp_timer_get_time() - t0);
 }
@@ -125,23 +146,19 @@ static void flush_start(lv_display_t *disp, int panel_w, int panel_h) {
         return;
     }
     void *fb = NULL;
-    ppa_client_config_t client = {.oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 2};
-    ppa_event_callbacks_t cbs = {.on_trans_done = turned};
-    if (esp_lcd_dpi_panel_get_frame_buffer(port->panel_handle, 1, &fb) != ESP_OK ||
-        ppa_register_client(&client, &s_srm) != ESP_OK || ppa_client_register_event_callbacks(s_srm, &cbs) != ESP_OK) {
+    ppa_client_handle_t copier = NULL;
+    const ppa_client_config_t client = {.oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = JOBS_WAITING};
+    const ppa_event_callbacks_t cbs = {.on_trans_done = copied};
+    s_free = xSemaphoreCreateCounting(JOBS_WAITING, JOBS_WAITING);
+    if (s_free == NULL || esp_lcd_dpi_panel_get_frame_buffer(port->panel_handle, 1, &fb) != ESP_OK ||
+        ppa_register_client(&client, &copier) != ESP_OK || ppa_client_register_event_callbacks(copier, &cbs) != ESP_OK) {
         ESP_LOGW(TAG, "no frame buffer or no PPA: the port's own flush kept");
         return;
-    }
-    const ppa_client_config_t show = {.oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = SHOW_PENDING};
-    const ppa_event_callbacks_t show_cbs = {.on_trans_done = shown};
-    s_show_free = xSemaphoreCreateCounting(SHOW_PENDING, SHOW_PENDING);
-    if (s_show_free == NULL || ppa_register_client(&show, &s_show) != ESP_OK ||
-        ppa_client_register_event_callbacks(s_show, &show_cbs) != ESP_OK) {
-        s_show = NULL;
     }
     s_fb = fb;
     s_panel_w = panel_w;
     s_panel_h = panel_h;
+    s_copier = copier;
     lv_display_set_flush_cb(disp, flush);
     ESP_LOGI(TAG, "each part drawn turned into the panel by the PPA");
 }
@@ -177,18 +194,22 @@ void panel_light(int percent) {
 
 
 int panel_brightness(void) {
-    nvs_handle_t h;
-    uint8_t v = PANEL_BRIGHTNESS;
-    if (nvs_open(NVS_SPACE, NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u8(h, NVS_BRIGHTNESS, &v);
-        nvs_close(h);
+    if (s_brightness == 0) {
+        nvs_handle_t h;
+        uint8_t kept = PANEL_BRIGHTNESS;
+        if (nvs_open(NVS_SPACE, NVS_READONLY, &h) == ESP_OK) {
+            nvs_get_u8(h, NVS_BRIGHTNESS, &kept);
+            nvs_close(h);
+        }
+        s_brightness = kept;
     }
-    return v;
+    return s_brightness;
 }
 
 
 bool panel_set_brightness(int percent) {
     nvs_handle_t h;
+    s_brightness = percent;
     panel_light(percent);
     if (nvs_open(NVS_SPACE, NVS_READWRITE, &h) != ESP_OK) {
         return false;

@@ -49,7 +49,7 @@ static bool toggle_get(void *ctx) {
 }
 
 static void toggle_set(bool on, void *ctx) {
-    settings_change(((const setting_t *) ctx)->key, on ? "on" : "off");
+    settings_change(((const setting_t *) ctx)->key, on ? "on" : "off", NULL);
 }
 
 static int choice_get(void *ctx) {
@@ -67,7 +67,7 @@ static int choice_get(void *ctx) {
 static void choice_set(int index, void *ctx) {
     choice_t *c = ctx;
     if (index >= 0 && index < c->count) {
-        settings_change(c->s->key, c->options[index]);
+        settings_change(c->s->key, c->options[index], NULL);
     }
 }
 
@@ -124,7 +124,7 @@ static void typed_here(char *buf, size_t size, void *ctx) {
 }
 
 static void action_run(void *ctx) {
-    settings_change(((const setting_t *) ctx)->key, "1");
+    settings_change(((const setting_t *) ctx)->key, "1", NULL);
 }
 
 // A row's question, one store a setting, kept while its row is (the rows are built again each time they open)

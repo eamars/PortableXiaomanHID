@@ -28,6 +28,9 @@ static bool bright_set(const char *value, char *err, size_t err_size) {
     return true;
 }
 
+// It has nothing to show, but leads to another place: the page puts its arrow there
+static void leads_on(char *out, size_t size) { snprintf(out, size, "%s", ""); }
+
 static bool applications_set(const char *value, char *err, size_t err_size) {
     (void) value, (void) err, (void) err_size;
     loader_ask();
@@ -45,7 +48,7 @@ static const setting_t OWN[] = {
     {"screen.bright", "Screen", "Brightness", "How bright the screen is", SETTING_CHOICE, false, bright_choices, bright_get,
      bright_set, NULL},
     {"tab5.applications", "Tab5", "Applications", "The Tab5's list of applications: the station, or her again", SETTING_ACTION,
-     true, NULL, NULL, applications_set, "Open the list of applications? She is away until you start her again there."},
+     true, NULL, leads_on, applications_set, "Open the list of applications? She is away until you start her again there."},
     {"tab5.version", "Tab5", "Version", "The firmware running", SETTING_STATUS, false, NULL, settings_version, NULL, NULL},
     {"tab5.restart", "Tab5", "Restart", "Starts her again", SETTING_ACTION, true, NULL, NULL, settings_restart, NULL},
     {"tab5.reset", "Tab5", "Reset settings", "Her agent on, the screen at 80 %; her engine and character stay",

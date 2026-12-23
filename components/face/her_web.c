@@ -82,9 +82,11 @@ static esp_err_t clock_post(httpd_req_t *req) {
         if (lvgl_port_lock(1000)) {
             if (v[0] == '0' && !clock_stopped) {
                 lvgl_port_stop();
+                screen_watch_pause(true);
                 clock_stopped = true;
             } else if (v[0] != '0' && clock_stopped) {
                 lvgl_port_resume();
+                screen_watch_pause(false);
                 clock_stopped = false;
             }
             her_face_fix(seeded ? strtoul(seed, NULL, 10) : 0);

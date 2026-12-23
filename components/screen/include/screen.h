@@ -27,6 +27,13 @@ bool screen_run_wait(screen_fn fn, void *arg, size_t size, uint32_t timeout_ms);
 // screen_read_lock on), so what it was asked before moving the clock on happens at the time it was asked
 void screen_run_waiting(void);
 
+// Have the task watchdog watch the screen's task: stuck, it is a crash, with every task's stack kept and a restart, instead
+// of a screen that stands still for good. After screen_start
+void screen_watch(void);
+
+// Not watched while the remote control stands in for the screen's clock (it may stop it for as long as it likes)
+void screen_watch_pause(bool pause);
+
 // Whether the calling task is the screen's
 bool screen_is_mine(void);
 

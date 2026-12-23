@@ -116,3 +116,37 @@ Left for the owner's hands: Ctrl and Space (the remote control used the 中 butt
 - **An engine key that is refused** is no longer written into the log.
 
 Not tried: turning the Wi-Fi off and Forget network on the Tab5, which end the remote control; for the screen's pages, by hand.
+
+## Step 7, third part: her settings on the screen (2026-12-24)
+
+**Verdict: done as drawn; the owner tries it.** The gear opens them beside her, from the same table as the unit's and the browser's page.
+
+- **All four pages,** by finger and by the arrows, Enter and Esc: a switch, a choice, a typed setting, one that asks first, one that is only read. Every value changed was put back.
+- **An outfit** shows on her as soon as it is picked, the list still open.
+- **Typed:** a URL, a model, a number; a key shows as dots and is never shown again. What is not taken stays in the field, with the reason above it.
+- **What it costs:** opening them keeps the screen busy for up to 140 ms, a choice 51, scrolling 36, a key 33 (9 as a rule).
+- **Her question while they are open** waits, and is there when they close, with what is left of its time.
+- **Applications,** by finger: the loader's list; then her again, with her settings as they were.
+- **Found on the way: the card's file does not follow the updates over Wi-Fi.** The list still offered the "Xiaoman" first copied there, two days older, beside the one in use; starting it brought the old firmware back. The loader had kept the newer one under its version, so nothing was lost.
+
+Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up code. They end the remote control: for the owner's hands.
+
+## A screen that stood still for good (2026-12-24)
+
+**Verdict: found and fixed.** Once, in a test of long typing, the screen stopped while the Tab5 went on answering over the network.
+
+- **The cause is the chip.** Its picture copier (the PPA, which turns each part drawn into the panel) cuts a part into pieces of 16 by 64 pixels and now and then stops for good at a part whose last piece is small. Espressif's driver goes around it below 96 pixels; it happens up to 127. Whoever waits for the copier then waits for ever.
+- **Measured on the Tab5,** by jobs made for it, thousands a second:
+
+| Last piece | Jobs | Stopped |
+|---|---|---|
+| 1 to 95 pixels | 162,000 | never |
+| 96 to 111 | 2,800 | after them |
+| 112 to 127 | 26,000 | after them |
+| 128 to 256 | 153,000 | never |
+| A part of one piece only, any size | 150,000 | never |
+
+- **The fix:** a part whose last piece would have 96 to 255 pixels goes over in two or more that have none (`safe_width` in `panel.c`). 217,000 of the parts that stopped it before: none did. 16,464 parts read back from the panel, 4,936 of them copied in more than one: every pixel right. A frame of her takes 14.4 ms (14.2 before).
+- **Wrong on the way:** that jobs waiting one behind another were the cause. One at a time stopped it as well.
+- **The screen's task is watched now,** as on the planning station: stuck for 10 s, the Tab5 restarts and keeps a record of the crash. It did so each time the copier was made to stop.
+- **The planning station uses the same copier the same way,** so it can stand still too.

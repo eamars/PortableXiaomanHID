@@ -69,8 +69,10 @@ const char *settings_changed_by(void);
 // Put on an item of her wardrobe by her own choice: her dress tool
 bool settings_dress(const char *kind, const char *item, char *err, size_t err_size);
 
-// The same without waiting, for the screen's task: the page shows the change once it is made; a refusal is logged
-void settings_change(const char *key, const char *value);
+// The same without waiting, for the screen's task: the page shows the change once it is made; a refusal is logged. `done`
+// (or NULL) is told how it went, on another task: whether it was made, and if not, why
+typedef void (*settings_done_t)(bool ok, const char *err);
+void settings_change(const char *key, const char *value, settings_done_t done);
 
 // ---- For a device's own settings ----
 

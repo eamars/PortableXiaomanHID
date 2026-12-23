@@ -24,7 +24,11 @@
 #define NVS_SPACE "her"
 #define NVS_GIRL "girl"
 
+#define GIRLS_MAX 8
+
 static char name[FILE_NAME_LEN];
+static char girls[GIRLS_MAX][FILE_NAME_LEN];        // whose faces are on the card
+static int girls_n;
 static const char *problem = "";
 static lv_image_dsc_t scene;
 
@@ -43,10 +47,12 @@ const lv_image_dsc_t *girl_scene(void) {
 
 
 static bool there(const char *girl) {
-    char path[FILE_PATH_LEN];
-    struct stat st;
-    snprintf(path, sizeof path, FACES "/%s.bin", girl);
-    return stat(path, &st) == 0;
+    for (int i = 0; i < girls_n; i++) {
+        if (strcmp(girls[i], girl) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 
@@ -95,10 +101,6 @@ static bool choose(void) {
         }
         nvs_close(h);
     }
-    if (name[0] && there(name)) {
-        return true;
-    }
-    name[0] = '\0';
     DIR *d = opendir(FACES);
     for (struct dirent *e = d ? readdir(d) : NULL; e != NULL; e = readdir(d)) {
         char girl[FILE_NAME_LEN];
@@ -108,12 +110,20 @@ static bool choose(void) {
         }
         memcpy(girl, e->d_name, dot - e->d_name);
         girl[dot - e->d_name] = '\0';
-        if (file_name_ok(girl) && (!name[0] || strcmp(girl, name) < 0)) {
-            strcpy(name, girl);
+        if (file_name_ok(girl) && girls_n < GIRLS_MAX) {
+            strcpy(girls[girls_n++], girl);
         }
     }
     if (d != NULL) {
         closedir(d);
+    }
+    if (!there(name)) {
+        name[0] = '\0';
+        for (int i = 0; i < girls_n; i++) {
+            if (!name[0] || strcmp(girls[i], name) < 0) {
+                strcpy(name, girls[i]);
+            }
+        }
     }
     return name[0] != '\0';
 }

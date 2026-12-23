@@ -8,20 +8,20 @@
 #include "chinese.h"
 #include "chinese_view.h"
 #include "choices_view.h"
-#include "esp_system.h"
 #include "esp_timer.h"
 #include "fonts.h"
 #include "her.h"
 #include "her_face.h"
 #include "history_view.h"
 #include "keyboard.h"
-#include "loader.h"
+#include "line_edit.h"
 #include "look.h"
 #include "pinyin.h"
 #include "planes.h"
 #include "power.h"
 #include "questions.h"
 #include "screen.h"
+#include "settings_view.h"
 #include "words.h"
 
 // Places and sizes as in the mockup (docs/developments_plans/ADR-015-tab5/mockup)
@@ -47,7 +47,6 @@
 #define SIGN_X 16
 #define SIGN_W 44
 #define SIGN_H 40
-#define CURSOR_W 3
 #define DOT 14
 
 #define KEYS_EVERY_MS 15
@@ -55,7 +54,6 @@
 #define FEED_EVERY_MS 30
 #define TOP_EVERY_MS 1000
 #define DOTS_EVERY_MS 300
-#define BLINK_MS 530
 
 // Her words appear at this many letters a second, faster the more of them wait; a letter of Chinese counts as LETTERS_CJK
 #define LETTERS_S 32
@@ -101,15 +99,15 @@ static struct {
 } ask;
 
 static struct {
-    lv_obj_t *line, *room, *before, *pinyin, *cursor, *after, *hint, *sign, *sign_text;
-    lv_timer_t *blink;
+    line_edit_t edit;
     char text[TYPED_ROOM + 1];
+    lv_obj_t *line, *hint, *sign, *sign_text;
     lv_obj_t *note;                 // at its right end: how many more letters fit, or why Enter did nothing
     uint32_t busy_until;            // Enter was refused: she has too many messages waiting
-    size_t at;                      // where the cursor is
 } typed;
 
-static lv_obj_t *clock_text, *battery_text, *menu;
+static lv_obj_t *talk;              // all of this view
+static lv_obj_t *clock_text, *battery_text;
 
 
 static void set_text(lv_obj_t *label, const char *text) {
@@ -133,11 +131,12 @@ static lv_obj_t *text(lv_obj_t *parent, text_size_t size, lv_color_t colour) {
     return l;
 }
 
-// A rounded shape hides her everywhere but at its corners: two rectangles
-static void cover(plane_t across, plane_t down, int32_t x, int32_t y, int32_t w, int32_t h, int32_t radius) {
-    const lv_area_t a = {x + radius, y, x + w - 1 - radius, y + h - 1}, b = {x, y + radius, x + w - 1, y + h - 1 - radius};
-    planes_cover(across, &a);
-    planes_cover(down, &b);
+static void cover_box(void) {
+    look_cover(PLANE_BOX, PLANE_BOX_SIDES, BOX_X, BOX_Y, BOX_W, BOX_H, BOX_RADIUS);
+}
+
+static void cover_line(void) {
+    look_cover(PLANE_LINE, PLANE_LINE_SIDES, LINE_X, LINE_Y, LINE_W, LINE_H, LINE_RADIUS);
 }
 
 static size_t next_letter(const char *s, size_t at) {
@@ -145,13 +144,6 @@ static size_t next_letter(const char *s, size_t at) {
     while (((unsigned char) s[at] & 0xC0) == 0x80) {
         at++;
     }
-    return at;
-}
-
-static size_t letter_before(const char *s, size_t at) {
-    do {
-        at--;
-    } while (at > 0 && ((unsigned char) s[at] & 0xC0) == 0x80);
     return at;
 }
 
@@ -318,7 +310,7 @@ static void show_entry(uint32_t which, const said_entry_t *e) {
     box.said = saying ? 0 : e->n;
     box.due = 0;
     lv_obj_set_hidden(box.box, false);
-    cover(PLANE_BOX, PLANE_BOX_SIDES, BOX_X, BOX_Y, BOX_W, BOX_H, BOX_RADIUS);
+    cover_box();
     if (e->kind == SAID_HER) {
         her_setting("name", name, sizeof name);
         if (saying) {
@@ -425,56 +417,22 @@ static void show_note(void) {
     set_text(typed.note, s);
     lv_obj_set_style_text_color(typed.note, left == 0 || typed.busy_until != 0 ? C_WARNING : C_HINT, 0);
     const int32_t w = s[0] != '\0' ? words_width(font(TEXT_22), s, strlen(s)) + 20 : 0;
-    lv_obj_set_width(typed.room, LINE_W - TYPED_X - LINE_PAD - w);
-}
-
-
-// Only the letters in view go to the labels: a long line laid out whole at every key would keep the screen waiting
-static void put_part(lv_obj_t *label, const char *s, size_t n) {
-    static char part[TYPED_ROOM + 1];
-    memcpy(part, s, n);
-    part[n] = '\0';
-    set_text(label, part);
+    lv_obj_set_width(typed.edit.view, LINE_W - TYPED_X - LINE_PAD - w);
 }
 
 
 static void line_changed(void) {
-    static int32_t from;                                // how far a long line is moved to the left
-    const lv_font_t *f = font(TEXT_30);
-    const char *s = typed.text;
-    const size_t n = strlen(s);
-    // What is typed in pinyin, not picked yet, stands at the cursor, underlined
+    // What is typed in pinyin, not picked yet, stands at the cursor
     char pinyin[PINYIN_WORDS_MAX];
     pinyin_line(pinyin, sizeof pinyin);
-    set_text(typed.pinyin, pinyin);
-    lv_obj_set_hidden(typed.hint, n > 0 || pinyin[0] != '\0');
+    lv_obj_set_hidden(typed.hint, typed.text[0] != '\0' || pinyin[0] != '\0');
     show_note();
-    lv_obj_update_layout(typed.room);
-    const int32_t room = lv_obj_get_width(typed.room) - CURSOR_W - 1;
-    const int32_t before_w = words_width(f, s, typed.at), w = before_w + words_width(f, pinyin, strlen(pinyin));
-    int32_t after_w, left_out;
-    const size_t after_n = words_fit(f, s + typed.at, n - typed.at, room, &after_w);
-    from = LV_CLAMP(0, from, LV_MAX(0, w + after_w - room));    // no empty room at its end while there is more at its start
-    from = LV_CLAMP(w - room, from, w);
-    const size_t start = words_fit(f, s, typed.at, from, &left_out);
-    put_part(typed.before, s + start, typed.at - start);
-    put_part(typed.after, s + typed.at, after_n);
-    lv_obj_set_x(typed.before, left_out - from);
-    lv_obj_set_x(typed.pinyin, before_w - from);
-    lv_obj_set_x(typed.cursor, w - from);
-    lv_obj_set_x(typed.after, w - from + CURSOR_W);
-    lv_obj_set_hidden(typed.cursor, false);             // lit while you type
-    lv_timer_reset(typed.blink);
+    line_edit_show(&typed.edit, pinyin);
 }
 
 
 static void insert(const char *words) {
-    const size_t n = strlen(typed.text), more = strlen(words);
-    if (n + more <= TYPED_ROOM) {
-        memmove(typed.text + typed.at + more, typed.text + typed.at, n - typed.at + 1);
-        memcpy(typed.text + typed.at, words, more);
-        typed.at += more;
-    }
+    line_edit_insert(&typed.edit, words);
     line_changed();
 }
 
@@ -526,29 +484,18 @@ static void line_key(uint32_t key) {
             // A question without choices takes what is typed as its answer
             if ((ask.asked && ask.q.n == 0 && strlen(s) < QUESTION_TEXT && answered(s)) || her_send(s)) {
                 typed.text[0] = '\0';
-                typed.at = 0;
+                typed.edit.at = 0;
                 typed.busy_until = 0;
             } else {                                    // she has too many waiting: kept in the line
                 typed.busy_until = lv_tick_get() + SAY_MS;
             }
         }
-    } else if (key == LV_KEY_BACKSPACE && typed.at > 0) {
-        const size_t to = letter_before(s, typed.at);
-        memmove(s + to, s + typed.at, n - typed.at + 1);
-        typed.at = to;
-    } else if (key == LV_KEY_DEL && typed.at < n) {
-        const size_t to = next_letter(s, typed.at);
-        memmove(s + typed.at, s + to, n - to + 1);
-    } else if (key == LV_KEY_LEFT && typed.at > 0) {
-        typed.at = letter_before(s, typed.at);
-    } else if (key == LV_KEY_RIGHT && typed.at < n) {
-        typed.at = next_letter(s, typed.at);
     } else if (key == LV_KEY_UP) {
         history_view_open();
     } else if (key >= ' ' && key < 127) {
         insert((const char[2]) {(char) key, '\0'});
         return;
-    } else {
+    } else if (!line_edit_key(&typed.edit, key)) {
         return;
     }
     line_changed();
@@ -562,19 +509,13 @@ static void take_keys(lv_timer_t *t) {
     while (lv_tick_elaps(start) < KEYS_AT_ONCE_MS && !chinese_busy() && keyboard_next(&key)) {
         key &= ~KEY_HELD;
         chinese_typed();
-        if (history_view_shown()) {
+        if (settings_view_shown()) {
+            settings_view_key(key);
+        } else if (history_view_shown()) {
             history_view_key(key);
         } else {
             line_key(key);
         }
-    }
-}
-
-
-static void blink(lv_timer_t *t) {
-    (void) t;
-    if (!history_view_shown()) {
-        lv_obj_set_hidden(typed.cursor, !lv_obj_is_hidden(typed.cursor));
     }
 }
 
@@ -607,15 +548,9 @@ static void top(lv_timer_t *t) {
 }
 
 
-static void toggle_menu(lv_event_t *e) {
+static void open_settings(lv_event_t *e) {
     (void) e;
-    lv_obj_set_hidden(menu, !lv_obj_is_hidden(menu));
-}
-
-static void open_applications(lv_event_t *e) {
-    (void) e;
-    loader_ask();
-    esp_restart();
+    settings_view_open();
 }
 
 static void open_history(lv_event_t *e) {
@@ -676,16 +611,12 @@ static void make_line(lv_obj_t *screen) {
     lv_obj_set_style_bg_color(line, C_LINE, 0);
     lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
     const int32_t h = font(TEXT_30)->line_height;
-    typed.room = plain(line);
-    lv_obj_set_pos(typed.room, TYPED_X, (LINE_H - h) / 2);
-    lv_obj_set_size(typed.room, LINE_W - TYPED_X - LINE_PAD, h);
-    typed.hint = text(typed.room, TEXT_30, C_HINT);
-    lv_obj_set_x(typed.hint, CURSOR_W + 5);
+    line_edit_create(&typed.edit, line, font(TEXT_30), C_LINE_TEXT, typed.text, TYPED_ROOM);
+    lv_obj_set_pos(typed.edit.view, TYPED_X, (LINE_H - h) / 2);
+    lv_obj_set_width(typed.edit.view, LINE_W - TYPED_X - LINE_PAD);
+    typed.hint = text(typed.edit.view, TEXT_30, C_HINT);
+    lv_obj_set_x(typed.hint, LINE_EDIT_CURSOR_W + 5);
     lv_label_set_text(typed.hint, "Say something");
-    typed.before = text(typed.room, TEXT_30, C_LINE_TEXT);
-    typed.after = text(typed.room, TEXT_30, C_LINE_TEXT);
-    typed.pinyin = text(typed.room, TEXT_30, C_CURSOR);
-    lv_obj_set_style_text_decor(typed.pinyin, LV_TEXT_DECOR_UNDERLINE, 0);
     typed.note = text(line, TEXT_22, C_HINT);
     lv_obj_align(typed.note, LV_ALIGN_RIGHT_MID, -LINE_PAD, 0);
     typed.sign = plain(line);
@@ -698,12 +629,7 @@ static void make_line(lv_obj_t *screen) {
     lv_obj_add_event_cb(typed.sign, tap_language, LV_EVENT_CLICKED, NULL);
     typed.sign_text = text(typed.sign, TEXT_22, C_TEXT);
     lv_obj_center(typed.sign_text);
-    typed.cursor = plain(typed.room);
-    lv_obj_set_pos(typed.cursor, 0, 6);
-    lv_obj_set_size(typed.cursor, CURSOR_W, h - 12);
-    lv_obj_set_style_bg_color(typed.cursor, C_CURSOR, 0);
-    lv_obj_set_style_bg_opa(typed.cursor, LV_OPA_COVER, 0);
-    cover(PLANE_LINE, PLANE_LINE_SIDES, LINE_X, LINE_Y, LINE_W, LINE_H, LINE_RADIUS);
+    cover_line();
 }
 
 
@@ -712,7 +638,7 @@ static void make_top(lv_obj_t *screen) {
     lv_obj_set_size(gear, 88, 72);
     lv_obj_align(gear, LV_ALIGN_TOP_RIGHT, 0, 0);
     lv_obj_set_clickable(gear, true);
-    lv_obj_add_event_cb(gear, toggle_menu, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(gear, open_settings, LV_EVENT_CLICKED, NULL);
     lv_obj_t *sign = lv_label_create(gear);
     lv_obj_set_style_text_font(sign, &lv_font_montserrat_28, 0);
     lv_obj_set_style_text_color(sign, C_TEXT, 0);
@@ -722,23 +648,15 @@ static void make_top(lv_obj_t *screen) {
     lv_obj_align(battery_text, LV_ALIGN_TOP_RIGHT, -90, 20);
     clock_text = text(screen, TEXT_22, C_TEXT);
     lv_obj_align(clock_text, LV_ALIGN_TOP_RIGHT, -164, 20);
-
-    menu = plain(screen);
-    lv_obj_set_size(menu, 280, 84);
-    lv_obj_align(menu, LV_ALIGN_TOP_RIGHT, -24, 72);
-    lv_obj_set_style_radius(menu, BOX_RADIUS, 0);
-    lv_obj_set_style_bg_color(menu, C_BOX, 0);
-    lv_obj_set_style_bg_opa(menu, LV_OPA_COVER, 0);
-    lv_obj_set_clickable(menu, true);
-    lv_obj_add_event_cb(menu, open_applications, LV_EVENT_CLICKED, NULL);
-    lv_obj_center(text(menu, TEXT_26, C_TEXT));
-    lv_label_set_text(lv_obj_get_child(menu, 0), "Applications");
-    lv_obj_set_hidden(menu, true);
 }
 
 
 int talk_view_over(lv_area_t *out) {
     int n = 0;
+    if (settings_view_shown()) {
+        lv_obj_get_coords(settings_view_panel(), &out[0]);
+        return 1;
+    }
     lv_obj_t *const over[TALK_OVER_MAX] = {box.box, box.tag, typed.line, chinese_view_bar(), choices_view_area()};
     for (int i = 0; i < TALK_OVER_MAX; i++) {
         if (!lv_obj_is_hidden(over[i])) {
@@ -749,24 +667,51 @@ int talk_view_over(lv_area_t *out) {
 }
 
 
+// The settings take its place: what she says meanwhile waits
+static void give_way(bool settings) {
+    lv_obj_set_hidden(talk, settings);
+    if (box.saying) {
+        her_face_talking(!settings);
+    }
+    if (settings) {
+        for (plane_t p = PLANE_BOX; p <= PLANE_LINE_SIDES; p++) {
+            planes_cover(p, NULL);
+        }
+        return;
+    }
+    cover_line();
+    if (box.any) {
+        cover_box();
+    }
+}
+
+
 void talk_view_create(lv_obj_t *screen) {
-    make_box(screen);
-    make_line(screen);
-    choices_view_create(screen, picked);
+    talk = plain(screen);
+    lv_obj_set_size(talk, lv_pct(100), lv_pct(100));
+    lv_obj_set_clickable(talk, false);
+    make_box(talk);
+    make_line(talk);
+    choices_view_create(talk, picked);
     questions_set_fit_check(question_fits);
-    chinese_view_create(screen, insert, language_changed);
-    make_top(screen);
+    chinese_view_create(talk, insert, language_changed);
+    make_top(talk);
+    settings_view_create(screen, give_way);
     history_view_create(screen);
     language_changed();
     top(NULL);
     lv_timer_create(take_keys, KEYS_EVERY_MS, NULL);
-    typed.blink = lv_timer_create(blink, BLINK_MS, NULL);
     lv_timer_create(top, TOP_EVERY_MS, NULL);
     box.last_ms = lv_tick_get();
 }
 
 
 bool talk_view_tick(uint32_t now) {
+    if (settings_view_shown()) {
+        chat_feed_poll();
+        box.last_ms = now;
+        return false;
+    }
     if (now - box.last_ms >= FEED_EVERY_MS) {
         box_tick(now);
         box.last_ms = now;

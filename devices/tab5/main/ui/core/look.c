@@ -29,3 +29,9 @@ lv_color_t look_her_colour(void) {
 uint32_t look_her_light(void) {
     return GIRLS[girl()].light;
 }
+
+void look_cover(plane_t across, plane_t down, int32_t x, int32_t y, int32_t w, int32_t h, int32_t radius) {
+    const lv_area_t a = {x + radius, y, x + w - 1 - radius, y + h - 1}, b = {x, y + radius, x + w - 1, y + h - 1 - radius};
+    planes_cover(across, &a);
+    planes_cover(down, &b);
+}

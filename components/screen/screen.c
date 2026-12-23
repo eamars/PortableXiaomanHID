@@ -6,6 +6,7 @@
 
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -16,6 +17,7 @@
 
 #define QUEUE_LEN 32
 #define RUN_EVERY_MS 10
+#define FED_EVERY_MS 1000
 
 // A sender waiting for its command: the argument comes back in it. Freed by whichever of the two lets go last (the
 // sender may have stopped waiting)
@@ -75,6 +77,46 @@ void screen_start(void) {
         lvgl_port_unlock();
     }
     owner = xTaskGetHandle("taskLVGL");     // esp_lvgl_port's task
+}
+
+
+static esp_task_wdt_user_handle_t watched;
+static bool watching;
+
+static void feed(lv_timer_t *t) {
+    (void) t;
+    if (watched != NULL) {
+        esp_task_wdt_reset_user(watched);
+    }
+}
+
+static void watch(void) {
+    const esp_err_t err = esp_task_wdt_add_user("lvgl", &watched);
+    if (err != ESP_OK) {
+        watched = NULL;
+        ESP_LOGE(TAG, "Its task is not watched: %s", esp_err_to_name(err));
+    }
+}
+
+void screen_watch(void) {
+    if (lvgl_port_lock(0)) {
+        watch();
+        lv_timer_create(feed, FED_EVERY_MS, NULL);
+        watching = true;
+        lvgl_port_unlock();
+    }
+}
+
+void screen_watch_pause(bool pause) {
+    if (!watching) {
+        return;
+    }
+    if (pause && watched != NULL) {
+        esp_task_wdt_delete_user(watched);
+        watched = NULL;
+    } else if (!pause && watched == NULL) {
+        watch();
+    }
 }
 
 

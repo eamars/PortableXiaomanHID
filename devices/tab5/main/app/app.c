@@ -81,6 +81,7 @@ void app_main(void) {
     if (panel_start(&disp) == ESP_OK) {
         screen_start();
         screen_run_wait(build_views, &she_is_here, sizeof she_is_here, 5000);
+        screen_watch();
         panel_light(panel_brightness());
     } else {
         ESP_LOGE(TAG, "No screen: the panel or its touch did not start");

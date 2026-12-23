@@ -366,7 +366,11 @@ static void make_table(void) {
     }
     for (size_t i = 0; i < shared; i++) {
         if (device->has_face == NULL || strcmp(SHARED[i].key, "her.face") != 0) {
-            t[all_n++] = SHARED[i];
+            t[all_n] = SHARED[i];
+            if (device->put_on_face != NULL && strcmp(SHARED[i].key, "her.character") == 0) {
+                t[all_n].ask = "Change to %s? Her face changes with her: she starts again.";
+            }
+            all_n++;
         }
     }
     memcpy(&t[all_n], device->own, device->own_count * sizeof *t);
@@ -389,6 +393,7 @@ typedef struct {
     char value[VALUE_BYTES];
     char by[32];                  // who changes it, in words ("" for the owner on a settings page)
     TaskHandle_t waiter;          // NULL: nobody waits for the result
+    settings_done_t done;         // told the result; NULL: nobody
     bool ok;
     char err[96];
     int refs;                     // the waiter and the task: whichever is last frees it
@@ -419,6 +424,9 @@ static void settings_task(void *arg) {
         if (!c->ok) {
             ESP_LOGW("Settings", "%s = %s refused: %s", c->s->key, c->s->kind == SETTING_SECRET ? "(hidden)" : c->value, c->err);
         }
+        if (c->done != NULL) {
+            c->done(c->ok, c->err);
+        }
         if (c->waiter != NULL) {
             xTaskNotifyGive(c->waiter);
         }
@@ -435,7 +443,8 @@ void settings_start(const settings_device_t *this_device) {
                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 
-static bool queue_change(const char *key, const char *value, const char *by, bool wait, char *err, size_t err_size) {
+static bool queue_change(const char *key, const char *value, const char *by, bool wait, settings_done_t done, char *err,
+                         size_t err_size) {
     const setting_t *s = settings_find(key);
     if (s == NULL || s->set == NULL) {
         snprintf(err, err_size, s ? "%s is read only" : "no setting %s", key);
@@ -456,6 +465,7 @@ static bool queue_change(const char *key, const char *value, const char *by, boo
     snprintf(c->by, sizeof c->by, "%s", by ? by : "");
     c->waiter = wait ? xTaskGetCurrentTaskHandle() : NULL;
     c->refs = wait ? 2 : 1;
+    c->done = done;
     if (wait) {
         ulTaskNotifyTake(pdTRUE, 0);   // no stale notification counts as this answer
     }
@@ -467,19 +477,19 @@ static bool queue_change(const char *key, const char *value, const char *by, boo
     if (!wait) {
         return true;
     }
-    const bool done = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WAIT_MS)) != 0;
-    const bool ok = done && c->ok;
-    snprintf(err, err_size, "%s", done ? c->err : "no answer in time");
+    const bool answered = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WAIT_MS)) != 0;
+    const bool ok = answered && c->ok;
+    snprintf(err, err_size, "%s", answered ? c->err : "no answer in time");
     release(c);
     return ok;
 }
 
 bool settings_set(const char *key, const char *value, char *err, size_t err_size) {
-    return queue_change(key, value, NULL, true, err, err_size);
+    return queue_change(key, value, NULL, true, NULL, err, err_size);
 }
 
 bool settings_set_by(const char *key, const char *value, const char *by, char *err, size_t err_size) {
-    return queue_change(key, value, by, true, err, err_size);
+    return queue_change(key, value, by, true, NULL, err, err_size);
 }
 
 bool settings_dress(const char *kind, const char *item, char *err, size_t err_size) {
@@ -488,9 +498,12 @@ bool settings_dress(const char *kind, const char *item, char *err, size_t err_si
     return settings_set_by(key, item, "you", err, err_size);
 }
 
-void settings_change(const char *key, const char *value) {
+void settings_change(const char *key, const char *value, settings_done_t done) {
     char err[96];
-    if (!queue_change(key, value, NULL, false, err, sizeof err)) {
-        ESP_LOGW("Settings", "%s = %s not changed: %s", key, value, err);
+    if (!queue_change(key, value, NULL, false, done, err, sizeof err)) {
+        ESP_LOGW("Settings", "%s not changed: %s", key, err);
+        if (done != NULL) {
+            done(false, err);
+        }
     }
 }
