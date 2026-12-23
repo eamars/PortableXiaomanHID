@@ -14,7 +14,7 @@ Without --host it drives the one unit on the network (find).
   her on|off                  her own agent answers her events and the chat (on), or not: another agent drives her
   screen [file.png]           what the screen shows, as LVGL draws it
   log [--follow]              the unit's log
-  ota [firmware.bin]          upload build/XiaomanHID.bin and wait until the unit runs it and keeps it
+  ota [firmware.bin]          upload devices/face/build/XiaomanHID.bin and wait until the unit runs it and keeps it
   face [face.bin]             upload tools/face_bake/board/xiaoman.bin; the unit restarts
   restart
   touch <x> <y> [<to_x> <to_y>] [--ms 100]
@@ -51,6 +51,7 @@ import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+BUILD = ROOT / "devices" / "face" / "build"     # the unit's firmware, as idf.py builds it
 
 
 def find(seconds=2.0):
@@ -117,7 +118,7 @@ class Unit:
 
 
 def elf_sha():
-    return hashlib.sha256((ROOT / "build" / "XiaomanHID.elf").read_bytes()).hexdigest()[:16]
+    return hashlib.sha256((BUILD / "XiaomanHID.elf").read_bytes()).hexdigest()[:16]
 
 
 def measure(unit, seconds, demo):
@@ -348,7 +349,7 @@ def main():
                 break
             time.sleep(1)
     elif cmd == "ota":
-        path = pathlib.Path(args[0]) if args else ROOT / "build" / "XiaomanHID.bin"
+        path = pathlib.Path(args[0]) if args else BUILD / "XiaomanHID.bin"
         want = elf_sha() if not args else None
         t = time.time()
         print(unit.post("/ota", path.read_bytes(), timeout=120), f"({path.stat().st_size // 1024} KB, {time.time() - t:.0f} s)")

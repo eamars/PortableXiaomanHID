@@ -1,4 +1,4 @@
-"""Her animation on the computer: the board's clock (main/ui/views/face_view.c: tick_cb, layers_tick, her expressions,
+"""Her animation on the computer: the board's clock (devices/face/main/ui/views/face_view.c: tick_cb, layers_tick, her expressions,
 moments, looks, glances, blinks, the lids an opening eye passes, her blush fading), stepped every 10 ms in 32-bit
 floats as the chip computes, each frame drawn by render.Board from her pack. Her bangs hang still, she does not talk,
 and the layout does not change: what a script of expressions and looks shows.

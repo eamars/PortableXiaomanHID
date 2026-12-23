@@ -38,7 +38,7 @@ idf_component_register(
     INCLUDE_DIRS ${MAIN_INCLUDE_DIRS}
     REQUIRES ${ALL_DEPS}
     EMBED_TXTFILES tools/chat_page.html tools/settings_page.html
-                   ../harness/characters/claude_chan.md ../harness/characters/deepseek_chan.md
+                   ../../../harness/characters/claude_chan.md ../../../harness/characters/deepseek_chan.md
     # The skins' button trims (ADR-009, from the Open Weapon Mount Computer: skins/README.md)
     EMBED_FILES skins/claude_action.bin skins/claude_confirm.bin skins/claude_pressed.bin skins/deepseek_action.bin
                 skins/deepseek_confirm.bin skins/deepseek_neutral.bin skins/deepseek_pressed.bin)
@@ -50,7 +50,7 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=lvgl_port_lock")
 # Her face, baked by tools/face_bake/bake_board.py: `idf.py flash` writes it to the `face` partition when it is there
 # (over Wi-Fi: POST it to the remote control's /face)
 set(FACE_CHARACTER "xiaoman" CACHE STRING "The character whose face idf.py flash writes")
-set(FACE_PACK "${CMAKE_SOURCE_DIR}/tools/face_bake/board/${FACE_CHARACTER}.bin")
+set(FACE_PACK "${CMAKE_SOURCE_DIR}/../../tools/face_bake/board/${FACE_CHARACTER}.bin")
 if(EXISTS "${FACE_PACK}")
     esptool_py_flash_to_partition(flash "face" "${FACE_PACK}")
 else()

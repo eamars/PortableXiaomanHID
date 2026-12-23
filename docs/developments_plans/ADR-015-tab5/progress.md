@@ -14,3 +14,8 @@ What it means for step 6:
 - **Its candidates must be filtered.** Over every syllable, 42,247 of 98,100 candidates have a character GB2312, and so the font, does not have: rare and traditional ones (155 of them among the first five).
 - **Picking part of what was typed** fixes that part, and the first candidate is then the whole: the input shows what is fixed and offers the rest.
 - **What it needs from the system:** files, one lock and the time of day. It reads its dictionary and writes its learned words with ordinary file calls, one of them cutting a file short (`ftruncate`): to check on the card.
+
+## Step 2: room for two devices (open)
+
+- **The unit's project is in `devices/face`** (2026-12-24), its own drivers with it; `components/` keeps what a second device can use. Built from there, the firmware is the one before the move: the same 9,700 symbols with the same sizes, the same settings, the same partition table, 32 bytes longer in all.
+- **Left:** the update over Wi-Fi and her checks on the unit itself (it was off); the shared parts moved to `components/`, each when the Tab5 first needs it.

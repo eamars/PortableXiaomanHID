@@ -3,7 +3,7 @@
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\fonts\\make_bubble_font.py [path to NotoSansSC]
 
-Writes two fonts into main/fonts/, with LVGL's lv_font_conv (Node.js; once: npm install --prefix tools\\fonts
+Writes two fonts into devices/face/main/fonts/, with LVGL's lv_font_conv (Node.js; once: npm install --prefix tools\\fonts
 lv_font_conv):
   font_bubble_20      ASCII, the punctuation and symbols, and GB2312's 3,755 common hanzi
   font_bubble_20_ext  GB2312's 3,008 less common hanzi; LVGL turns to it for a character the first lacks
@@ -38,7 +38,7 @@ def gb2312(rows):
 
 
 def convert(name, symbols):
-    out = ROOT / "main" / "fonts" / f"{name}.c"
+    out = ROOT / "devices" / "face" / "main" / "fonts" / f"{name}.c"
     out.parent.mkdir(parents=True, exist_ok=True)
     args = ["--font", str(FONT), "--size", str(SIZE), "--bpp", str(BPP), "--format", "lvgl", "--no-compress",
             "--symbols", symbols, "--lv-include", "lvgl.h", "--lv-font-name", name, "-o", str(out)]

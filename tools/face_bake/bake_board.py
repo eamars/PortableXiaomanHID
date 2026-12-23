@@ -1,6 +1,6 @@
 """Bake one character's face for the board: her layer set at the panel's pixels, for each layout, into one file written
 to the board's `face` partition (idf.py flash does it when the file is there; the remote control's /face upload does it
-over Wi-Fi). The board composes her layers (main/ui/core/face_layers.c).
+over Wi-Fi). The board composes her layers (devices/face/main/ui/core/face_layers.c).
 
 For each layout of the screen (in landscape the face alone, or the face beside the speech bubble; in portrait one layout,
 the face high enough for the bubble to fit below it): where the face's centre is on the canvas and how large it is
