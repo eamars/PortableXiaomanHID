@@ -4,6 +4,7 @@
 
 #include "card.h"
 #include "crash_report.h"
+#include "display_stats.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_app_desc.h"
@@ -11,6 +12,9 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "firmware.h"
+#include "girl.h"
+#include "her_face.h"
+#include "her_view.h"
 #include "keyboard.h"
 #include "log_ring.h"
 #include "nvs_flash.h"
@@ -28,9 +32,11 @@
 
 
 static void build_views(void *arg) {
-    (void) arg;
     touch_start();
-    start_view_create();
+    display_stats_start(lv_display_get_default(), NULL);
+    if (!*(bool *) arg || !her_view_create()) {
+        start_view_create();
+    }
 }
 
 
@@ -59,11 +65,15 @@ void app_main(void) {
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
     card_start();       // before the screen, which says so when there is none
+    bool she_is_here = girl_load();
+    if (she_is_here) {
+        her_face_dress();
+    }
 
     lv_display_t *disp = NULL;
     if (panel_start(&disp) == ESP_OK) {
         screen_start();
-        screen_run_wait(build_views, NULL, 0, 5000);
+        screen_run_wait(build_views, &she_is_here, sizeof she_is_here, 5000);
         panel_light(LIGHT_PCT);
     } else {
         ESP_LOGE(TAG, "No screen: the panel or its touch did not start");

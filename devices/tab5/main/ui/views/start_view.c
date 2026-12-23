@@ -5,6 +5,7 @@
 
 #include "card.h"
 #include "esp_system.h"
+#include "girl.h"
 #include "keyboard.h"
 #include "loader.h"
 #include "lvgl.h"
@@ -32,10 +33,9 @@ static void look(lv_timer_t *timer) {
     static const char *const CARD[] = {
         [CARD_NONE] = "No SD card. Her pictures and her memory are on it.",
         [CARD_NOT_HERS] = "This SD card has no xiaoman folder. Her pictures and her memory go there.",
-        [CARD_READY] = "SD card: ready",
     };
     char line[160], address[24];
-    say(card_line, CARD[card_state()]);
+    say(card_line, card_state() == CARD_READY ? girl_problem() : CARD[card_state()]);
     say(keyboard_line, keyboard_present() ? "Keyboard: on" : "Keyboard: not there");
     const bool set_up = wifi_setting_up();
     if (set_up) {
@@ -47,11 +47,11 @@ static void look(lv_timer_t *timer) {
         snprintf(line, sizeof line, "Wi-Fi: not connected; the radio %s", radio_state());
     }
     say(network_line, line);
-    if (set_up && lv_obj_has_flag(code, LV_OBJ_FLAG_HIDDEN)) {
+    if (set_up && lv_obj_is_hidden(code)) {
         wifi_setup_code(line, sizeof line);
         lv_qrcode_update(code, line, strlen(line));
     }
-    lv_obj_set_flag(code, LV_OBJ_FLAG_HIDDEN, !set_up);
+    lv_obj_set_hidden(code, !set_up);
 }
 
 
@@ -100,7 +100,7 @@ static lv_obj_t *add_line(int y, const char *text) {
 void start_view_create(void) {
     lv_obj_t *screen = lv_screen_active();
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x10141F), 0);
-    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(screen, false);
     lv_obj_t *title = add_line(56, "XiaomanHID");
     lv_obj_set_style_text_font(title, &lv_font_montserrat_40, 0);
     card_line = add_line(170, "");
@@ -122,7 +122,7 @@ void start_view_create(void) {
     lv_obj_set_style_border_width(code, 16, 0);
     lv_obj_set_style_border_color(code, lv_color_white(), 0);
     lv_obj_align(code, LV_ALIGN_BOTTOM_RIGHT, -60, -56);
-    lv_obj_add_flag(code, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(code, true);
 
     look(NULL);
     lv_timer_create(look, LOOK_EVERY_MS, NULL);

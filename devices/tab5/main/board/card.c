@@ -2,10 +2,13 @@
 
 #include "card.h"
 
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "bsp/m5stack_tab5.h"
 #include "driver/gpio.h"
+#include "esp_heap_caps.h"
 #include "esp_ldo_regulator.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
@@ -83,4 +86,37 @@ esp_err_t card_start(void) {
 card_state_t card_state(void) {
     struct stat st;
     return !s_mounted ? CARD_NONE : stat(HER_FOLDER, &st) == 0 && S_ISDIR(st.st_mode) ? CARD_READY : CARD_NOT_HERS;
+}
+
+#define READ_PIECE (256 * 1024)
+#define READ_ALIGN 128                  /* the cache's line: the card's reads go straight into PSRAM */
+
+void *card_read(const char *path, size_t *size) {
+    struct stat st;
+    const int f = s_mounted ? open(path, O_RDONLY) : -1;
+    if (f < 0) {
+        return NULL;
+    }
+    const int64_t t0 = esp_timer_get_time();
+    uint8_t *data = fstat(f, &st) == 0 && st.st_size > 0 ?
+                    heap_caps_aligned_alloc(READ_ALIGN, (st.st_size + READ_ALIGN - 1) / READ_ALIGN * READ_ALIGN, MALLOC_CAP_SPIRAM) : NULL;
+    size_t at = 0;
+    while (data != NULL && at < (size_t) st.st_size) {
+        const size_t left = (size_t) st.st_size - at;
+        const ssize_t n = read(f, data + at, left < READ_PIECE ? left : READ_PIECE);
+        if (n <= 0) {
+            heap_caps_free(data);
+            data = NULL;
+            break;
+        }
+        at += (size_t) n;
+    }
+    close(f);
+    if (data == NULL) {
+        ESP_LOGE(TAG, "%s could not be read", path);
+        return NULL;
+    }
+    ESP_LOGI(TAG, "%s: %u KB read in %lld ms", path, (unsigned) (at / 1024), (esp_timer_get_time() - t0) / 1000);
+    *size = at;
+    return data;
 }
