@@ -117,7 +117,7 @@ void app_main(void) {
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     ESP_ERROR_CHECK(gpio_install_isr_service(0));   // the panel's TE line and the touch screen
 
-    face_pack_init();   // without a face the screen says so, and the remote control can upload one
+    face_pack_init(FACE_PSRAM_LEFT);   // without a face the screen says so, and the remote control can upload one
     face_view_start();  // what she wore, out of flash: here, not on the screen's task (ADR-013)
 
     lv_display_t *disp = NULL;

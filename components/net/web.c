@@ -449,9 +449,7 @@ static esp_err_t ota_sink(void *ctx, const void *data, size_t len) {
 
 
 static esp_err_t ota_post(httpd_req_t *req) {
-    if (device->seen != NULL) {
-        device->seen("a firmware upload began");
-    }
+    web_seen("a firmware upload began");
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (part == NULL || req->content_len == 0 || req->content_len > part->size) {
         return web_reply(req, "400 Bad Request", "text/plain", "no room for this firmware\n");
@@ -509,7 +507,14 @@ static esp_err_t answer(httpd_req_t *req) {
     return ret;
 }
 
-static esp_err_t serve(const httpd_uri_t *uris, size_t n) {
+void web_seen(const char *why) {
+    if (device->seen != NULL) {
+        device->seen(why);
+    }
+}
+
+
+esp_err_t web_add(const httpd_uri_t *uris, size_t n) {
     for (size_t i = 0; i < n; i++) {
         httpd_uri_t u = uris[i];
         u.user_ctx = (void *) u.handler;
@@ -542,8 +547,8 @@ esp_err_t web_start(const web_device_t *d) {
         {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
         {.uri = "/press", .method = HTTP_POST, .handler = press_post},
     };
-    ESP_RETURN_ON_ERROR(serve(URIS, sizeof URIS / sizeof URIS[0]), TAG, "requests");
-    ESP_RETURN_ON_ERROR(serve(d->uris, d->uri_count), TAG, "the device's requests");
+    ESP_RETURN_ON_ERROR(web_add(URIS, sizeof URIS / sizeof URIS[0]), TAG, "requests");
+    ESP_RETURN_ON_ERROR(web_add(d->uris, d->uri_count), TAG, "the device's requests");
     ESP_LOGI(TAG, "Remote control on port %d", REMOTE_HTTP_PORT);
     return ESP_OK;
 }

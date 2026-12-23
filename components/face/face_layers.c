@@ -12,7 +12,7 @@
 #define TAG "FaceLayers"
 
 #define ITEMS_MAX 28
-#define LINE_PX 480                // the screen's longer side, and then some
+#define LINE_PX 640                // the widest frame she is composed into (the Tab5's), and then some
 #define TURN_Y_SHARE 0.6f           // a nod moves the layers less than a turn: the face is longer than it is wide
 
 // One layer as drawn: its picture, where it is moved to, and the layer whose alpha clips it (an iris by its eye white)
@@ -31,6 +31,8 @@ static struct {
     char layout[12];
     uint16_t *frame;
     int32_t w, h;
+    const uint16_t *behind;         // the picture under her (face_layers_behind), its rows behind_w px long; NULL: black
+    int32_t behind_w;
     float turn;                     // px a layer of depth 1 moves for a full turn, on this layout
     int32_t eyes_x, eyes_y;
     item_t shown[ITEMS_MAX];
@@ -47,6 +49,12 @@ static const face_image_t *layer(const char *key) {
     char name[48];                  // the pack's names are under 32 bytes; a longer one is simply not found
     snprintf(name, sizeof(name), "%s/%s", fl.layout, key);
     return face_pack_find(name);
+}
+
+
+void face_layers_behind(const uint16_t *picture, int32_t row_px) {
+    fl.behind = picture;
+    fl.behind_w = row_px;
 }
 
 
@@ -343,7 +351,11 @@ static void compose_runs(const item_t *it, int32_t iy, int32_t ox, int32_t sx1, 
 static void compose(const item_t *items, int n, const lv_area_t *r) {
     const int32_t x1 = r->x1, x2 = r->x2;
     for (int32_t y = r->y1; y <= r->y2; y++) {
-        memset(&line[x1], 0, (size_t) (x2 - x1 + 1) * 2);
+        if (fl.behind != NULL) {
+            memcpy(&line[x1], &fl.behind[y * fl.behind_w + x1], (size_t) (x2 - x1 + 1) * 2);
+        } else {
+            memset(&line[x1], 0, (size_t) (x2 - x1 + 1) * 2);
+        }
         for (int i = 0; i < n; i++) {
             const item_t *it = &items[i];
             const face_image_t *img = it->img;

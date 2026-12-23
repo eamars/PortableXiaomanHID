@@ -22,7 +22,7 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-012](ADR-012-standby/README.md) | Her screen dark while nobody is with her, and how fast she answers in every state | Built | |
 | [ADR-013](ADR-013-wardrobe/README.md) | Her clothes and her makeup, changed by her | Built | |
 | [ADR-014](ADR-014-screen-fade/README.md) | Her screen fades in and out, and never shows white | Built | |
-| [ADR-015](ADR-015-tab5/README.md) | Her on the Tab5, a visual novel you type to | Open | Step 3's last check, the owner's finger and keys; then steps 4 to 7: her on the Tab5 |
+| [ADR-015](ADR-015-tab5/README.md) | Her on the Tab5, a visual novel you type to | Open | Steps 4 to 7: her on the Tab5 |
 
 ## Parked
 

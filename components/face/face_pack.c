@@ -5,13 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "app_cfg.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "shared_cfg.h"
 
 #define TAG "FacePack"
 
@@ -52,7 +52,8 @@ static pack_image_t *images = NULL;
 static uint32_t image_count = 0;
 static const esp_partition_t *face_part;
 static SemaphoreHandle_t lock;          // what is in PSRAM: changed by tasks that may read flash, and the screen's (frees)
-static const void *all_mapped;          // all of her read from flash (no room in PSRAM at start), else NULL
+static const void *all_mapped;          // all of her where she lies: a pack in memory (face_pack_use), or in flash when
+                                        // PSRAM had no room at start. Else NULL
 
 // The layouts her images are in ("face", "talk", "portrait"; "" for what no layout has: her texts), and whether each
 // is wanted in PSRAM. Her texts always are
@@ -110,36 +111,29 @@ static int by_name(const void *a, const void *b) {
 }
 
 
-esp_err_t face_pack_init(void) {
-    const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "face");
-    ESP_RETURN_ON_FALSE(part != NULL, ESP_ERR_NOT_FOUND, TAG, "no `face` partition");
-
-    const void *map = NULL;
-    esp_partition_mmap_handle_t handle;
-    ESP_RETURN_ON_ERROR(esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &map, &handle), TAG, "mmap");
-
+// Her pack's table, each entry checked, from a pack at `map`; *bytes: what of her is always used (not her wardrobe)
+static esp_err_t read_table(const void *map, size_t size, uint32_t *bytes) {
     const pack_header_t *head = map;
-    if (memcmp(head->magic, FACE_PACK_MAGIC, 4) != 0 || head->count == 0 || head->count > FACE_PACK_MAX_IMAGES) {
-        ESP_LOGE(TAG, "No face in the `face` partition (write one with idf.py flash or the remote control's /face)");
-        esp_partition_munmap(handle);
+    if (size < sizeof *head || memcmp(head->magic, FACE_PACK_MAGIC, 4) != 0 || head->count == 0 || head->count > FACE_PACK_MAX_IMAGES ||
+        size < sizeof *head + head->count * sizeof(pack_entry3_t)) {
+        ESP_LOGE(TAG, "No face there (bake one with tools/face_bake/bake_board.py, and upload it)");
         return ESP_ERR_INVALID_STATE;
     }
     if (head->version != FACE_PACK_VERSION && head->version != 3) {
-        ESP_LOGE(TAG, "The face in the `face` partition is of version %" PRIu32 ", not %d: bake it again "
-                 "(tools/face_bake/bake_board.py) and upload it", head->version, FACE_PACK_VERSION);
-        esp_partition_munmap(handle);
+        ESP_LOGE(TAG, "The face is of version %" PRIu32 ", not %d: bake it again (tools/face_bake/bake_board.py) and "
+                 "upload it", head->version, FACE_PACK_VERSION);
         return ESP_ERR_INVALID_STATE;
     }
 
     images = heap_caps_calloc(head->count, sizeof(pack_image_t), HEAPS_CAPS_ALLOC_DEFAULT_FLAGS);
     ESP_RETURN_ON_FALSE(images != NULL, ESP_ERR_NO_MEM, TAG, "table");
 
-    uint32_t bytes = 0;
+    *bytes = 0;
     for (uint32_t i = 0; i < head->count; i++) {
         const pack_entry3_t e = ((const pack_entry3_t *) (head + 1))[i];
         const uint64_t px = (uint64_t) e.w * e.h;
         const uint64_t need = e.format == FORMAT_RGB565A8 ? px * 3 : e.format == FORMAT_RGB565 ? px * 2 : e.size;
-        const bool inside = (uint64_t) e.offset + e.size <= part->size && e.size == need && e.format <= FORMAT_RUNS;
+        const bool inside = (uint64_t) e.offset + e.size <= size && e.size == need && e.format <= FORMAT_RUNS;
         if (!inside || (e.format == FORMAT_RUNS &&
                         (e.offset % 4 != 0 || !runs_whole((const uint8_t *) map + e.offset, e.size, e.h)))) {
             ESP_LOGE(TAG, "Image %" PRIu32 " (%.*s) is damaged", i, FACE_PACK_NAME_LEN, e.name);
@@ -173,33 +167,63 @@ esp_err_t face_pack_init(void) {
             continue;
         }
         if (!of_wardrobe(img->name)) {
-            bytes += e.size;
+            *bytes += e.size;
         }
     }
     // By name: a layer is looked up some twenty times each time her face changes, among five hundred
     qsort(images, image_count, sizeof *images, by_name);
-    face_part = part;
     lock = xSemaphoreCreateMutex();
+    return ESP_OK;
+}
+
+
+// All of her read where she lies
+static void in_place(const void *map) {
+    all_mapped = map;
+    for (uint32_t i = 0; i < image_count; i++) {
+        images[i].image.dsc.data = (const uint8_t *) map + images[i].offset;
+    }
+}
+
+
+esp_err_t face_pack_use(const void *data, size_t size) {
+    uint32_t bytes;
+    ESP_RETURN_ON_ERROR(read_table(data, size, &bytes), TAG, "her pack");
+    in_place(data);
+    ESP_LOGI(TAG, "Face: %" PRIu32 " images, %u KB, in PSRAM", image_count, (unsigned) (size / 1024));
+    return ESP_OK;
+}
+
+
+esp_err_t face_pack_init(size_t keep_free) {
+    const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "face");
+    ESP_RETURN_ON_FALSE(part != NULL, ESP_ERR_NOT_FOUND, TAG, "no `face` partition");
+
+    const void *map = NULL;
+    esp_partition_mmap_handle_t handle;
+    ESP_RETURN_ON_ERROR(esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &map, &handle), TAG, "mmap");
+
+    uint32_t bytes;
+    const esp_err_t read = read_table(map, part->size, &bytes);
+    face_part = part;
     esp_partition_munmap(handle);
+    ESP_RETURN_ON_ERROR(read, TAG, "the `face` partition");
 
     // Her face is copied into PSRAM: while any flash is mapped, every write to flash (her storage, settings) switches
     // the cache off, PSRAM with it, and the screen stops for each erase (ADR-010). At start all of it, then only her
     // orientation's layouts once she is up (face_pack_keep_only). Read from flash only if it would not leave the rest
-    // of the firmware its PSRAM (FACE_PSRAM_LEFT): without it nothing else starts
+    // of the firmware its PSRAM (keep_free): without it nothing else starts
     const size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    if (free_psram < bytes + FACE_PSRAM_LEFT || sync(true, FACE_PSRAM_LEFT) != ESP_OK) {
+    if (free_psram < bytes + keep_free || sync(true, keep_free) != ESP_OK) {
         for (uint32_t i = 0; i < image_count; i++) {
             heap_caps_free(images[i].copy);
             images[i].copy = NULL;
         }
-        ESP_RETURN_ON_ERROR(esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &all_mapped, &handle), TAG,
-                            "mmap");
-        for (uint32_t i = 0; i < image_count; i++) {
-            images[i].image.dsc.data = (const uint8_t *) all_mapped + images[i].offset;
-        }
+        ESP_RETURN_ON_ERROR(esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &map, &handle), TAG, "mmap");
+        in_place(map);
         ESP_LOGW(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, read from flash (%u KB of PSRAM free, %u KB kept for the "
                  "rest): each flash erase stops the screen", image_count, bytes / 1024, (unsigned) (free_psram / 1024),
-                 (unsigned) (FACE_PSRAM_LEFT / 1024));
+                 (unsigned) (keep_free / 1024));
         return ESP_OK;
     }
     ESP_LOGI(TAG, "Face: %" PRIu32 " images, %" PRIu32 " KB, in PSRAM", image_count, bytes / 1024);

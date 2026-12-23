@@ -15,6 +15,7 @@
 #include "esp_timer.h"
 #include "events.h"
 #include "face_view.h"
+#include "her_face.h"
 #include "standby.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -328,7 +329,7 @@ static void body_task(void *arg) {
         // Her bangs follow the motion across the screen
         float up[2], right[2];
         screen_axes(face_view_rotation(), up, right);
-        face_view_motion(acc[0] * right[0] + acc[1] * right[1], (b.g[0] * right[0] + b.g[1] * right[1]) / G);
+        her_face_motion(acc[0] * right[0] + acc[1] * right[1], (b.g[0] * right[0] + b.g[1] * right[1]) / G);
 
         sleep_tick(now);
         pose_tick(now);

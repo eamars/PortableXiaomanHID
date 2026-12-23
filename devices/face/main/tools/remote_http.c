@@ -25,6 +25,8 @@
 #include "esp_lvgl_port.h"
 #include "lvgl.h"
 #include "face_view.h"
+#include "her_face.h"
+#include "her_web.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl_display.h"
@@ -127,44 +129,26 @@ static const char HELP[] =
 
 
 static esp_err_t stats_get(httpd_req_t *req) {
-    display_stats_t s;
-    display_stats_take(&s);
+    char shared[REPLY_SIZE], buf[REPLY_SIZE + 512];
+    display_stats_describe(shared, sizeof shared);
     display_flush_timing_t t;
     display_flush_take_timing(&t);
     const esp_flash_counters_t f = *esp_flash_get_counters();     // what was written to flash, and how long it held
     esp_flash_reset_counters();
-    const uint32_t screen = DISP_H_RES_PIXEL * DISP_V_RES_PIXEL;
-    char buf[REPLY_SIZE];
     snprintf(buf, sizeof(buf),
-             "{\"window_ms\":%lu,\"refreshes\":%lu,\"refresh_avg_us\":%lu,\"refresh_max_us\":%lu,"
-             "\"render_avg_us\":%lu,\"render_max_us\":%lu,\"flushed_px\":%llu,\"flushed_max_px\":%lu,"
-             "\"full_flushes\":%lu,\"screen_px\":%lu,\"flushes\":%lu,\"write_avg_us\":%lu,\"write_max_us\":%lu,"
-             "\"te_wait_avg_us\":%lu,\"te_wait_max_us\":%lu,\"touch_reads\":%lu,\"touch_wait_avg_us\":%lu,"
-             "\"touch_wait_max_us\":%lu,\"answers\":%lu,\"answer_avg_us\":%lu,\"answer_max_us\":%lu,\"unanswered\":%lu,"
-             "\"stretch_max_us\":%lu,\"long_stretches\":%lu,\"flash_erases\":%lu,\"flash_erase_us\":%lu,"
-             "\"flash_writes\":%lu,\"flash_write_bytes\":%lu,\"flash_write_us\":%lu,\"flush_calls\":%lu,"
-             "\"flush_call_us\":%lu,\"flush_wait_us\":%lu}",
-             (unsigned long) s.window_ms, (unsigned long) s.refreshes, (unsigned long) s.refresh_avg_us,
-             (unsigned long) s.refresh_max_us, (unsigned long) s.render_avg_us, (unsigned long) s.render_max_us,
-             (unsigned long long) s.flushed_px, (unsigned long) s.flushed_max_px, (unsigned long) s.full_flushes,
-             (unsigned long) screen, (unsigned long) t.frames, (unsigned long) t.write_avg_us,
-             (unsigned long) t.write_max_us, (unsigned long) t.te_wait_avg_us, (unsigned long) t.te_wait_max_us,
-             (unsigned long) s.touch_reads, (unsigned long) s.touch_wait_avg_us, (unsigned long) s.touch_wait_max_us,
-             (unsigned long) s.answers, (unsigned long) s.answer_avg_us, (unsigned long) s.answer_max_us,
-             (unsigned long) s.unanswered, (unsigned long) s.stretch_max_us, (unsigned long) s.long_stretches,
-             (unsigned long) f.erase.count, (unsigned long) f.erase.time, (unsigned long) f.write.count,
-             (unsigned long) f.write.bytes, (unsigned long) f.write.time, (unsigned long) s.flush_calls,
-             (unsigned long) s.flush_call_us, (unsigned long) s.flush_wait_us);
+             "{%s,\"flushes\":%lu,\"write_avg_us\":%lu,\"write_max_us\":%lu,\"te_wait_avg_us\":%lu,\"te_wait_max_us\":%lu,"
+             "\"flash_erases\":%lu,\"flash_erase_us\":%lu,\"flash_writes\":%lu,\"flash_write_bytes\":%lu,"
+             "\"flash_write_us\":%lu}",
+             shared, (unsigned long) t.frames, (unsigned long) t.write_avg_us, (unsigned long) t.write_max_us,
+             (unsigned long) t.te_wait_avg_us, (unsigned long) t.te_wait_max_us, (unsigned long) f.erase.count,
+             (unsigned long) f.erase.time, (unsigned long) f.write.count, (unsigned long) f.write.bytes,
+             (unsigned long) f.write.time);
     return web_reply_json(req, buf);
 }
 
 
 #define LINES_JSON "application/x-ndjson; charset=utf-8"
 #define RECORDS_CHUNK (24 * 1024)
-
-static esp_err_t events_get(httpd_req_t *req) {
-    return web_lines_get(req, events_read, WEB_CHUNK, "text/plain; charset=utf-8", "X-Events-Next");
-}
 
 // Her round trip, a record a line (ADR-012, rtt.h)
 static esp_err_t rtt_get(httpd_req_t *req) {
@@ -200,18 +184,6 @@ static esp_err_t speed_post(httpd_req_t *req) {
 }
 
 
-// Her wardrobe (ADR-013): what she wears and every item she has
-static esp_err_t wardrobe_get(httpd_req_t *req) {
-    char *buf = malloc(4096);
-    if (buf == NULL) {
-        return httpd_resp_send_500(req);
-    }
-    face_view_wardrobe(buf, 4096);
-    const esp_err_t ret = web_reply(req, "200 OK", "application/json", buf);
-    free(buf);
-    return ret;
-}
-
 // Put on an item of her wardrobe (item=<name>), or take off her accessory or makeup (item=none&kind=accessory|makeup)
 static esp_err_t wear_post(httpd_req_t *req) {
     static const char *const KEYS[WEAR_KINDS] = {"wardrobe.outfit", "wardrobe.accessory", "wardrobe.makeup"};
@@ -230,7 +202,7 @@ static esp_err_t wear_post(httpd_req_t *req) {
         }
     } else {
         for (int k = 0; k < WEAR_KINDS; k++) {
-            const int n = face_view_wardrobe_items((wear_kind_t) k, list, sizeof list);
+            const int n = her_face_wardrobe_items((wear_kind_t) k, list, sizeof list);
             for (const char *o = list; n > 0 && *o; o += strlen(o) + 1) {
                 if (!strcmp(o, item)) {
                     kind = (wear_kind_t) k;
@@ -262,15 +234,6 @@ static esp_err_t pm_get(httpd_req_t *req) {
 }
 
 
-static esp_err_t faces_get(httpd_req_t *req) {
-    const char *text = face_pack_text("faces");
-    if (text == NULL) {
-        return web_reply(req, "404 Not Found", "text/plain", "her face pack lists no faces: bake it again (bake_board.py)\n");
-    }
-    return web_reply(req, "200 OK", "text/plain; charset=utf-8", text);
-}
-
-
 static esp_err_t her_get(httpd_req_t *req) {
     return web_reply(req, "200 OK", "text/plain", her_on() ? "on\n" : "off\n");
 }
@@ -283,27 +246,6 @@ static esp_err_t her_post(httpd_req_t *req) {
     }
     her_set_on(on[0] != '0');
     return her_get(req);
-}
-
-
-static esp_err_t express_post(httpd_req_t *req) {
-    standby_show("the remote control showed a face");      // something to show: the screen lights (ADR-012)
-    char name[24];
-    if (!web_query(req, "name", name, sizeof(name)) || !face_view_express(name)) {
-        return web_reply(req, "400 Bad Request", "text/plain", "unknown expression\n");
-    }
-    return web_reply(req, "200 OK", "text/plain", "ok\n");
-}
-
-
-static esp_err_t look_post(httpd_req_t *req) {
-    standby_show("the remote control turned her eyes");      // something to show: the screen lights (ADR-012)
-    char dir[16], ms[16];
-    const uint32_t hold = web_query(req, "ms", ms, sizeof(ms)) ? strtoul(ms, NULL, 10) : 2000;
-    if (!web_query(req, "dir", dir, sizeof(dir)) || !face_view_look(dir, hold)) {
-        return web_reply(req, "400 Bad Request", "text/plain", "unknown direction\n");
-    }
-    return web_reply(req, "200 OK", "text/plain", "ok\n");
 }
 
 
@@ -445,15 +387,6 @@ static esp_err_t event_post(httpd_req_t *req) {
 }
 
 
-static esp_err_t nudge_post(httpd_req_t *req) {
-    standby_show("the remote control moved her hair");      // something to show: the screen lights (ADR-012)
-    char x[12] = "0";
-    web_query(req, "x", x, sizeof(x));
-    face_view_nudge(strtof(x, NULL));
-    return web_reply(req, "200 OK", "text/plain", "ok\n");
-}
-
-
 static esp_err_t tear_free_post(httpd_req_t *req) {
     char on[4] = "1";
     web_query(req, "on", on, sizeof(on));
@@ -474,52 +407,6 @@ static esp_err_t touch_post(httpd_req_t *req) {
         return web_reply(req, "503 Service Unavailable", "text/plain", "no face\n");
     }
     return web_reply(req, "200 OK", "text/plain", "ok\n");
-}
-
-
-// Her clock, for recording her frame by frame: run=0 stops it, step=N moves it N ms on (drawing as it goes, every
-// 10 ms, as the running clock would), run=1 lets it run again. A restart lets it run
-static bool clock_stopped;
-
-static esp_err_t clock_post(httpd_req_t *req) {
-    standby_show("the remote control is recording her");      // something to show: the screen lights (ADR-012)
-    char v[12];
-    screen_read_lock(true);     // it stands in for the screen's clock: what it asks of her runs here, now
-    if (web_query(req, "run", v, sizeof(v))) {
-        char seed[12];
-        const bool seeded = v[0] == '0' && web_query(req, "seed", seed, sizeof(seed));
-        if (lvgl_port_lock(1000)) {
-            if (v[0] == '0' && !clock_stopped) {
-                lvgl_port_stop();
-                clock_stopped = true;
-            } else if (v[0] != '0' && clock_stopped) {
-                lvgl_port_resume();
-                clock_stopped = false;
-            }
-            face_view_fix(seeded ? strtoul(seed, NULL, 10) : 0);
-            lvgl_port_unlock();
-        }
-    } else if (web_query(req, "step", v, sizeof(v)) && clock_stopped) {
-        const uint32_t ms = strtoul(v, NULL, 10);
-        if (lvgl_port_lock(1000)) {
-            screen_run_waiting();       // what she was told before this step, at the step's start (as animate.py does)
-            lv_timer_enable(true);
-            for (uint32_t t = 0; t < ms; t += 10) {
-                lv_tick_inc(10);
-                lv_timer_handler();
-            }
-            lv_timer_enable(false);
-            lvgl_port_unlock();
-        }
-    } else {
-        screen_read_lock(false);
-        return web_reply(req, "400 Bad Request", "text/plain", "clock?run=0|1, or clock?step=ms when stopped\n");
-    }
-    screen_read_lock(false);
-    char buf[48];
-    snprintf(buf, sizeof(buf), "{\"stopped\":%s,\"ms\":%lu}", clock_stopped ? "true" : "false",
-             (unsigned long) lv_tick_get());
-    return web_reply_json(req, buf);
 }
 
 
@@ -893,32 +780,25 @@ static void busy(bool on) {
 esp_err_t remote_http_start(void) {
     static const httpd_uri_t URIS[] = {
         {.uri = "/stats", .method = HTTP_GET, .handler = stats_get},
-        {.uri = "/events", .method = HTTP_GET, .handler = events_get},
         {.uri = "/rtt", .method = HTTP_GET, .handler = rtt_get},
         {.uri = "/standby", .method = HTTP_GET, .handler = standby_get},
         {.uri = "/standby", .method = HTTP_POST, .handler = standby_post},
         {.uri = "/pm", .method = HTTP_GET, .handler = pm_get},
-        {.uri = "/wardrobe", .method = HTTP_GET, .handler = wardrobe_get},
         {.uri = "/wear", .method = HTTP_POST, .handler = wear_post},
         {.uri = "/speed", .method = HTTP_POST, .handler = speed_post},
         {.uri = "/ask", .method = HTTP_POST, .handler = ask_post},
         {.uri = "/questions", .method = HTTP_GET, .handler = questions_get},
         {.uri = "/answer", .method = HTTP_POST, .handler = answer_post},
         {.uri = "/her", .method = HTTP_GET, .handler = her_get},
-        {.uri = "/faces", .method = HTTP_GET, .handler = faces_get},
         {.uri = "/her", .method = HTTP_POST, .handler = her_post},
-        {.uri = "/express", .method = HTTP_POST, .handler = express_post},
-        {.uri = "/look", .method = HTTP_POST, .handler = look_post},
         {.uri = "/say", .method = HTTP_POST, .handler = say_post},
         {.uri = "/demo", .method = HTTP_POST, .handler = demo_post},
         {.uri = "/rotate", .method = HTTP_POST, .handler = rotate_post},
         {.uri = "/body", .method = HTTP_GET, .handler = body_get},
-        {.uri = "/nudge", .method = HTTP_POST, .handler = nudge_post},
         {.uri = "/imu", .method = HTTP_POST, .handler = imu_post},
         {.uri = "/event", .method = HTTP_POST, .handler = event_post},
         {.uri = "/tear_free", .method = HTTP_POST, .handler = tear_free_post},
         {.uri = "/touch", .method = HTTP_POST, .handler = touch_post},
-        {.uri = "/clock", .method = HTTP_POST, .handler = clock_post},
         {.uri = "/face", .method = HTTP_POST, .handler = face_post},
         {.uri = "/ui", .method = HTTP_POST, .handler = ui_post},
         {.uri = "/settings", .method = HTTP_GET, .handler = settings_page_get},
@@ -937,6 +817,7 @@ esp_err_t remote_http_start(void) {
         .busy = busy, .seen = standby_show, .finger_made = display_probe_indev, .finger_moved = display_probe_touched,
     };
     ESP_RETURN_ON_ERROR(web_start(&DEVICE), TAG, "start");
+    ESP_RETURN_ON_ERROR(her_web_start(), TAG, "her requests");
     speed_hold(SPEED_WEB, false);    // speed_start held it until the server says itself when it is busy
     return ESP_OK;
 }

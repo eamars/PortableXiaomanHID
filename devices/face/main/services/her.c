@@ -18,6 +18,7 @@
 #include "events.h"
 #include "esp_netif_types.h"
 #include "face_view.h"
+#include "her_face.h"
 #include "face_pack.h"
 #include "body.h"
 #include "power.h"
@@ -225,7 +226,7 @@ bool her_on(void) {
 // ------------------------------------------------------------ what the harness shows
 // Her face rests on her mood, which her feelings make and time fades
 static void show_mood(void) {
-    face_view_mood(mood_expression(plat_epoch()));
+    her_face_mood(mood_expression(plat_epoch()));
 }
 
 
@@ -273,7 +274,7 @@ static void ui_thinking(const char *s, size_t n) {
     if (mode != 1) {
         if (mode == 0) {
             rtt_ask(RTT_THINK, NULL);
-            face_view_express("thinking");
+            her_face_express("thinking");
         }
         chat_puts(mode ? "\n" : "");
         thinking_line = true;
@@ -299,8 +300,8 @@ static bool face_this_turn;   // she showed an expression this turn: it stays th
 static void ui_face(const char *expression, const char *look) {
     rtt_ask(RTT_FACE, expression);
     face_this_turn = true;
-    face_view_express(expression);
-    face_view_look(look, LOOK_HOLD_MS);
+    her_face_express(expression);
+    her_face_look(look, LOOK_HOLD_MS);
     chat_line("[face: %s, looking %s]", expression, look);
 }
 
@@ -313,7 +314,7 @@ static const char *ui_faces(void) {
 // Her wardrobe (ADR-013), for her dress tool: her face pack's, read once when her agent opens
 static const char *ui_wardrobe(void) {
     static char text[2048];
-    face_view_wardrobe_text(text, sizeof text);
+    her_face_wardrobe_text(text, sizeof text);
     return text;
 }
 
@@ -330,7 +331,7 @@ static bool ui_dress(const char *kind, const char *item, char *out, size_t n) {
 }
 
 static void ui_worn(char *out, size_t n) {
-    face_view_worn_words(out, n);
+    her_face_worn_words(out, n);
 }
 
 static void ui_sensors(char *out, size_t n) {
@@ -971,7 +972,7 @@ static void turn(const char *text) {
     // Her engine gave nothing usable, nor answered in her words: a line in her place, the device's (ADR-011)
     if (!answered && words_n == 0 && ag.placeholder[0]) {
         chat_line("[in her place] %s", ag.placeholder);
-        face_view_settle();
+        her_face_settle();
         rtt_ask(RTT_WORDS, NULL);
         say_words(ag.placeholder);
         rtt_end(false);
@@ -983,9 +984,9 @@ static void turn(const char *text) {
     }
     show_mood();
     if (face_this_turn) {
-        face_view_express(ag.face);   // her expression again after "thinking"; it fades once her words have gone
+        her_face_express(ag.face);   // her expression again after "thinking"; it fades once her words have gone
     } else {
-        face_view_settle();           // "thinking" ends: her mood's face
+        her_face_settle();           // "thinking" ends: her mood's face
     }
     if (words_n) {
         rtt_ask(RTT_WORDS, NULL);

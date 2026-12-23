@@ -6,8 +6,8 @@
 #include "esp_err.h"
 #include "lvgl.h"
 
-// The character's face as baked by tools/face_bake/bake_board.py, read in place from the `face` partition: the base
-// picture of each layout and each part's states, each at its place on the (rotated) panel
+// The character's face as baked by tools/face_bake/bake_board.py: each layout's layers in each of their states, each at
+// its place on the (rotated) panel. From the `face` partition, or a file the device has read into memory
 
 typedef struct {
     lv_image_dsc_t dsc;             // for a text entry: its bytes in data and data_size
@@ -16,8 +16,13 @@ typedef struct {
     bool runs;                      // stored as runs of each row, not as whole rows (face_layers.c reads it)
 } face_image_t;
 
-// Map the partition and check it. Fails (and every lookup returns NULL) when no face has been written
-esp_err_t face_pack_init(void);
+// Her pack in the `face` partition, checked, and copied into PSRAM if that leaves keep_free for the rest. Fails (and
+// every lookup returns NULL) when no face has been written
+esp_err_t face_pack_init(size_t keep_free);
+
+// Her pack in memory, `size` bytes kept by the caller for good: checked, and used where it is. Then all of her is always
+// there: the functions below that copy and let go have nothing to do
+esp_err_t face_pack_use(const void *data, size_t size);
 
 // Any entry by its name, e.g. "face/eyelash_calm_L" or "expressions"; NULL if it is not in the pack
 const face_image_t *face_pack_find(const char *name);

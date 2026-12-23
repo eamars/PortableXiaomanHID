@@ -29,6 +29,8 @@ set(ALL_DEPS
     network_provisioning
     joltwallet__littlefs
     harness
+    events
+    face
     net
     screen
     unit_base

@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "face_pack.h"
 #include "face_view.h"
+#include "her_face.h"
 #include "firmware.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -377,18 +378,18 @@ static bool reset_set(const char *value, char *err, size_t err_size) {
 
 // What she wears (ADR-013): an outfit, what she wears on her head and her makeup, of her face's wardrobe. Put on by
 // this task: it copies them out of flash
-static int outfit_choices(char *out, size_t size) { return face_view_wardrobe_items(WEAR_OUTFIT, out, size); }
-static int accessory_choices(char *out, size_t size) { return face_view_wardrobe_items(WEAR_ACCESSORY, out, size); }
-static int makeup_choices(char *out, size_t size) { return face_view_wardrobe_items(WEAR_MAKEUP, out, size); }
+static int outfit_choices(char *out, size_t size) { return her_face_wardrobe_items(WEAR_OUTFIT, out, size); }
+static int accessory_choices(char *out, size_t size) { return her_face_wardrobe_items(WEAR_ACCESSORY, out, size); }
+static int makeup_choices(char *out, size_t size) { return her_face_wardrobe_items(WEAR_MAKEUP, out, size); }
 
 static void outfit_get(char *out, size_t size) {
-    if (!face_view_worn(WEAR_OUTFIT, out, size)) {
+    if (!her_face_worn(WEAR_OUTFIT, out, size)) {
         snprintf(out, size, "Her own clothes (her face has no wardrobe)");
     }
 }
 
 static void worn_or_none(wear_kind_t kind, char *out, size_t size) {
-    if (!face_view_worn(kind, out, size) || !out[0]) {
+    if (!her_face_worn(kind, out, size) || !out[0]) {
         snprintf(out, size, "none");
     }
 }
@@ -398,11 +399,11 @@ static void makeup_get(char *out, size_t size) { worn_or_none(WEAR_MAKEUP, out, 
 
 static bool wear_set(wear_kind_t kind, const char *v, char *err, size_t n) {
     char list[512];
-    const int count = face_view_wardrobe_items(kind, list, sizeof list);
+    const int count = her_face_wardrobe_items(kind, list, sizeof list);
     const char *o = list;
     for (int i = 0; i < count; i++, o += strlen(o) + 1) {
         if (!strcmp(o, v)) {
-            return face_view_wear(kind, v, settings_changed_by(), err, n);
+            return her_face_wear(kind, v, settings_changed_by(), err, n);
         }
     }
     snprintf(err, n, count ? "not one of hers" : "her face has no wardrobe");

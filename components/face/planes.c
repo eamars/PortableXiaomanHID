@@ -1,8 +1,8 @@
 #include "planes.h"
 
-static lv_area_t covered[PLANE_COUNT];
-static bool covering[PLANE_COUNT];
-static bool whole[PLANE_COUNT];     // the whole screen, however it is turned
+static lv_area_t covered[PLANES_MAX];
+static bool covering[PLANES_MAX];
+static bool whole[PLANES_MAX];     // the whole screen, however it is turned
 static void (*uncover_cb)(const lv_area_t *area);
 
 
@@ -13,7 +13,7 @@ static lv_area_t screen_area(void) {
 
 
 void planes_cover(plane_t plane, const lv_area_t *opaque) {
-    if (plane >= PLANE_COUNT) {
+    if (plane >= PLANES_MAX) {
         return;
     }
     const bool was = covering[plane];
@@ -42,7 +42,7 @@ void planes_cover_screen(plane_t plane, bool covers) {
 
 int planes_covered(lv_area_t *out) {
     int n = 0;
-    for (int i = 0; i < PLANE_COUNT; i++) {
+    for (int i = 0; i < PLANES_MAX; i++) {
         if (covering[i]) {
             out[n++] = whole[i] ? screen_area() : covered[i];
         }
@@ -53,7 +53,7 @@ int planes_covered(lv_area_t *out) {
 
 bool planes_cover_all(void) {
     const lv_area_t all = screen_area();
-    for (int i = 0; i < PLANE_COUNT; i++) {
+    for (int i = 0; i < PLANES_MAX; i++) {
         if (covering[i] && whole[i]) {
             return true;
         }

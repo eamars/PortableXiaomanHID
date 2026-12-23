@@ -16,7 +16,8 @@ Without --host it drives the one unit on the network (find).
   log [--follow]              the unit's log
   ota [firmware.bin]          upload the build of the device it is (devices/<device>/build) and wait until it runs and
                               is kept
-  face [face.bin]             upload tools/face_bake/board/xiaoman.bin; the unit restarts
+  face [name | face.bin]      upload a girl's face, tools/face_bake/board/<name>.bin (xiaoman); on the Tab5 its own
+                              (board/tab5/), with the picture behind her, onto its card. It restarts
   restart
   touch <x> <y> [<to_x> <to_y>] [--ms 100]
                               a touch at x, y on the screen as she is drawn (to to_x, to_y: a stroke; --ms 700 or
@@ -378,8 +379,14 @@ def main():
                      (f" (firmware {check['failed']} failed and was replaced)" if check.get("failed") else ""))
         print(f"running {new}" + ("" if want is None else " (the new build)") + ", kept")
     elif cmd == "face":
-        path = pathlib.Path(args[0] if args else ROOT / "tools" / "face_bake" / "board" / "xiaoman.bin")
+        device = unit.get_json("/status").get("device", "face")
+        folder = ROOT / "tools" / "face_bake" / "board" / ("tab5" if device == "tab5" else "")
+        what = args[0] if args else "xiaoman"
+        path = pathlib.Path(what) if what.endswith(".bin") else folder / f"{what}.bin"
         t = time.time()
+        scene = folder / "scenes" / path.name
+        if device == "tab5" and scene.exists():         # the picture behind her goes with her
+            print("scene:", unit.post(f"/scene?name={path.stem}", scene.read_bytes(), timeout=300).strip())
         print(unit.post("/face", path.read_bytes(), timeout=300), f"({time.time() - t:.0f} s)")
         print("her:", unit.wait_back()["her"])
     elif cmd == "restart":

@@ -8,6 +8,7 @@
 #include "esp_timer.h"
 #include "events.h"
 #include "face_view.h"
+#include "her_face.h"
 #include "freertos/FreeRTOS.h"
 #include "lvgl.h"
 #include "app_cfg.h"
@@ -71,7 +72,7 @@ static int32_t off_seconds(void) {
 static void fade_done(lv_timer_t *t) {
     (void) t;
     fading = NULL;                       // a timer run once deletes itself
-    face_view_set_dark(true);
+    her_face_set_dark(true);
     display_dark(true);
     speed_hold(SPEED_SCREEN, false);
 }
@@ -99,7 +100,7 @@ static void go(standby_state_t to, const char *cause, int64_t at) {
         speed_hold(SPEED_SCREEN, true);
         display_dark(false);         // lit at her brightness, the screen drawn again
         c.lit = esp_timer_get_time();
-        face_view_set_dark(false);
+        her_face_set_dark(false);
     }
     if (to == STANDBY_DIMMING) {
         set_display_brightness(&io_handle, DIM_PCT < display_brightness() ? DIM_PCT : display_brightness());

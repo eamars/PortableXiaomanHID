@@ -4,7 +4,7 @@ face pack for the board.
 The defaults are animation.json, beside this file, for every character; characters/<name>/animation.json, if she has
 one, replaces what it names (an expression, the blink, a look...). `load` merges them, `check` names every drawing the
 animation uses that her layer set does not have, `compile_pack` writes the pack's texts (`expressions` and
-`animation`, read by face_view.c; `faces`, what an agent may choose, read by her harness), and `parse` reads them back (render.Board, compare.py).
+`animation`, read by her_face.c; `faces`, what an agent may choose, read by her harness), and `parse` reads them back (render.Board, compare.py).
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\animation.py <name> [--faces]
 Checks her animation against her layer set and prints what it compiles to; --faces prints only what her face can

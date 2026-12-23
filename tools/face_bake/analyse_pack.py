@@ -3,7 +3,7 @@ board does with it, per layout: where its bytes go, which layers no state she ca
 layer is always hidden under the layers drawn over it, how much of each state's layer repeats her calm one, and how
 many pixels a whole frame makes the board visit. The numbers behind the asset pipeline's optimizing stage.
 
-States she can reach, as face_view.c draws them: each expression with its own eyes, or her half-shut or shut lids (a
+States she can reach, as her_face.c draws them: each expression with its own eyes, or her half-shut or shut lids (a
 blink), or one eye half-shut (an eye opening or shutting with a change of expression); with its own mouth or a talking
 one (talk_a, talk, surprised); with her calm skin under a fading blush.
 

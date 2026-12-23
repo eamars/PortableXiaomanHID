@@ -27,6 +27,10 @@ typedef struct {
 
 // Serve them. `device` is kept, not copied
 esp_err_t web_start(const web_device_t *device);
+// More requests, from a part two devices share, after web_start. `uris` is kept, not copied
+esp_err_t web_add(const httpd_uri_t *uris, size_t n);
+// Something came that a person should see (the device's `seen`)
+void web_seen(const char *why);
 bool web_running(void);
 // Where the server's handle is kept (an httpd_handle_t *, as the Wi-Fi set-up takes it), which the set-up shares: its
 // access point serves the provisioning app on the same port

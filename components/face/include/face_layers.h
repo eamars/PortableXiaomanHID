@@ -6,7 +6,7 @@
 #include "lvgl.h"
 
 // Her face composed from her layers (a version 3 or 4 face pack, tools/face_bake/bake_board.py) into a frame the size of the
-// screen: her back, her skin, her nose, each eye (its white, its iris clipped by the white, its lashes), her brows, her
+// screen, or of her part of it: her back, her skin, her nose, each eye (its white, its iris clipped by the white, its lashes), her brows, her
 // mouth, her front hair and what she wears in it. A small turn of her head moves each layer by its depth; her gaze
 // moves her irises. Only the rectangle that changed is composed again.
 
@@ -31,7 +31,11 @@ typedef struct {
     uint8_t changing, wear_new, wear_old;
 } face_layers_state_t;
 
-// Start composing a layout ("face", "talk", "portrait") into `frame` (RGB565, w × h). False if the pack has none
+// The picture under her, which the frame starts from (RGB565, its rows row_px long, at least as large as the frame and
+// kept by the caller): for a layout baked with nothing behind her. NULL, as at start: black. Before face_layers_open
+void face_layers_behind(const uint16_t *picture, int32_t row_px);
+
+// Start composing a layout ("face", "talk", "portrait", "tab5") into `frame` (RGB565, w × h). False if the pack has none
 bool face_layers_open(const char *layout, uint16_t *frame, int32_t w, int32_t h);
 
 // Whether that layout is open and composed in that frame: showing it again needs only what changed since

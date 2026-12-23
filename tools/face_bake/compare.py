@@ -8,7 +8,7 @@ talking one, her blush whole or half faded; her looks; and for every pair of exp
 were; one blush to another, the old one whole and the new one not yet) and the frame half way (glides, head and blush
 half way).
 
-usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\compare.py <name> [--pack PATH] [--out NAME]
+usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\compare.py <name> [--pack PATH] [--out NAME] [--tab5]
 Writes logs/compare_<out or name>.json (every frame's numbers) and logs/compare_<out or name>.png (the frames that
 differ most: design, board, difference), and prints a summary per layout and kind of frame.
 """
@@ -25,7 +25,7 @@ from render import Board, Design, difference, frame, pack_animation
 
 HERE = pathlib.Path(__file__).parent
 REPO = HERE.parents[1]
-LAYOUTS = ("portrait", "face", "talk")
+LAYOUTS = {"face": ("portrait", "face", "talk"), "tab5": ("tab5",)}
 CLEAR = 24                                      # of 255: a pixel this different is clearly different
 
 
@@ -92,11 +92,13 @@ def frames(board):
 def main():
     args = sys.argv[1:]
     name = args[0]
-    pack = pathlib.Path(args[args.index("--pack") + 1]) if "--pack" in args else HERE / "board" / f"{name}.bin"
-    out_name = args[args.index("--out") + 1] if "--out" in args else name
+    device = "tab5" if "--tab5" in args else "face"
+    folder = HERE / "board" / ("tab5" if device == "tab5" else "")
+    pack = pathlib.Path(args[args.index("--pack") + 1]) if "--pack" in args else folder / f"{name}.bin"
+    out_name = args[args.index("--out") + 1] if "--out" in args else name + ("_tab5" if device == "tab5" else "")
     report, worst = {}, []
     t0 = time.time()
-    for layout in LAYOUTS:
+    for layout in LAYOUTS[device]:
         board, design = Board(pack, layout), Design(name, layout)
         rows = []
         for kind, label, f in frames(board):
