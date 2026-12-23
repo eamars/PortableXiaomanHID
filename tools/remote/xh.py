@@ -18,7 +18,7 @@ Without --host it drives the one unit on the network (find).
                               is kept
   face [name | face.bin]      upload a girl's face, tools/face_bake/board/<name>.bin (xiaoman); on the Tab5 its own
                               (board/tab5/), with the picture behind her and the fonts, onto its card. It restarts
-  fonts                       only the fonts (tools/fonts/make_tab5_fonts.py), onto the Tab5's card
+  fonts                       only the fonts (tools/fonts/make_tab5_fonts.py) and the pinyin dictionary, onto the Tab5's card
   restart
   touch <x> <y> [<to_x> <to_y>] [--ms 100]
                               a touch at x, y on the screen as she is drawn (to to_x, to_y: a stroke; --ms 700 or
@@ -259,9 +259,11 @@ def chat_follow(unit, at, timeout=600):
 
 
 def fonts(unit):
-    """The fonts of the Tab5's screens onto its card"""
+    """The fonts of the Tab5's screens, and the dictionary of its Chinese typing, onto its card"""
     for path in sorted((ROOT / "tools" / "fonts" / "tab5").glob("*.bin")):
         print(f"{path.stem}:", unit.post(f"/font?name={path.stem}", path.read_bytes(), timeout=300).strip())
+    pinyin = ROOT / "devices" / "tab5" / "components" / "pinyin" / "google" / "dict_pinyin.dat"
+    print("pinyin:", unit.post("/pinyin", pinyin.read_bytes(), timeout=300).strip())
 
 
 def backup(unit, folder):

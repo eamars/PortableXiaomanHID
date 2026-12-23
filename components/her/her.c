@@ -1215,7 +1215,10 @@ static void her_task(void *arg) {
         busy = true;
         working(true);
         const int64_t msg_at = sent_take();
-        chat_line("\nyou> %s", msg);
+        chat_line("");
+        chat_puts("you> ");          // whole, however long
+        chat_puts(msg);
+        chat_puts("\n");
         if (!on && strcmp(msg, "/reload") != 0) {
             chat_line("[harness] Her agent is off: another agent drives the unit (POST /her?on=1 turns her on)");
         } else if (!strcmp(msg, "/reload")) {

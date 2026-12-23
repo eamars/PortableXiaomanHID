@@ -5,6 +5,8 @@
 #include <time.h>
 
 #include "chat_feed.h"
+#include "chinese.h"
+#include "chinese_view.h"
 #include "esp_system.h"
 #include "fonts.h"
 #include "her.h"
@@ -13,6 +15,7 @@
 #include "keyboard.h"
 #include "loader.h"
 #include "look.h"
+#include "pinyin.h"
 #include "planes.h"
 #include "power.h"
 #include "words.h"
@@ -36,6 +39,10 @@
 #define LINE_H 62
 #define LINE_RADIUS 14
 #define LINE_PAD 24
+#define TYPED_X 74                  // after the language's sign
+#define SIGN_X 16
+#define SIGN_W 44
+#define SIGN_H 40
 #define CURSOR_W 3
 #define DOT 14
 
@@ -66,7 +73,7 @@ static struct {
 } box;
 
 static struct {
-    lv_obj_t *line, *room, *before, *cursor, *after, *hint;
+    lv_obj_t *line, *room, *before, *pinyin, *cursor, *after, *hint, *sign, *sign_text;
     lv_timer_t *blink;
     char text[TYPED_MAX + 1];
     size_t at;                      // where the cursor is
@@ -263,15 +270,21 @@ static void line_changed(void) {
     s[typed.at] = '\0';
     set_text(typed.before, s);
     s[typed.at] = kept;
-    lv_obj_set_hidden(typed.hint, s[0] != '\0');
+    // What is typed in pinyin, not picked yet, stands at the cursor, underlined
+    char pinyin[PINYIN_WORDS_MAX];
+    pinyin_line(pinyin, sizeof pinyin);
+    set_text(typed.pinyin, pinyin);
+    lv_obj_set_hidden(typed.hint, s[0] != '\0' || pinyin[0] != '\0');
     lv_obj_update_layout(typed.room);
-    const int32_t w = words_width(font(TEXT_30), typed.text, typed.at), room = lv_obj_get_width(typed.room) - CURSOR_W - 1;
+    const int32_t before_w = words_width(font(TEXT_30), typed.text, typed.at);
+    const int32_t w = before_w + words_width(font(TEXT_30), pinyin, strlen(pinyin)), room = lv_obj_get_width(typed.room) - CURSOR_W - 1;
     if (w - from > room) {
         from = w - room;
     } else if (w < from) {
         from = w;
     }
     lv_obj_set_x(typed.before, -from);
+    lv_obj_set_x(typed.pinyin, before_w - from);
     lv_obj_set_x(typed.cursor, w - from);
     lv_obj_set_x(typed.after, w - from + CURSOR_W);
     lv_obj_set_hidden(typed.cursor, false);             // lit while you type
@@ -279,9 +292,46 @@ static void line_changed(void) {
 }
 
 
+static void insert(const char *words) {
+    const size_t n = strlen(typed.text), more = strlen(words);
+    if (n + more <= TYPED_MAX) {
+        memmove(typed.text + typed.at + more, typed.text + typed.at, n - typed.at + 1);
+        memcpy(typed.text + typed.at, words, more);
+        typed.at += more;
+    }
+    line_changed();
+}
+
+
+static void show_language(void) {
+    const bool chinese = chinese_on();
+    lv_obj_set_hidden(typed.sign, !chinese_ready());        // no dictionary: English is all there is
+    set_text(typed.sign_text, chinese ? "中" : "En");
+    lv_obj_set_style_bg_color(typed.sign, chinese ? C_CURSOR : C_SIGN_OFF, 0);
+    lv_obj_set_style_text_color(typed.sign_text, chinese ? C_TEXT : C_LINE_TEXT, 0);
+}
+
+static void language_changed(void) {
+    show_language();
+    line_changed();
+}
+
+static void tap_language(lv_event_t *e) {
+    (void) e;
+    chinese_view_switch();
+}
+
+
 static void line_key(uint32_t key) {
     char *s = typed.text;
     const size_t n = strlen(s);
+    if (key == KEY_LANGUAGE) {
+        chinese_view_switch();
+        return;
+    }
+    if (chinese_on() && chinese_view_key(key)) {
+        return;
+    }
     if (key == LV_KEY_ENTER) {
         while (*s == ' ') {
             s++;
@@ -303,9 +353,9 @@ static void line_key(uint32_t key) {
         typed.at = next_letter(s, typed.at);
     } else if (key == LV_KEY_UP) {
         history_view_open();
-    } else if (key >= ' ' && key < 127 && n < TYPED_MAX) {
-        memmove(s + typed.at + 1, s + typed.at, n - typed.at + 1);
-        s[typed.at++] = (char) key;
+    } else if (key >= ' ' && key < 127) {
+        insert((const char[2]) {(char) key, '\0'});
+        return;
     } else {
         return;
     }
@@ -316,8 +366,9 @@ static void line_key(uint32_t key) {
 static void take_keys(lv_timer_t *t) {
     (void) t;
     uint32_t key;
-    while (keyboard_next(&key)) {
+    while (!chinese_busy() && keyboard_next(&key)) {
         key &= ~KEY_HELD;
+        chinese_typed();
         if (history_view_shown()) {
             history_view_key(key);
         } else {
@@ -353,6 +404,9 @@ static void top(lv_timer_t *t) {
         snprintf(s, sizeof s, "%d%%", b.percent);
     }
     set_text(battery_text, s);
+    if (chinese_ready() == lv_obj_is_hidden(typed.sign)) {      // its dictionary has been read
+        show_language();
+    }
 }
 
 
@@ -426,13 +480,25 @@ static void make_line(lv_obj_t *screen) {
     lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
     const int32_t h = font(TEXT_30)->line_height;
     typed.room = plain(line);
-    lv_obj_set_pos(typed.room, LINE_PAD, (LINE_H - h) / 2);
-    lv_obj_set_size(typed.room, LINE_W - 2 * LINE_PAD, h);
+    lv_obj_set_pos(typed.room, TYPED_X, (LINE_H - h) / 2);
+    lv_obj_set_size(typed.room, LINE_W - TYPED_X - LINE_PAD, h);
     typed.hint = text(typed.room, TEXT_30, C_HINT);
     lv_obj_set_x(typed.hint, CURSOR_W + 5);
     lv_label_set_text(typed.hint, "Say something");
     typed.before = text(typed.room, TEXT_30, C_LINE_TEXT);
     typed.after = text(typed.room, TEXT_30, C_LINE_TEXT);
+    typed.pinyin = text(typed.room, TEXT_30, C_CURSOR);
+    lv_obj_set_style_text_decor(typed.pinyin, LV_TEXT_DECOR_UNDERLINE, 0);
+    typed.sign = plain(line);
+    lv_obj_set_pos(typed.sign, SIGN_X, (LINE_H - SIGN_H) / 2);
+    lv_obj_set_size(typed.sign, SIGN_W, SIGN_H);
+    lv_obj_set_ext_click_area(typed.sign, 14);
+    lv_obj_set_style_radius(typed.sign, 8, 0);
+    lv_obj_set_style_bg_opa(typed.sign, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(typed.sign, true);
+    lv_obj_add_event_cb(typed.sign, tap_language, LV_EVENT_CLICKED, NULL);
+    typed.sign_text = text(typed.sign, TEXT_22, C_TEXT);
+    lv_obj_center(typed.sign_text);
     typed.cursor = plain(typed.room);
     lv_obj_set_pos(typed.cursor, 0, 6);
     lv_obj_set_size(typed.cursor, CURSOR_W, h - 12);
@@ -474,7 +540,7 @@ static void make_top(lv_obj_t *screen) {
 
 int talk_view_over(lv_area_t *out) {
     int n = 0;
-    lv_obj_t *const over[TALK_OVER_MAX] = {box.box, box.tag, typed.line};
+    lv_obj_t *const over[TALK_OVER_MAX] = {box.box, box.tag, typed.line, chinese_view_bar()};
     for (int i = 0; i < TALK_OVER_MAX; i++) {
         if (!lv_obj_is_hidden(over[i])) {
             lv_obj_get_coords(over[i], &out[n++]);
@@ -487,9 +553,10 @@ int talk_view_over(lv_area_t *out) {
 void talk_view_create(lv_obj_t *screen) {
     make_box(screen);
     make_line(screen);
+    chinese_view_create(screen, insert, language_changed);
     make_top(screen);
     history_view_create(screen);
-    line_changed();
+    language_changed();
     top(NULL);
     lv_timer_create(take_keys, KEYS_EVERY_MS, NULL);
     typed.blink = lv_timer_create(blink, BLINK_MS, NULL);

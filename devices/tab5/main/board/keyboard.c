@@ -183,6 +183,9 @@ static void event(uint8_t e, int64_t now) {
         return;
     }
     uint32_t key = KEYS[shifted()][r][c];
+    if (key == ' ' && s_held[4][0]) {       /* with Ctrl */
+        key = KEY_LANGUAGE;
+    }
     send(key, 0);
     if (repeats(key)) {
         s_repeat_r = r;

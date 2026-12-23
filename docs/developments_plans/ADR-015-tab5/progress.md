@@ -61,3 +61,16 @@ To know for later steps:
 - **The unit,** which shares this code: her picture to the pixel in three expressions, 11.9 ms a frame (12.7 before), its pages and files as before.
 
 Left for the owner's eyes and hands: which of the keyboard's two lights is the left one; whether the colours can be told apart; the station opened and her opened again, her memory still there; the Tab5 started with its card out.
+
+## Step 6: Chinese (2026-12-24)
+
+**Verdict: works on the hardware keyboard; the owner tries it.** The engine of step 1, its source unchanged, on the Tab5.
+
+- **The twenty sentences of step 1 typed on the Tab5,** each word with Space alone: 17 came right. The other three each want a number key for one or two words (喝 for 和, 一杯 for 已被, 讲个 for 将个), as on the computer.
+- **A letter** keeps the screen busy for 2 to 7 ms: the search, the bar and the line together.
+- **It learns, and keeps it:** 讲个 picked once in two parts is the second candidate after a restart. Written to the card once no key came for 8 s, in 3 to 9 ms. In a first try, which wrote sooner, the screen stood still for over a second once, at about the time of the first write: keys now wait while it writes, and the screen goes on.
+- **Only characters the font has are offered.** The dictionary is read from the card at the start, ready 3.7 s after it.
+- **A conversation in Chinese,** typed in pinyin: she answered in Chinese, her words in the box, her thinking only in the history.
+- **Found on the way:** the chat showed only the first 400 bytes of what you send, about 130 Chinese characters, on both devices (she got all of it). It shows all of it now.
+
+Left for the owner's hands: Ctrl and Space (the remote control used the 中 button).

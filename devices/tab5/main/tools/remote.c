@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "card.h"
+#include "chinese.h"
 #include "display_stats.h"
 #include "firmware.h"
 #include "fonts.h"
@@ -32,6 +33,7 @@ static const char HELP[] =
     "                                card and makes her the girl here; restarts\n"
     "POST /scene?name=<girl>         the body is the picture behind her (board/tab5/scenes/<name>.bin), on the card\n"
     "POST /font?name=text_30         the body is one of its fonts (tools/fonts/tab5/<name>.bin), on the card\n"
+    "POST /pinyin                    the body is the dictionary of its Chinese typing (google/dict_pinyin.dat), on the card\n"
     "POST /press?x=&y=[&to_x=&to_y=][&ms=80]  a finger on the screen (a press, a hold, a swipe)\n"
     "POST /type                      the body's characters (ASCII), as if typed on the keyboard\n"
     "POST /ota                       the body is a new firmware (devices/tab5/build/XiaomanTab5.bin); restarts into it\n"
@@ -88,6 +90,7 @@ esp_err_t remote_start(void) {
         {.uri = "/face", .method = HTTP_POST, .handler = girl_face_post},
         {.uri = "/scene", .method = HTTP_POST, .handler = girl_scene_post},
         {.uri = "/font", .method = HTTP_POST, .handler = font_post},
+        {.uri = "/pinyin", .method = HTTP_POST, .handler = chinese_post},
     };
     static const web_device_t DEVICE = {
         .name = "tab5", .help = HELP, .uris = URIS, .uri_count = sizeof URIS / sizeof URIS[0], .status = status_own,

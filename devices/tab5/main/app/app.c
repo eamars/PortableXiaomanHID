@@ -3,6 +3,7 @@
 // without a card, a keyboard or a radio it starts all the same, and says what it lacks.
 
 #include "card.h"
+#include "chinese.h"
 #include "crash_report.h"
 #include "display_stats.h"
 #include "driver/usb_serial_jtag.h"
@@ -89,6 +90,7 @@ void app_main(void) {
     ESP_ERROR_CHECK_WITHOUT_ABORT(remote_start());      // first: the Wi-Fi set-up serves its pages on it
     radio_start(network_start);
     her_tab5_start();   // her agent, her memory on the card
+    chinese_start();    // the pinyin engine, its dictionary on the card
     lights_start();
     firmware_check_start();     // a new firmware is kept once it shows it works, else the one before runs
 }

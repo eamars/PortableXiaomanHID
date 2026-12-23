@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 
+#include "chinese.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -24,6 +25,7 @@
 #define WHITE 0xffffff
 #define VIOLET 0x9600ff
 #define CYAN 0x00c8ff
+#define ORANGE 0xff5000
 #define GREEN 0x00ff00
 #define DARK 0
 
@@ -67,6 +69,9 @@ static light_t the_tab5s(void) {
     }
     if (!wifi_connected()) {
         return (light_t) {"no Wi-Fi", CYAN, BLINK_SLOW};
+    }
+    if (chinese_on()) {
+        return (light_t) {"Chinese", ORANGE, STEADY};
     }
     if (known && b.charging) {
         return (light_t) {"charging", GREEN, STEADY};

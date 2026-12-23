@@ -13,6 +13,7 @@
 #define C_LINE_TEXT lv_color_hex(0x23243d)
 #define C_HINT lv_color_hex(0x77768c)
 #define C_CURSOR lv_color_hex(0x3f5fb5)
+#define C_SIGN_OFF lv_color_hex(0xdedbea)
 #define C_THINKING lv_color_hex(0xa9a6c2)
 #define C_THINKING_EDGE lv_color_hex(0x5d5b80)
 #define C_TOOL lv_color_hex(0x8fd6cf)

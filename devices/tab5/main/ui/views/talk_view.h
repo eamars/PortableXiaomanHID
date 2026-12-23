@@ -10,7 +10,7 @@
 void talk_view_create(lv_obj_t *screen);
 
 // What of it lies over her now: rectangles of the screen that hold it, corners and all. Returns how many
-#define TALK_OVER_MAX 3
+#define TALK_OVER_MAX 4
 int talk_view_over(lv_area_t *out);
 
 // Whether her words are still appearing in the box. For any task
