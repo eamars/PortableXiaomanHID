@@ -37,3 +37,27 @@ To know for later steps:
 - **A computer that opens the USB port restarts the Tab5,** out of the loader too: everything asked of the loader goes in one connection.
 - **The loader keeps every version it finds:** after an update over Wi-Fi, the next change of application saves that version beside the older one on the card. The list grows by one a version until the older are removed.
 - **The board package warns that long file names are off** at every start; they are on. It looks at a setting ESP-IDF no longer has.
+
+## Step 4: she is on it (2026-12-24)
+
+**Verdict: done.** DeepSeek-chan, her evening room behind her, her expressions, blinks and looks.
+
+- **Her picture is the computer's drawing to the pixel** in four expressions (`check_board.py --tab5`), but where the box and the line lie over her.
+- **She is there 3.5 s after the start,** read from the card at 13.6 MB/s.
+- **Composing her** takes 10.5 ms a frame with both cores, 15.2 with one. Composed and put on the panel band by band, the two at the same time: 14.2 ms on average, 36 at most, while she turns and changes expression without a pause (`bench_board.py --tab5`).
+- **At rest and while she talks** the longest the screen was busy at a time was 30 ms.
+- **The first read of the card after a large upload and a restart failed once,** and the card stayed stuck. It is now brought up afresh and read again, up to three times; the failure has not come back, so this has not been seen to work.
+
+## Step 5: you talk to her (2026-12-24)
+
+**Verdict: works; the owner tries it.**
+
+- **Only what changed is drawn** (the owner's rule: a whole screen takes about 100 ms). A letter typed or said: 1 to 3 ms; a line moving up in the box: 8. The box appearing: 13 to 24 ms, once. The whole screen is drawn only when the history opens or closes.
+- **The box keeps its size,** three lines (the owner's rule); longer words move up inside it. No line starts with a closing mark.
+- **The history scrolls at 22 frames a second** (45 ms for 72 % of the screen). With LVGL's own labels it was 9: they find and draw every letter again for each strip of the screen. Each line is now drawn once and kept. The strips are in the fast memory, which costs 140 KB of it and is worth it: 13 frames a second without.
+- **After a restart** the history holds the end of her conversation, and the box her last words. The web page's chat has it too, on the Tab5 only.
+- **Hard restarts while she writes,** by the reset line, her storage looked through after each: 20 of 20 left it whole, a file being replaced either the old or the new one, her conversation and her state readable, nothing left over. This cuts the chip off, not the card's power.
+- **A key** shows after 25 ms as a rule, at worst about 60, when her head turns at that moment: worked out from the parts, not measured.
+- **The unit,** which shares this code: her picture to the pixel in three expressions, 11.9 ms a frame (12.7 before), its pages and files as before.
+
+Left for the owner's eyes and hands: which of the keyboard's two lights is the left one; whether the colours can be told apart; the station opened and her opened again, her memory still there; the Tab5 started with its card out.

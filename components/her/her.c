@@ -51,6 +51,8 @@ static char settings_path[PATH_LEN];
 static agent_t ag;
 static bool ready;            // her harness is open
 static volatile bool busy;
+static volatile bool opened;   // she was opened, or it was tried
+static volatile bool trouble;  // her engine did not answer the last time, or she could not be opened
 static QueueHandle_t inbox;
 static volatile bool on = true;   // her agent answers (false: another agent drives the unit; ADR-008)
 static uint32_t events_from;      // the first of her events she has not been told of
@@ -90,7 +92,7 @@ static void event_arrived(void) {
 static SemaphoreHandle_t chat_lock;
 static char *chat;            // the chat as text, a ring of CHAT_BYTES
 static size_t chat_start, chat_end;   // positions of the oldest kept byte and the next one
-static int mode;              // 0 between lines, 1 her thinking, 2 her words
+static volatile int mode;     // 0 between lines, 1 her thinking, 2 her words
 static char *words;           // her words in this turn, for the bubble
 static size_t words_n, words_cap;
 
@@ -126,6 +128,10 @@ static void chat_line(const char *fmt, ...) {
 }
 
 size_t her_chat_read(size_t from, char *buf, size_t size, size_t *next) {
+    if (chat_lock == NULL) {        // not started yet
+        *next = 0;
+        return 0;
+    }
     xSemaphoreTake(chat_lock, portMAX_DELAY);
     if (from < chat_start || from > chat_end) {
         from = chat_start;
@@ -202,6 +208,11 @@ static void path_of(char *out, size_t size, const char *rel) {
 
 bool her_busy(void) {
     return busy;
+}
+
+
+her_state_t her_state(void) {
+    return !on || !opened ? HER_OFF : busy ? (mode == 2 ? HER_TALKING : HER_THINKING) : trouble ? HER_TROUBLE : HER_READY;
 }
 
 
@@ -932,6 +943,8 @@ static void open_her(void) {
                         ui_retract, ui_wardrobe, ui_dress, ui_worn};
     char err[300];
     ready = agent_open(&ag, settings_path, data, ui, err, sizeof(err));
+    trouble = !ready;
+    opened = true;
     if (!ready) {
         ESP_LOGW(TAG, "Not started: %s", err);
         chat_line("[harness] Not started: %s. Upload her settings from the computer: "
@@ -945,7 +958,9 @@ static void open_her(void) {
 static bool turn_from_chat;
 
 static void say_words(const char *text) {
-    dev->say(text, turn_from_chat);
+    if (dev->say != NULL) {
+        dev->say(text, turn_from_chat);
+    }
 }
 
 
@@ -968,6 +983,7 @@ static void turn(const char *text) {
     mode = 0;
     face_this_turn = false;
     const bool answered = agent_turn(&ag, text);
+    trouble = !answered;
     if (mode) {
         chat_puts("\n");
         mode = 0;
@@ -1032,11 +1048,114 @@ static void write_builtin_characters(void) {
 }
 
 
+// ---- The chat from before the restart: the end of her conversation, from its transcript, as it was told then
+
+#define EARLIER_READ (96 * 1024)        // of the transcript
+#define EARLIER_CHAT (32 * 1024)        // of the chat made from it
+
+static void earlier_thinking(buf_t *out, const char *s, size_t n) {
+    while (n > 0) {
+        const char *nl = memchr(s, '\n', n);
+        const size_t k = nl != NULL ? (size_t) (nl - s) : n;
+        if (k > 0) {
+            buf_puts(out, "(thinking) ");
+            buf_put(out, s, k);
+            buf_puts(out, "\n");
+        }
+        s += nl != NULL ? k + 1 : k;
+        n -= nl != NULL ? k + 1 : k;
+    }
+}
+
+static void earlier_tool(buf_t *out, const char *name, const jv_t *input) {
+    if (strcmp(name, "face") == 0) {
+        buf_printf(out, "[face: %s, looking %s]\n", jstr(jget(input, "expression"), "as before"), jstr(jget(input, "look"), "centre"));
+        return;
+    }
+    buf_printf(out, "[%s {", name);
+    for (const jv_t *k = input != NULL && input->t == J_OBJ ? input->kid : NULL; k != NULL; k = k->next) {
+        buf_printf(out, "\"%s\":", k->key);
+        put_value(out, k);
+        buf_puts(out, k->next != NULL ? "," : "");
+    }
+    buf_puts(out, "}]\n");
+}
+
+static void earlier_message(buf_t *out, const char *line, size_t n) {
+    jarena_t a = {0};
+    jv_t *m = json_parse(&a, line, n);
+    const bool user = strcmp(jstr(jget(m, "role"), ""), "user") == 0;
+    const jv_t *c = jget(m, "content");
+    for (const jv_t *b = c != NULL && c->t == J_ARR ? c->kid : NULL; b != NULL; b = b->next) {
+        const char *type = jstr(jget(b, "type"), "");
+        const jv_t *t = jget(b, strcmp(type, "thinking") == 0 ? "thinking" : "text");
+        if (strcmp(type, "tool_use") == 0) {
+            earlier_tool(out, jstr(jget(b, "name"), ""), jget(b, "input"));
+        } else if (t == NULL || t->t != J_STR || t->n == 0) {
+            continue;
+        } else if (strcmp(type, "thinking") == 0) {
+            earlier_thinking(out, t->s, t->n);
+        } else if (user) {
+            const bool device = strncmp(t->s, "[device]", 8) == 0;
+            if (!device || strstr(t->s, "Something happened to you") != NULL) {
+                buf_printf(out, "\n%s%s\n", device ? "" : "you> ", t->s);
+            }
+        } else {
+            buf_printf(out, "%s: %s\n", ag.set.name, t->s);
+        }
+    }
+    jarena_free(&a);
+}
+
+static void tell_earlier(void) {
+    char rel[40], path[PATH_LEN];
+    conv_rel(ag.conv, rel, sizeof rel);
+    store_path(path, sizeof path, rel);
+    FILE *f = fopen(path, "rb");
+    char *got = heap_caps_malloc(EARLIER_READ, MALLOC_CAP_SPIRAM);
+    if (f != NULL && got != NULL) {
+        fseek(f, 0, SEEK_END);
+        const long size = ftell(f), from = size > EARLIER_READ ? size - EARLIER_READ : 0;
+        fseek(f, from, SEEK_SET);
+        const char *end = got + fread(got, 1, EARLIER_READ, f), *at = got;
+        if (from > 0) {                                 // it starts inside a message
+            at = memchr(got, '\n', (size_t) (end - got));
+            at = at != NULL ? at + 1 : end;
+        }
+        buf_t out = {0};
+        while (at < end) {
+            const char *nl = memchr(at, '\n', (size_t) (end - at));
+            nl = nl != NULL ? nl : end;
+            at += *at == ',';
+            if (nl > at) {
+                earlier_message(&out, at, (size_t) (nl - at));
+            }
+            at = nl + 1;
+        }
+        const char *s = out.p;
+        if (out.n > EARLIER_CHAT) {                     // from the start of something you said, or that happened
+            s = strstr(out.p + out.n - EARLIER_CHAT, "\n\n");
+        }
+        if (s != NULL && !out.oom) {
+            chat_puts(s);                               // at once: whoever reads it finds all of it or none
+        }
+        buf_free(&out);
+    }
+    heap_caps_free(got);
+    if (f != NULL) {
+        fclose(f);
+    }
+}
+
+
 static void her_task(void *arg) {
     (void) arg;
     plat_finish_changes(dev->storage);
     write_builtin_characters();
     open_her();
+    if (ready && dev->earlier) {
+        tell_earlier();
+    }
     // A quiet compaction due at start needs the engine: give Wi-Fi a moment to connect first
     for (int i = 0; i < 300 && !wifi_connected(); i++) {
         vTaskDelay(pdMS_TO_TICKS(100));

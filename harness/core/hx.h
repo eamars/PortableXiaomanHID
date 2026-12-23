@@ -171,6 +171,7 @@ void agent_after_turn(agent_t *ag);
 // Compacts if the conversation has been quiet long enough; returns true if it did.
 bool agent_idle(agent_t *ag);
 bool agent_compact(agent_t *ag, const char *why);
+void conv_rel(int n, char *out, size_t k);  // a conversation's transcript, in her data folder
 int agent_quiet_left_s(const agent_t *ag);  // seconds until a quiet compaction, or -1 for none
 // A request's measurements (ui.stats' line) in words, for a person: tokens, the cache's share, times, memory
 void agent_stats_words(const char *json, char *out, size_t n);

@@ -6,6 +6,7 @@
 #include "keyboard.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -75,8 +76,7 @@ static int s_version = -1;
 static uint32_t s_events;
 static uint32_t s_last_key;         /* the last key handed on */
 
-/* Its two lights, dark */
-static const uint8_t DARK[9] = {REG_LIGHTS};
+static atomic_uint_fast32_t s_lights[2];
 
 /* ---- the bus -------------------------------------------------------------------------------------------------- */
 
@@ -225,6 +225,30 @@ static void drain(int64_t now) {
     kb_write(clear, sizeof clear);
 }
 
+/* ---- the lights ----------------------------------------------------------------------------------------------- */
+
+void keyboard_lights(uint32_t left, uint32_t right) {
+    atomic_store(&s_lights[0], left);
+    atomic_store(&s_lights[1], right);
+}
+
+static void lights(bool again) {
+    static uint32_t shown[2];
+    const uint32_t want[2] = {atomic_load(&s_lights[0]), atomic_load(&s_lights[1])};
+    if (!again && want[0] == shown[0] && want[1] == shown[1]) {
+        return;
+    }
+    uint8_t out[9] = {REG_LIGHTS};
+    for (int i = 0; i < 2; i++) {
+        out[1 + 4 * i] = want[i] & 0xFF;
+        out[2 + 4 * i] = want[i] >> 8 & 0xFF;
+        out[3 + 4 * i] = want[i] >> 16 & 0xFF;
+    }
+    if (kb_write(out, sizeof out)) {
+        memcpy(shown, want, sizeof shown);
+    }
+}
+
 /* ---- the task ------------------------------------------------------------------------------------------------- */
 
 static void kb_task(void *arg) {
@@ -245,7 +269,7 @@ static void kb_task(void *arg) {
                 }
                 memset(s_held, 0, sizeof s_held);
                 s_repeat_r = -1;
-                kb_write(DARK, sizeof DARK);
+                lights(true);
             }
             if (!s_answers) {
                 vTaskDelay(pdMS_TO_TICKS(CHECK_MS));
@@ -256,6 +280,7 @@ static void kb_task(void *arg) {
             drain(now);
         }
         keys_tick(now);
+        lights(false);
     }
 }
 
@@ -286,7 +311,7 @@ void keyboard_start(void) {
 
 void keyboard_type(uint32_t key) {
     if (s_keys) {
-        xQueueSend(s_keys, &key, 0);
+        xQueueSend(s_keys, &key, pdMS_TO_TICKS(500));
     }
 }
 

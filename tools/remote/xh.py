@@ -17,7 +17,8 @@ Without --host it drives the one unit on the network (find).
   ota [firmware.bin]          upload the build of the device it is (devices/<device>/build) and wait until it runs and
                               is kept
   face [name | face.bin]      upload a girl's face, tools/face_bake/board/<name>.bin (xiaoman); on the Tab5 its own
-                              (board/tab5/), with the picture behind her, onto its card. It restarts
+                              (board/tab5/), with the picture behind her and the fonts, onto its card. It restarts
+  fonts                       only the fonts (tools/fonts/make_tab5_fonts.py), onto the Tab5's card
   restart
   touch <x> <y> [<to_x> <to_y>] [--ms 100]
                               a touch at x, y on the screen as she is drawn (to to_x, to_y: a stroke; --ms 700 or
@@ -257,6 +258,12 @@ def chat_follow(unit, at, timeout=600):
         time.sleep(0.3)
 
 
+def fonts(unit):
+    """The fonts of the Tab5's screens onto its card"""
+    for path in sorted((ROOT / "tools" / "fonts" / "tab5").glob("*.bin")):
+        print(f"{path.stem}:", unit.post(f"/font?name={path.stem}", path.read_bytes(), timeout=300).strip())
+
+
 def backup(unit, folder):
     files = unit.get_json("/files")
     folder.mkdir(parents=True, exist_ok=True)
@@ -385,10 +392,14 @@ def main():
         path = pathlib.Path(what) if what.endswith(".bin") else folder / f"{what}.bin"
         t = time.time()
         scene = folder / "scenes" / path.name
+        if device == "tab5":
+            fonts(unit)
         if device == "tab5" and scene.exists():         # the picture behind her goes with her
             print("scene:", unit.post(f"/scene?name={path.stem}", scene.read_bytes(), timeout=300).strip())
         print(unit.post("/face", path.read_bytes(), timeout=300), f"({time.time() - t:.0f} s)")
         print("her:", unit.wait_back()["her"])
+    elif cmd == "fonts":
+        fonts(unit)
     elif cmd == "restart":
         print(unit.post("/restart"))
         unit.wait_back()

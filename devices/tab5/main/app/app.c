@@ -14,14 +14,18 @@
 #include "firmware.h"
 #include "girl.h"
 #include "her_face.h"
+#include "her.h"
+#include "her_tab5.h"
 #include "her_view.h"
 #include "keyboard.h"
+#include "lights.h"
 #include "log_ring.h"
 #include "nvs_flash.h"
 #include "panel.h"
 #include "power.h"
 #include "radio.h"
 #include "remote.h"
+#include "rtt.h"
 #include "screen.h"
 #include "start_view.h"
 #include "touch.h"
@@ -33,7 +37,7 @@
 
 static void build_views(void *arg) {
     touch_start();
-    display_stats_start(lv_display_get_default(), NULL);
+    display_stats_start(lv_display_get_default(), rtt_frame);
     if (!*(bool *) arg || !her_view_create()) {
         start_view_create();
     }
@@ -61,6 +65,7 @@ void app_main(void) {
     }
     ESP_ERROR_CHECK(ret);
     crash_report_read();
+    her_zone_start();   // the local time, before anything reads the clock
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
@@ -83,5 +88,7 @@ void app_main(void) {
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(remote_start());      // first: the Wi-Fi set-up serves its pages on it
     radio_start(network_start);
+    her_tab5_start();   // her agent, her memory on the card
+    lights_start();
     firmware_check_start();     // a new firmware is kept once it shows it works, else the one before runs
 }

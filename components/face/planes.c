@@ -1,5 +1,7 @@
 #include "planes.h"
 
+#include <string.h>
+
 static lv_area_t covered[PLANES_MAX];
 static bool covering[PLANES_MAX];
 static bool whole[PLANES_MAX];     // the whole screen, however it is turned
@@ -68,4 +70,54 @@ bool planes_cover_all(void) {
 
 void planes_on_uncover(void (*cb)(const lv_area_t *area)) {
     uncover_cb = cb;
+}
+
+
+// ---- Areas ------------------------------------------------------------------------------------------------------
+
+#define PIECES_MAX 28
+
+static bool empty(const lv_area_t *a) {
+    return a->x2 < a->x1 || a->y2 < a->y1;
+}
+
+bool planes_overlap(lv_area_t *out, const lv_area_t *a, const lv_area_t *b) {
+    *out = (lv_area_t) {LV_MAX(a->x1, b->x1), LV_MAX(a->y1, b->y1), LV_MIN(a->x2, b->x2), LV_MIN(a->y2, b->y2)};
+    return !empty(out);
+}
+
+// `r` less the rectangles in `skip`, into up to `max` rectangles; -1 if they do not fit
+int planes_less(const lv_area_t *r, const lv_area_t *skip, int skip_n, lv_area_t *out, int max) {
+    int n = 0;
+    max = LV_MIN(max, PIECES_MAX);
+    out[n++] = *r;
+    for (int s = 0; s < skip_n; s++) {
+        const lv_area_t *k = &skip[s];
+        lv_area_t next[PIECES_MAX];
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            const lv_area_t a = out[i];
+            lv_area_t c;
+            if (!planes_overlap(&c, &a, k)) {
+                if (m >= max) return -1;
+                next[m++] = a;
+                continue;
+            }
+            const lv_area_t parts[4] = {
+                {a.x1, a.y1, a.x2, c.y1 - 1},           // above
+                {a.x1, c.y2 + 1, a.x2, a.y2},           // below
+                {a.x1, c.y1, c.x1 - 1, c.y2},           // left
+                {c.x2 + 1, c.y1, a.x2, c.y2},           // right
+            };
+            for (int p = 0; p < 4; p++) {
+                if (!empty(&parts[p])) {
+                    if (m >= max) return -1;
+                    next[m++] = parts[p];
+                }
+            }
+        }
+        memcpy(out, next, sizeof(lv_area_t) * m);
+        n = m;
+    }
+    return n;
 }

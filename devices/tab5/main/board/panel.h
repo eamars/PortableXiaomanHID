@@ -8,3 +8,15 @@ esp_err_t panel_start(lv_display_t **disp);
 
 // The panel's light, 0 to 100
 void panel_light(int percent);
+
+// Puts part of a finished picture (RGB565, pic_w x pic_h, in PSRAM) on the panel at once, without LVGL: `part` in the
+// picture's own pixels, its left top corner at x, y on the screen. On the screen's task. It returns before that is done:
+// that part of the picture may change again after panel_show_wait. False if it could not
+bool panel_show(const uint16_t *picture, int32_t pic_w, int32_t pic_h, const lv_area_t *part, int32_t x, int32_t y);
+void panel_show_wait(void);
+
+// What panel_show did since the last time this was asked, for the remote control's /stats
+typedef struct {
+    uint32_t calls, px, us;     // us: waited for the last of them, after composing
+} panel_shown_t;
+panel_shown_t panel_shown_take(void);

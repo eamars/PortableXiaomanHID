@@ -137,7 +137,7 @@ xiaoman/her/                  her storage: what the unit has at /h
 
 ### Her words and the history
 
-- **The box and the history read the same chat text as the web page.** One source: what the page shows and what the history shows cannot differ. The box shows only your last line and her words.
+- **The box and the history read the same chat text as the web page.** One source: what the page shows and what the history shows cannot differ. The box shows only your last line and her words, and keeps its size: what is longer moves up inside it.
 - **If she takes words back** (her engine declined part way, or she lets it pass), they leave the box; the history says so, as the page does.
 - **After a restart the history is filled from her transcripts,** the end of her current conversation, so it is not empty.
 
@@ -164,8 +164,8 @@ One at a time; each ends on the real device.
 1. **The pinyin probe, on the computer.** (Done.) Google's engine built for Windows and given twenty everyday sentences as pinyin. Done when their words come among the first five; if they don't, another engine is found before anything is built on this one.
 2. **Room for two devices.** (Done.) The unit's project moves to `devices/face`, the shared parts to `components/`. Nothing about her changes: the unit is updated over Wi-Fi, and `check_board.py` and `bench_board.py` agree with before.
 3. **The Tab5 starts.** (Done.) From the loader: its screen, touch, keyboard, card and Wi-Fi, and the web interface answering `xh.py`. Loading the station and coming back both work.
-4. **She is on it.** Her pack from the card, the scene behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
-5. **You talk to her.** The box, the input line in English, the history, her agent with her memory on the card, the keyboard's lights. **From here it is usable, and the owner tries it.**
+4. **She is on it.** (Done.) Her pack from the card, the scene behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
+5. **You talk to her.** (Works; the owner tries it.) The box, the input line in English, the history, her agent with her memory on the card, the keyboard's lights. **From here it is usable, and the owner tries it.**
 6. **Chinese,** on both keyboards, and its light.
 7. **The rest of the screens:** choices, settings and Applications, the on-screen keyboard, her body, standby.
 

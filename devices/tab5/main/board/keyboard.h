@@ -20,5 +20,9 @@ bool keyboard_next(uint32_t *key);
 // A key as if it was pressed there, for the remote control
 void keyboard_type(uint32_t key);
 
+// Its two lights, each a colour (0xRRGGBB, 0 dark): the left one, the right one. Shown within 50 ms, and again when it was
+// taken off and put back
+void keyboard_lights(uint32_t left, uint32_t right);
+
 // As JSON
 void keyboard_status(char *out, size_t len);

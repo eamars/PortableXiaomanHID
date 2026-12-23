@@ -1,18 +1,18 @@
 #include "girl.h"
 
-#include <ctype.h>
 #include <dirent.h>
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "card.h"
+#include "card_files.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "face_pack.h"
 #include "firmware.h"
+#include "fonts.h"
 #include "nvs.h"
 #include "web.h"
 
@@ -20,13 +20,10 @@
 
 #define FACES HER_FOLDER "/faces"
 #define SCENES HER_FOLDER "/scenes"
-#define COMING "/coming.part"           // an upload until all of it is there
 #define NVS_SPACE "her"
 #define NVS_GIRL "girl"
-#define NAME_LEN 24
-#define PATH_LEN 80
 
-static char name[NAME_LEN];
+static char name[FILE_NAME_LEN];
 static const char *problem = "";
 static lv_image_dsc_t scene;
 
@@ -44,20 +41,8 @@ const lv_image_dsc_t *girl_scene(void) {
 }
 
 
-// A name fit for a file: letters, digits, - and _
-static bool plain(const char *s) {
-    size_t n = 0;
-    for (; s[n]; n++) {
-        if (!isalnum((unsigned char) s[n]) && s[n] != '-' && s[n] != '_') {
-            return false;
-        }
-    }
-    return n > 0 && n < NAME_LEN;
-}
-
-
 static bool there(const char *girl) {
-    char path[PATH_LEN];
+    char path[FILE_PATH_LEN];
     struct stat st;
     snprintf(path, sizeof path, FACES "/%s.bin", girl);
     return stat(path, &st) == 0;
@@ -80,14 +65,14 @@ static bool choose(void) {
     name[0] = '\0';
     DIR *d = opendir(FACES);
     for (struct dirent *e = d ? readdir(d) : NULL; e != NULL; e = readdir(d)) {
-        char girl[NAME_LEN];
+        char girl[FILE_NAME_LEN];
         const char *dot = strrchr(e->d_name, '.');
         if (dot == NULL || strcasecmp(dot, ".bin") || (size_t) (dot - e->d_name) >= sizeof girl) {
             continue;
         }
         memcpy(girl, e->d_name, dot - e->d_name);
         girl[dot - e->d_name] = '\0';
-        if (plain(girl) && (!name[0] || strcmp(girl, name) < 0)) {
+        if (file_name_ok(girl) && (!name[0] || strcmp(girl, name) < 0)) {
             strcpy(name, girl);
         }
     }
@@ -99,7 +84,7 @@ static bool choose(void) {
 
 
 static void load_scene(void) {
-    char path[PATH_LEN];
+    char path[FILE_PATH_LEN];
     size_t size;
     snprintf(path, sizeof path, SCENES "/%s.bin", name);
     uint8_t *data = card_read(path, &size);
@@ -126,7 +111,11 @@ bool girl_load(void) {
         problem = "The SD card has no face for her. Upload one: xh.py face <name>";
         return false;
     }
-    char path[PATH_LEN];
+    if (!fonts_load()) {
+        problem = "The SD card has no fonts for her words. Put them there: xh.py fonts";
+        return false;
+    }
+    char path[FILE_PATH_LEN];
     size_t size;
     snprintf(path, sizeof path, FACES "/%s.bin", name);
     void *pack = card_read(path, &size);
@@ -141,47 +130,6 @@ bool girl_load(void) {
 
 
 // ---- New ones, over Wi-Fi --------------------------------------------------------------------------------------
-
-typedef struct {
-    FILE *f;
-    size_t at, total;
-} coming_t;
-
-static esp_err_t sink(void *ctx, const void *data, size_t len) {
-    coming_t *c = ctx;
-    if (fwrite(data, 1, len, c->f) != len) {
-        return ESP_FAIL;
-    }
-    c->at += len;
-    web_upload_progress(c->at, c->total);
-    return ESP_OK;
-}
-
-
-// The body into <folder>/coming.part, whole
-static esp_err_t receive(httpd_req_t *req, const char *folder, char *path, size_t path_size) {
-    if (card_state() == CARD_NONE) {
-        web_reply(req, "503 Service Unavailable", "text/plain", "no SD card\n");
-        return ESP_ERR_NOT_FOUND;
-    }
-    mkdir(HER_FOLDER, 0777);
-    mkdir(folder, 0777);
-    snprintf(path, path_size, "%s" COMING, folder);
-    coming_t c = {.f = fopen(path, "wb"), .total = req->content_len};
-    web_upload_progress(0, c.total);
-    esp_err_t ret = c.f != NULL ? web_receive(req, sink, &c) : ESP_FAIL;
-    if (c.f != NULL && fclose(c.f) != 0) {
-        ret = ESP_FAIL;
-    }
-    if (ret != ESP_OK || c.at != c.total) {
-        ESP_LOGE(TAG, "Upload to %s failed after %u of %u bytes (%s)", path, (unsigned) c.at, (unsigned) c.total, strerror(errno));
-        unlink(path);
-        web_reply(req, "500 Internal Server Error", "text/plain", "not written to the card\n");
-        return ESP_FAIL;
-    }
-    return ESP_OK;
-}
-
 
 // Whose pack a file is: its text entry `name` (bake_board.py)
 static bool pack_name(const char *path, char *out, size_t size) {
@@ -209,28 +157,20 @@ static bool pack_name(const char *path, char *out, size_t size) {
     if (f != NULL) {
         fclose(f);
     }
-    return found && plain(out);
-}
-
-
-static esp_err_t put(const char *from, const char *folder, const char *girl) {
-    char to[PATH_LEN];
-    snprintf(to, sizeof to, "%s/%s.bin", folder, girl);
-    unlink(to);                     // FAT does not rename over a file
-    return rename(from, to) == 0 ? ESP_OK : ESP_FAIL;
+    return found && file_name_ok(out);
 }
 
 
 esp_err_t girl_face_post(httpd_req_t *req) {
-    char path[PATH_LEN], girl[NAME_LEN];
-    if (receive(req, FACES, path, sizeof path) != ESP_OK) {
+    char path[FILE_PATH_LEN], girl[FILE_NAME_LEN];
+    if (file_receive(req, FACES, path, sizeof path) != ESP_OK) {
         return ESP_OK;
     }
     if (!pack_name(path, girl, sizeof girl)) {
         unlink(path);
         return web_reply(req, "400 Bad Request", "text/plain", "not a face pack (tools/face_bake/board/tab5/<name>.bin)\n");
     }
-    if (put(path, FACES, girl) != ESP_OK) {
+    if (file_place(path, FACES, girl) != ESP_OK) {
         return web_reply(req, "500 Internal Server Error", "text/plain", "not written to the card\n");
     }
     nvs_handle_t h;
@@ -247,14 +187,14 @@ esp_err_t girl_face_post(httpd_req_t *req) {
 
 
 esp_err_t girl_scene_post(httpd_req_t *req) {
-    char path[PATH_LEN], girl[NAME_LEN];
-    if (!web_query(req, "name", girl, sizeof girl) || !plain(girl)) {
+    char path[FILE_PATH_LEN], girl[FILE_NAME_LEN];
+    if (!web_query(req, "name", girl, sizeof girl) || !file_name_ok(girl)) {
         return web_reply(req, "400 Bad Request", "text/plain", "scene?name=<girl>\n");
     }
-    if (receive(req, SCENES, path, sizeof path) != ESP_OK) {
+    if (file_receive(req, SCENES, path, sizeof path) != ESP_OK) {
         return ESP_OK;
     }
-    if (put(path, SCENES, girl) != ESP_OK) {
+    if (file_place(path, SCENES, girl) != ESP_OK) {
         return web_reply(req, "500 Internal Server Error", "text/plain", "not written to the card\n");
     }
     return web_reply(req, "200 OK", "text/plain", "ok, shown at the next restart\n");

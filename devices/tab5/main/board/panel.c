@@ -7,10 +7,13 @@
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "panel";
 
-static ppa_client_handle_t s_srm;
+static ppa_client_handle_t s_srm, s_show;    /* LVGL's parts; what panel_show puts there itself */
 static void *s_fb;
 static int s_panel_w, s_panel_h;
 
@@ -35,28 +38,81 @@ static bool turned(ppa_client_handle_t client, ppa_event_data_t *event, void *di
     return false;
 }
 
-/* LVGL draws landscape, the panel scans out portrait: the PPA turns each part drawn straight into the
- * panel's frame buffer, and LVGL draws the next part into its other buffer meanwhile */
-static void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
-    uint32_t w = (uint32_t)lv_area_get_width(area), h = (uint32_t)lv_area_get_height(area);
-    ppa_srm_oper_config_t op = {
-        .in = {.buffer = px, .pic_w = w, .pic_h = h, .block_w = w, .block_h = h, .srm_cm = PPA_SRM_COLOR_MODE_RGB565},
+/* The screen is landscape, the panel scans out portrait: the PPA turns each part drawn straight into the panel's frame
+ * buffer. LVGL draws the next part into its other buffer meanwhile */
+static ppa_srm_oper_config_t turn(const void *px, uint32_t pic_w, uint32_t pic_h, const lv_area_t *part, int32_t x, int32_t y) {
+    const uint32_t w = (uint32_t)lv_area_get_width(part), h = (uint32_t)lv_area_get_height(part);
+    return (ppa_srm_oper_config_t) {
+        .in = {.buffer = px, .pic_w = pic_w, .pic_h = pic_h, .block_w = w, .block_h = h, .block_offset_x = (uint32_t)part->x1,
+               .block_offset_y = (uint32_t)part->y1, .srm_cm = PPA_SRM_COLOR_MODE_RGB565},
         .out = {.buffer = s_fb,
                 .buffer_size = (uint32_t)(s_panel_w * s_panel_h * 2),
                 .pic_w = (uint32_t)s_panel_w,
                 .pic_h = (uint32_t)s_panel_h,
-                .block_offset_x = (uint32_t)area->y1,
-                .block_offset_y = (uint32_t)(s_panel_h - area->x2 - 1),
+                .block_offset_x = (uint32_t)y,
+                .block_offset_y = (uint32_t)(s_panel_h - (x + (int32_t)w)),
                 .srm_cm = PPA_SRM_COLOR_MODE_RGB565},
         .rotation_angle = PPA_SRM_ROTATION_ANGLE_90,
         .scale_x = 1.0f,
         .scale_y = 1.0f,
-        .mode = PPA_TRANS_MODE_NON_BLOCKING,
-        .user_data = disp,
     };
+}
+
+static void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
+    const lv_area_t part = {0, 0, lv_area_get_width(area) - 1, lv_area_get_height(area) - 1};
+    ppa_srm_oper_config_t op = turn(px, (uint32_t)part.x2 + 1, (uint32_t)part.y2 + 1, &part, area->x1, area->y1);
+    op.mode = PPA_TRANS_MODE_NON_BLOCKING;
+    op.user_data = disp;
     if (ppa_do_scale_rotate_mirror(s_srm, &op) != ESP_OK) {
         lv_display_flush_ready(disp);
     }
+}
+
+#define SHOW_PENDING 4
+
+static panel_shown_t s_shown;
+static SemaphoreHandle_t s_show_free;       /* one for each that may wait at once; all taken back: all done */
+
+panel_shown_t panel_shown_take(void) {
+    const panel_shown_t s = s_shown;
+    s_shown = (panel_shown_t) {0};
+    return s;
+}
+
+static bool shown(ppa_client_handle_t client, ppa_event_data_t *event, void *arg) {
+    (void)client;
+    (void)event;
+    (void)arg;
+    BaseType_t woke = pdFALSE;
+    xSemaphoreGiveFromISR(s_show_free, &woke);
+    return woke == pdTRUE;
+}
+
+bool panel_show(const uint16_t *picture, int32_t pic_w, int32_t pic_h, const lv_area_t *part, int32_t x, int32_t y) {
+    if (s_show == NULL) {
+        return false;
+    }
+    ppa_srm_oper_config_t op = turn(picture, (uint32_t)pic_w, (uint32_t)pic_h, part, x, y);
+    op.mode = PPA_TRANS_MODE_NON_BLOCKING;
+    xSemaphoreTake(s_show_free, portMAX_DELAY);
+    if (ppa_do_scale_rotate_mirror(s_show, &op) != ESP_OK) {
+        xSemaphoreGive(s_show_free);
+        return false;
+    }
+    s_shown.calls++;
+    s_shown.px += lv_area_get_size(part);
+    return true;
+}
+
+void panel_show_wait(void) {
+    const int64_t t0 = esp_timer_get_time();
+    for (int i = 0; s_show != NULL && i < SHOW_PENDING; i++) {
+        xSemaphoreTake(s_show_free, portMAX_DELAY);
+    }
+    for (int i = 0; s_show != NULL && i < SHOW_PENDING; i++) {
+        xSemaphoreGive(s_show_free);
+    }
+    s_shown.us += (uint32_t)(esp_timer_get_time() - t0);
 }
 
 static void flush_start(lv_display_t *disp, int panel_w, int panel_h) {
@@ -73,6 +129,13 @@ static void flush_start(lv_display_t *disp, int panel_w, int panel_h) {
         ESP_LOGW(TAG, "no frame buffer or no PPA: the port's own flush kept");
         return;
     }
+    const ppa_client_config_t show = {.oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = SHOW_PENDING};
+    const ppa_event_callbacks_t show_cbs = {.on_trans_done = shown};
+    s_show_free = xSemaphoreCreateCounting(SHOW_PENDING, SHOW_PENDING);
+    if (s_show_free == NULL || ppa_register_client(&show, &s_show) != ESP_OK ||
+        ppa_client_register_event_callbacks(s_show, &show_cbs) != ESP_OK) {
+        s_show = NULL;
+    }
     s_fb = fb;
     s_panel_w = panel_w;
     s_panel_h = panel_h;
@@ -82,14 +145,15 @@ static void flush_start(lv_display_t *disp, int panel_w, int panel_h) {
 
 /* LVGL's task's stack: a page is built whole in it, and the remote control's picture of the screen drawn */
 #define LVGL_TASK_STACK (24 * 1024)
-#define BUFFER_ROWS 100
+/* Small enough for the fast memory: the history scrolls at 22 frames a second there, 13 in the PSRAM */
+#define BUFFER_ROWS 32
 
 esp_err_t panel_start(lv_display_t **disp) {
     bsp_display_cfg_t cfg = {
         .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
         .buffer_size = BSP_LCD_H_RES * BUFFER_ROWS,
         .double_buffer = true,
-        .flags = {.buff_dma = false, .buff_spiram = true, .sw_rotate = true},
+        .flags = {.buff_dma = true, .buff_spiram = false, .sw_rotate = true},
     };
     cfg.lvgl_port_cfg.task_stack = LVGL_TASK_STACK;
     *disp = bsp_display_start_with_config(&cfg);

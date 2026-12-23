@@ -15,15 +15,17 @@ typedef struct {
     const char *storage;            // her storage's folder, once it is mounted
     esp_err_t (*mount)(void);
     size_t (*room)(void);           // the bytes it can hold; NULL: more than she is allowed (her settings' store_cap)
-    // Her words, whole, at the end of a turn; from_chat: what she answers was typed in the chat page
-    void (*say)(const char *words, bool from_chat);
     // What she can feel of her body and her power now, in words
     void (*sensors)(char *out, size_t size);
     // Put on an item of her wardrobe ("none": take that kind off), by her own choice. False, with why in err
     bool (*dress)(const char *kind, const char *item, char *err, size_t err_size);
     // The rest may be NULL
+    // Her words, whole, at the end of a turn; from_chat: what she answers was typed in the chat page. NULL: the screen
+    // shows them from the chat, as they come
+    void (*say)(const char *words, bool from_chat);
     void (*working)(bool on);       // she is opening, or in a turn (true from the start until she is open)
     bool (*dark)(void);             // the screen shows nothing now
+    bool earlier;                   // the chat starts with the end of her conversation from before the restart
 } her_device_t;
 
 // Mounts her storage and starts her task (after Wi-Fi). Without settings she says so in the chat. `device` is kept
@@ -44,6 +46,10 @@ void her_storage_stop(void);
 
 // Whether she is working on a message
 bool her_busy(void);
+// How she is: her agent off, or not open yet; ready for you; thinking (or at her tools); her words coming; her engine did not answer the
+// last time, or she could not start
+typedef enum { HER_OFF, HER_READY, HER_THINKING, HER_TALKING, HER_TROUBLE } her_state_t;
+her_state_t her_state(void);
 
 // Her agent answers what happens to her and the chat (true, the default), or not: another agent drives the unit over
 // the network, reading her events and setting her face (ADR-008). Kept across restarts. Turned on, she is told only of

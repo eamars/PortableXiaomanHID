@@ -91,7 +91,7 @@ card_state_t card_state(void) {
 #define READ_PIECE (256 * 1024)
 #define READ_ALIGN 128                  /* the cache's line: the card's reads go straight into PSRAM */
 
-void *card_read(const char *path, size_t *size) {
+static void *read_whole(const char *path, size_t *size, bool *failed) {
     struct stat st;
     const int f = s_mounted ? open(path, O_RDONLY) : -1;
     if (f < 0) {
@@ -114,9 +114,26 @@ void *card_read(const char *path, size_t *size) {
     close(f);
     if (data == NULL) {
         ESP_LOGE(TAG, "%s could not be read", path);
+        *failed = true;
         return NULL;
     }
     ESP_LOGI(TAG, "%s: %u KB read in %lld ms", path, (unsigned) (at / 1024), (esp_timer_get_time() - t0) / 1000);
     *size = at;
     return data;
+}
+
+// A card restarted right after much was written to it can stop answering for longer than the driver waits, and stays
+// stopped: brought up again, it reads
+void *card_read(const char *path, size_t *size) {
+    for (int i = 0; i < TRIES; i++) {
+        bool failed = false;
+        void *data = read_whole(path, size, &failed);
+        if (!failed) {
+            return data;
+        }
+        bsp_sdcard_unmount();
+        vTaskDelay(pdMS_TO_TICKS(BETWEEN_MS));
+        card_start();
+    }
+    return NULL;
 }

@@ -35,6 +35,15 @@ typedef struct {
 // kept by the caller): for a layout baked with nothing behind her. NULL, as at start: black. Before face_layers_open
 void face_layers_behind(const uint16_t *picture, int32_t row_px);
 
+// A second core composes half of each larger area from now on: a task there, of this priority. For a device whose other
+// core has the time
+void face_layers_two_cores(int core, unsigned priority);
+
+// A device that puts her on the panel itself, not through LVGL: `show` is called for each band of the frame as soon as it is
+// composed, while the next one is; then with NULL, when it waits until all of them are there. NULL: LVGL draws her
+void face_layers_show_with(void (*show)(const lv_area_t *band));
+bool face_layers_shown_already(void);
+
 // Start composing a layout ("face", "talk", "portrait", "tab5") into `frame` (RGB565, w × h). False if the pack has none
 bool face_layers_open(const char *layout, uint16_t *frame, int32_t w, int32_t h);
 

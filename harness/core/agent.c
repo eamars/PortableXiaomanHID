@@ -61,7 +61,7 @@ static const char CARRY_DECLINED[] = "carry_declined.txt";   // a summary her en
 
 static bool mute;  // true while a summary is written: it isn't her talking
 
-static void conv_rel(int n, char *out, size_t k) { snprintf(out, k, "conv/%06d.jsonl", n); }
+void conv_rel(int n, char *out, size_t k) { snprintf(out, k, "conv/%06d.jsonl", n); }
 
 // The transcript's size. Asked many times a turn, and each asking opened the file: kept, as only commit adds to it
 static int sized_conv = -1;   // the conversation whose size is kept (-1: none)

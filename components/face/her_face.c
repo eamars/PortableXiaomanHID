@@ -478,6 +478,9 @@ static int over_frame(lv_area_t *skip) {
 }
 
 static void redraw(lv_area_t *done, int n) {
+    if (face_layers_shown_already()) {
+        return;
+    }
     lv_area_t at;
     lv_obj_get_coords(hf.picture, &at);
     for (int i = 0; i < n; i++) {

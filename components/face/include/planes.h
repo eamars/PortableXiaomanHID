@@ -26,3 +26,8 @@ bool planes_cover_all(void);
 
 // Called when a plane stops covering an area (or covers less of it): her face composes it
 void planes_on_uncover(void (*cb)(const lv_area_t *area));
+
+// `r` less the rectangles in `skip`, into up to `max` rectangles; -1 if they do not fit. And where a and b overlap, into
+// out; false if they do not
+int planes_less(const lv_area_t *r, const lv_area_t *skip, int skip_n, lv_area_t *out, int max);
+bool planes_overlap(lv_area_t *out, const lv_area_t *a, const lv_area_t *b);

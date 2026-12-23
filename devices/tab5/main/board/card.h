@@ -17,5 +17,6 @@ typedef enum { CARD_NONE, CARD_NOT_HERS, CARD_READY } card_state_t;
 // No card; a card without her folder; or hers
 card_state_t card_state(void);
 
-// A whole file in PSRAM, kept by the caller; NULL if it is not there, cannot be read or there is no room
+// A whole file in PSRAM, kept by the caller; NULL if it is not there, cannot be read or there is no room. At start, while
+// nothing else uses the card: one that stops answering is brought up again
 void *card_read(const char *path, size_t *size);

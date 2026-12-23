@@ -8,6 +8,10 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "face_pack.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "planes.h"
 
 #define TAG "FaceLayers"
 
@@ -42,7 +46,7 @@ static struct {
     uint32_t frames, us_sum, us_max, area_sum;
 } fl;
 
-static DRAM_ATTR uint16_t line[LINE_PX];
+static DRAM_ATTR uint16_t line_1[LINE_PX], line_2[LINE_PX];     // each core's row (the second: face_layers_two_cores)
 
 
 static const face_image_t *layer(const char *key) {
@@ -302,7 +306,7 @@ static inline uint16_t blend(uint16_t fg, uint16_t bg, uint32_t a) {
 
 // One row of a layer stored as runs (face_pack.h), its left edge at ox, onto line[sx1..sx2]: a solid run copied, a soft
 // one blended by its alpha. The bake stores no layer that bends or is clipped (or clips) as runs
-static void compose_runs(const item_t *it, int32_t iy, int32_t ox, int32_t sx1, int32_t sx2) {
+static void compose_runs(const item_t *it, int32_t iy, int32_t ox, int32_t sx1, int32_t sx2, uint16_t *line) {
     const uint8_t *data = it->img->dsc.data;
     const uint32_t *rows = (const uint32_t *) data;
     const uint8_t *p = data + rows[iy], *end = data + rows[iy + 1];
@@ -348,7 +352,7 @@ static void compose_runs(const item_t *it, int32_t iy, int32_t ox, int32_t sx1, 
 }
 
 
-static void compose(const item_t *items, int n, const lv_area_t *r) {
+static void compose(const item_t *items, int n, const lv_area_t *r, uint16_t *line) {
     const int32_t x1 = r->x1, x2 = r->x2;
     for (int32_t y = r->y1; y <= r->y2; y++) {
         if (fl.behind != NULL) {
@@ -373,7 +377,7 @@ static void compose(const item_t *items, int n, const lv_area_t *r) {
                 continue;
             }
             if (img->runs) {
-                compose_runs(it, iy, ox, sx1, sx2);
+                compose_runs(it, iy, ox, sx1, sx2, line);
                 continue;
             }
             const uint16_t *rgb = (const uint16_t *) img->dsc.data + iy * w - ox;
@@ -443,15 +447,87 @@ static void compose(const item_t *items, int n, const lv_area_t *r) {
 }
 
 
-static bool empty(const lv_area_t *a) {
-    return a->x2 < a->x1 || a->y2 < a->y1;
+// ---- The second core's half --------------------------------------------------------------------------------------
+
+#define SHARED_PX 4000              // smaller than this is done sooner alone
+#define HELPER_STACK 3072
+
+static struct {
+    SemaphoreHandle_t begin, done;
+    const item_t *items;
+    int n;
+    lv_area_t r;
+} helper;
+
+static void helper_task(void *arg) {
+    (void) arg;
+    for (;;) {
+        xSemaphoreTake(helper.begin, portMAX_DELAY);
+        compose(helper.items, helper.n, &helper.r, line_2);
+        xSemaphoreGive(helper.done);
+    }
 }
 
 
-// Where a and b overlap, into out; false if they do not
-static bool overlap(lv_area_t *out, const lv_area_t *a, const lv_area_t *b) {
-    *out = (lv_area_t) {LV_MAX(a->x1, b->x1), LV_MAX(a->y1, b->y1), LV_MIN(a->x2, b->x2), LV_MIN(a->y2, b->y2)};
-    return !empty(out);
+void face_layers_two_cores(int core, unsigned priority) {
+    helper.done = xSemaphoreCreateBinary();
+    SemaphoreHandle_t begin = xSemaphoreCreateBinary();
+    if (helper.done != NULL && begin != NULL) {
+        helper.begin = begin;
+        if (xTaskCreatePinnedToCore(helper_task, "compose", HELPER_STACK, NULL, priority, NULL, core) != pdPASS) {
+            helper.begin = NULL;
+        }
+    }
+}
+
+
+static void compose_shared(const item_t *items, int n, const lv_area_t *r) {
+    if (helper.begin == NULL || (int32_t) lv_area_get_size(r) < SHARED_PX || lv_area_get_height(r) < 2) {
+        compose(items, n, r, line_1);
+        return;
+    }
+    lv_area_t top = *r;
+    top.y2 = r->y1 + lv_area_get_height(r) / 2 - 1;
+    helper.items = items;
+    helper.n = n;
+    helper.r = *r;
+    helper.r.y1 = top.y2 + 1;
+    xSemaphoreGive(helper.begin);
+    compose(items, n, &top, line_1);
+    xSemaphoreTake(helper.done, portMAX_DELAY);
+}
+
+
+// ---- To the panel, a band at a time --------------------------------------------------------------------------------
+
+#define BAND_PX 24000
+
+static void (*show_band)(const lv_area_t *band);
+
+void face_layers_show_with(void (*show)(const lv_area_t *band)) {
+    show_band = show;
+}
+
+bool face_layers_shown_already(void) {
+    return show_band != NULL;
+}
+
+static void compose_bands(const item_t *items, int n, const lv_area_t *r) {
+    if (show_band == NULL) {
+        compose_shared(items, n, r);
+        return;
+    }
+    const int32_t rows = LV_MAX(BAND_PX / lv_area_get_width(r), 1);
+    for (lv_area_t band = *r; band.y1 <= r->y2; band.y1 += rows) {
+        band.y2 = LV_MIN(band.y1 + rows - 1, r->y2);
+        compose_shared(items, n, &band);
+        show_band(&band);
+    }
+}
+
+
+static bool empty(const lv_area_t *a) {
+    return a->x2 < a->x1 || a->y2 < a->y1;
 }
 
 
@@ -461,54 +537,18 @@ static void join(lv_area_t *out, const lv_area_t *a, const lv_area_t *b) {
 }
 
 
-// `r` less the rectangles in `skip`, into up to `max` rectangles; -1 if they do not fit
-static int subtract(const lv_area_t *r, const lv_area_t *skip, int skip_n, lv_area_t *out, int max) {
-    int n = 0;
-    out[n++] = *r;
-    for (int s = 0; s < skip_n; s++) {
-        const lv_area_t *k = &skip[s];
-        lv_area_t next[ITEMS_MAX];
-        int m = 0;
-        for (int i = 0; i < n; i++) {
-            const lv_area_t a = out[i];
-            lv_area_t c;
-            if (!overlap(&c, &a, k)) {
-                if (m >= max) return -1;
-                next[m++] = a;
-                continue;
-            }
-            const lv_area_t parts[4] = {
-                {a.x1, a.y1, a.x2, c.y1 - 1},           // above
-                {a.x1, c.y2 + 1, a.x2, a.y2},           // below
-                {a.x1, c.y1, c.x1 - 1, c.y2},           // left
-                {c.x2 + 1, c.y1, a.x2, c.y2},           // right
-            };
-            for (int p = 0; p < 4; p++) {
-                if (!empty(&parts[p])) {
-                    if (m >= max) return -1;
-                    next[m++] = parts[p];
-                }
-            }
-        }
-        memcpy(out, next, sizeof(lv_area_t) * m);
-        n = m;
-    }
-    return n;
-}
-
-
 // Compose `r` but where `skip` covers it; what was skipped is left behind (stale). Returns the rectangles composed,
 // and adds what it took to *us and *px
 static int compose_visible(const item_t *items, int n_items, const lv_area_t *r, const lv_area_t *skip, int skip_n,
                            lv_area_t *done, int done_max, uint32_t *us, uint32_t *px) {
-    int n = subtract(r, skip, skip_n, done, done_max);
+    int n = planes_less(r, skip, skip_n, done, done_max);
     if (n < 0) {
         done[0] = *r;               // too many pieces: all of it, which is only more work
         n = 1;
     } else {
         for (int s = 0; s < skip_n; s++) {
             lv_area_t c;
-            if (overlap(&c, r, &skip[s])) {
+            if (planes_overlap(&c, r, &skip[s])) {
                 if (empty(&fl.stale)) {
                     fl.stale = c;
                 } else {
@@ -522,8 +562,11 @@ static int compose_visible(const item_t *items, int n_items, const lv_area_t *r,
     }
     const int64_t t0 = esp_timer_get_time();
     for (int i = 0; i < n; i++) {
-        compose(items, n_items, &done[i]);
+        compose_bands(items, n_items, &done[i]);
         *px += (uint32_t) lv_area_get_size(&done[i]);
+    }
+    if (show_band != NULL) {
+        show_band(NULL);
     }
     *us += (uint32_t) (esp_timer_get_time() - t0);
     fl.composed = true;
@@ -545,7 +588,7 @@ static void count_frame(uint32_t us, uint32_t px) {
 
 int face_layers_reveal(const lv_area_t *area, const lv_area_t *skip, int skip_n, lv_area_t *done, int done_max) {
     lv_area_t r;
-    if (empty(&fl.stale) || fl.shown_count == 0 || !overlap(&r, &fl.stale, area)) {
+    if (empty(&fl.stale) || fl.shown_count == 0 || !planes_overlap(&r, &fl.stale, area)) {
         return 0;
     }
     const lv_area_t was = fl.stale;
@@ -570,13 +613,13 @@ int face_layers_reveal(const lv_area_t *area, const lv_area_t *skip, int skip_n,
 static void changed(lv_area_t *list, int *n, const item_t *it) {
     lv_area_t a, on = {0, 0, fl.w - 1, fl.h - 1};
     area_of(it, &a);
-    if (!overlap(&a, &a, &on)) {
+    if (!planes_overlap(&a, &a, &on)) {
         return;
     }
     for (int i = 0; i < *n;) {
         lv_area_t both, common;
         join(&both, &list[i], &a);
-        if (overlap(&common, &list[i], &a) ||
+        if (planes_overlap(&common, &list[i], &a) ||
             lv_area_get_size(&both) * 4 <= (lv_area_get_size(&list[i]) + lv_area_get_size(&a)) * 5) {
             a = both;
             list[i] = list[--*n];
