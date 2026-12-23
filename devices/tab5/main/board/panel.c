@@ -10,6 +10,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "nvs.h"
 
 static const char *TAG = "panel";
 
@@ -68,6 +69,8 @@ static void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
     }
 }
 
+#define NVS_SPACE "screen"
+#define NVS_BRIGHTNESS "brightness"
 #define SHOW_PENDING 4
 
 static panel_shown_t s_shown;
@@ -170,4 +173,27 @@ esp_err_t panel_start(lv_display_t **disp) {
 
 void panel_light(int percent) {
     bsp_display_brightness_set(percent);
+}
+
+
+int panel_brightness(void) {
+    nvs_handle_t h;
+    uint8_t v = PANEL_BRIGHTNESS;
+    if (nvs_open(NVS_SPACE, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, NVS_BRIGHTNESS, &v);
+        nvs_close(h);
+    }
+    return v;
+}
+
+
+bool panel_set_brightness(int percent) {
+    nvs_handle_t h;
+    panel_light(percent);
+    if (nvs_open(NVS_SPACE, NVS_READWRITE, &h) != ESP_OK) {
+        return false;
+    }
+    const bool kept = nvs_set_u8(h, NVS_BRIGHTNESS, (uint8_t) percent) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return kept;
 }

@@ -28,12 +28,12 @@
 #include "remote.h"
 #include "rtt.h"
 #include "screen.h"
+#include "settings_tab5.h"
 #include "start_view.h"
 #include "touch.h"
 #include "wifi.h"
 
 #define TAG "App"
-#define LIGHT_PCT 80
 
 
 static void build_views(void *arg) {
@@ -70,6 +70,7 @@ void app_main(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
+    settings_tab5_start();      // the task that makes every change of a setting
     card_start();       // before the screen, which says so when there is none
     bool she_is_here = girl_load();
     if (she_is_here) {
@@ -80,7 +81,7 @@ void app_main(void) {
     if (panel_start(&disp) == ESP_OK) {
         screen_start();
         screen_run_wait(build_views, &she_is_here, sizeof she_is_here, 5000);
-        panel_light(LIGHT_PCT);
+        panel_light(panel_brightness());
     } else {
         ESP_LOGE(TAG, "No screen: the panel or its touch did not start");
     }

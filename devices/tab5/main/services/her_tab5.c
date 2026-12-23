@@ -6,9 +6,9 @@
 
 #include "card.h"
 #include "her.h"
-#include "her_face.h"
 #include "power.h"
 #include "questions.h"
+#include "settings.h"
 
 #define STORAGE HER_FOLDER "/her"
 
@@ -35,20 +35,8 @@ static void sensors(char *out, size_t size) {
 }
 
 
-static bool dress(const char *kind, const char *item, char *err, size_t err_size) {
-    static const char *const KINDS[WEAR_KINDS] = {[WEAR_OUTFIT] = "outfit", [WEAR_ACCESSORY] = "accessory", [WEAR_MAKEUP] = "makeup"};
-    for (int k = 0; k < WEAR_KINDS; k++) {
-        if (strcmp(kind, KINDS[k]) == 0) {
-            return her_face_wear((wear_kind_t) k, item, "you", err, err_size);
-        }
-    }
-    snprintf(err, err_size, "no such kind");
-    return false;
-}
-
-
 void her_tab5_start(void) {
-    static const her_device_t TAB5 = {.storage = STORAGE, .mount = mount, .sensors = sensors, .dress = dress, .earlier = true};
+    static const her_device_t TAB5 = {.storage = STORAGE, .mount = mount, .sensors = sensors, .dress = settings_dress, .earlier = true};
     questions_start();
     her_start(&TAB5);
 }

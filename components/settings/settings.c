@@ -6,28 +6,25 @@
 #include <string.h>
 #include <strings.h>
 
-#include "app_cfg.h"
-#include "body.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "face_pack.h"
-#include "face_view.h"
 #include "her_face.h"
 #include "firmware.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "her.h"
-#include "lvgl_display.h"
-#include "power.h"
-#include "standby.h"
+#include "shared_cfg.h"
 #include "wifi.h"
 
+static const settings_device_t *device;
+static const setting_t *all;        // the shared ones, then the device's own
+static size_t all_n;
+
 // ------------------------------------------------------------------------------------------------ choices
-// A setting's choices as its page takes them: each name followed by a NUL, the list ending with ""; returns how many.
-// The names are `n` strings `stride` bytes apart: a list of names, or the first member of each row of a table
-static int put_names(const char *const *first, size_t stride, size_t n, char *out, size_t size) {
+int settings_names(const char *const *first, size_t stride, size_t n, char *out, size_t size) {
     size_t at = 0;
     int count = 0;
     for (size_t i = 0; i < n; i++) {
@@ -45,10 +42,6 @@ static int put_names(const char *const *first, size_t stride, size_t n, char *ou
     }
     return count;
 }
-
-#define NAMES_OF(table, out, size) \
-    put_names(&(table)[0].name, sizeof (table)[0], sizeof (table) / sizeof (table)[0], out, size)
-#define LIST_OF(list, out, size) put_names(list, sizeof (list)[0], sizeof (list) / sizeof (list)[0], out, size)
 
 // ------------------------------------------------------------------------------------------------ her
 static void agent_get(char *out, size_t size) {
@@ -79,7 +72,7 @@ static const struct {
              {"1 hour", 3600}, {"3 hours", 10800}};
 #define N_QUIET (sizeof QUIET / sizeof QUIET[0])
 
-static int quiet_choices(char *out, size_t size) { return NAMES_OF(QUIET, out, size); }
+static int quiet_choices(char *out, size_t size) { return SETTINGS_NAMES(QUIET, out, size); }
 
 static void quiet_get(char *out, size_t size) {
     char v[16];
@@ -113,7 +106,7 @@ static const struct {
               {"Extra high", "xhigh"}, {"Max", "max"}};
 #define N_EFFORT (sizeof EFFORT / sizeof EFFORT[0])
 
-static int effort_choices(char *out, size_t size) { return NAMES_OF(EFFORT, out, size); }
+static int effort_choices(char *out, size_t size) { return SETTINGS_NAMES(EFFORT, out, size); }
 
 static void effort_get(char *out, size_t size) {
     char v[16];
@@ -140,9 +133,41 @@ static bool effort_set(const char *v, char *err, size_t n) {
 static void model_get(char *out, size_t size) { her_setting("model", out, size); }
 static bool model_set(const char *v, char *err, size_t n) { return her_set_setting("model", v, err, n); }
 
-static int character_choices(char *out, size_t size) { return her_characters(out, size); }
+// Where her face comes with her character, only those who have one there are offered
+static int character_choices(char *out, size_t size) {
+    int n = her_characters(out, size), kept = 0;
+    if (device->has_face == NULL) {
+        return n;
+    }
+    char *to = out;
+    for (const char *from = out; n > 0; n--) {
+        const size_t len = strlen(from) + 1;
+        if (device->has_face(from)) {
+            memmove(to, from, len);
+            to += len;
+            kept++;
+        }
+        from += len;
+    }
+    *to = '\0';
+    return kept;
+}
+
 static void character_get(char *out, size_t size) { her_character(out, size); }
-static bool character_set(const char *v, char *err, size_t n) { return her_set_character(v, err, n); }
+
+static bool character_set(const char *v, char *err, size_t n) {
+    if (device->has_face != NULL && !device->has_face(v)) {
+        snprintf(err, n, "%s has no face here", v);
+        return false;
+    }
+    if (!her_set_character(v, err, n)) {
+        return false;
+    }
+    if (device->put_on_face != NULL) {
+        device->put_on_face(v);
+    }
+    return true;
+}
 
 // Whose face the unit wears (her face pack's name: "claude"), and whether it is her character's (ADR-011)
 static void face_get(char *out, size_t size) {
@@ -183,7 +208,7 @@ static const struct {
 };
 #define N_ZONES (sizeof ZONES / sizeof ZONES[0])
 
-static int zone_choices(char *out, size_t size) { return NAMES_OF(ZONES, out, size); }
+static int zone_choices(char *out, size_t size) { return SETTINGS_NAMES(ZONES, out, size); }
 
 static void zone_get(char *out, size_t size) {
     char posix[64];
@@ -204,96 +229,6 @@ static bool zone_set(const char *value, char *err, size_t err_size) {
         }
     }
     snprintf(err, err_size, "not a time zone in the list");
-    return false;
-}
-
-// ------------------------------------------------------------------------------------------------ screen
-static const char *const BRIGHTS[] = {"30 %", "40 %", "50 %", "60 %", "70 %", "80 %", "90 %", "100 %"};
-
-static int bright_choices(char *out, size_t size) { return LIST_OF(BRIGHTS, out, size); }
-
-static void bright_get(char *out, size_t size) { snprintf(out, size, "%u %%", (unsigned) display_brightness()); }
-
-static bool bright_set(const char *value, char *err, size_t err_size) {
-    const int pct = atoi(value);
-    if (pct < 30 || pct > 100) {
-        snprintf(err, err_size, "30 to 100 %%");
-        return false;
-    }
-    face_view_brightness((uint8_t) pct);
-    standby_show("its brightness was changed");
-    return true;
-}
-
-// The screen dark after this long with nobody with her (ADR-012)
-static const struct { const char *name; int32_t seconds; } OFFS[] = {
-    {"Never", 0}, {"1 minute", 60}, {"2 minutes", 120}, {"5 minutes", 300}, {"10 minutes", 600},
-    {"30 minutes", 1800}, {"1 hour", 3600},
-};
-#define N_OFFS (sizeof OFFS / sizeof OFFS[0])
-
-static int off_choices(char *out, size_t size) { return NAMES_OF(OFFS, out, size); }
-
-static void off_get(char *out, size_t size) {
-    const int32_t s = standby_off_s();
-    for (size_t i = 0; i < N_OFFS; i++) {
-        if (OFFS[i].seconds == s) {
-            snprintf(out, size, "%s", OFFS[i].name);
-            return;
-        }
-    }
-    snprintf(out, size, "%ld seconds", (long) s);
-}
-
-static bool off_set(const char *v, char *err, size_t n) {
-    for (size_t i = 0; i < N_OFFS; i++) {
-        if (!strcmp(v, OFFS[i].name)) {
-            if (!standby_set_off_s(OFFS[i].seconds)) {
-                snprintf(err, n, "could not keep it");
-                return false;
-            }
-            return true;
-        }
-    }
-    snprintf(err, n, "one of the times offered");
-    return false;
-}
-
-static const char *const TURNS[] = {"With gravity", "Portrait", "Landscape", "Portrait, upside down",
-                                    "Landscape, upside down"};
-static const int TURN_DEG[] = {-1, 0, 90, 180, 270};
-
-static int turn_choices(char *out, size_t size) { return LIST_OF(TURNS, out, size); }
-
-static void turn_get(char *out, size_t size) {
-    if (body_auto_rotating()) {
-        snprintf(out, size, "%s", TURNS[0]);
-        return;
-    }
-    const int deg = face_view_rotation();
-    for (size_t i = 1; i < sizeof TURNS / sizeof TURNS[0]; i++) {
-        if (TURN_DEG[i] == deg) {
-            snprintf(out, size, "%s", TURNS[i]);
-            return;
-        }
-    }
-    snprintf(out, size, "%d degrees", deg);
-}
-
-static bool turn_set(const char *value, char *err, size_t err_size) {
-    for (size_t i = 0; i < sizeof TURNS / sizeof TURNS[0]; i++) {
-        if (!strcmp(value, TURNS[i])) {
-            if (TURN_DEG[i] < 0) {
-                body_auto_rotate(true);
-            } else {
-                body_auto_rotate(false);
-                face_view_rotate(TURN_DEG[i]);
-            }
-            standby_show("its turning was changed");
-            return true;
-        }
-    }
-    snprintf(err, err_size, "one of the listed ways");
     return false;
 }
 
@@ -318,61 +253,14 @@ static bool forget_set(const char *value, char *err, size_t err_size) {
     return true;
 }
 
-// ------------------------------------------------------------------------------------------------ unit
-static void version_get(char *out, size_t size) {
+// ------------------------------------------------------------------------------------------------ for a device's own page
+void settings_version(char *out, size_t size) {
     snprintf(out, size, "%s", esp_app_get_description()->version);
 }
 
-// ------------------------------------------------------------------------------------------------ power
-static void readings_get(char *out, size_t size) { power_readings(out, size); }
-
-static int power_choices_of(power_setting_t which, char *out, size_t size) {
-    const char *const *c = power_choices(which);
-    size_t n = 0;
-    while (c[n] != NULL) {
-        n++;
-    }
-    return put_names(c, sizeof c[0], n, out, size);
-}
-
-static bool power_set_label(power_setting_t which, const char *value, char *err, size_t err_size) {
-    const char *const *c = power_choices(which);
-    for (int i = 0; c[i] != NULL; i++) {
-        if (!strcmp(c[i], value)) {
-            return power_set(which, i);
-        }
-    }
-    snprintf(err, err_size, "not one of its choices");
-    return false;
-}
-
-#define POWER_CHOICE(name, which)                                                                                  \
-    static int name##_choices(char *out, size_t size) { return power_choices_of(which, out, size); }              \
-    static void name##_get(char *out, size_t size) { snprintf(out, size, "%s", power_choices(which)[power_get(which)]); } \
-    static bool name##_set(const char *value, char *err, size_t err_size) {                                        \
-        return power_set_label(which, value, err, err_size);                                                       \
-    }
-POWER_CHOICE(usb_limit, POWER_USB_LIMIT)
-POWER_CHOICE(charge_current, POWER_CHARGE_CURRENT)
-POWER_CHOICE(charge_voltage, POWER_CHARGE_VOLTAGE)
-
-static bool power_reset_set(const char *value, char *err, size_t err_size) {
-    (void) value, (void) err, (void) err_size;
-    power_reset();
-    return true;
-}
-
-static bool restart_set(const char *value, char *err, size_t err_size) {
+bool settings_restart(const char *value, char *err, size_t err_size) {
     (void) value, (void) err, (void) err_size;
     firmware_restart_soon();
-    return true;
-}
-
-static bool reset_set(const char *value, char *err, size_t err_size) {
-    (void) value, (void) err, (void) err_size;
-    her_set_on(true);
-    body_auto_rotate(true);
-    standby_set_off_s(300);
     return true;
 }
 
@@ -415,7 +303,7 @@ static bool accessory_set(const char *v, char *err, size_t n) { return wear_set(
 static bool makeup_set(const char *v, char *err, size_t n) { return wear_set(WEAR_MAKEUP, v, err, n); }
 
 // ------------------------------------------------------------------------------------------------ the table
-static const setting_t SETTINGS[] = {
+static const setting_t SHARED[] = {
     {"her.agent", "Her", "Her agent", "On: she answers what happens to her and the chat. Off: nothing on the unit "
      "answers them, for another agent to drive her", SETTING_SWITCH, false, NULL, agent_get, agent_set, NULL},
     {"her.character", "Her", "Character", "Whose character she runs (her face is uploaded with her)", SETTING_CHOICE,
@@ -453,44 +341,37 @@ static const setting_t SETTINGS[] = {
     {"wifi.forget", "Wi-Fi", "Forget network", "Restarts waiting to be set up again with the QR code",
      SETTING_ACTION, true, NULL, NULL, forget_set,
      "Forget the network? She restarts waiting to be set up again with the QR code."},
-    {"screen.turn", "Screen", "Turning", "With gravity, it stays upright as she is turned; or fixed one way",
-     SETTING_CHOICE, false, turn_choices, turn_get, turn_set, NULL},
-    {"screen.bright", "Screen", "Brightness", "How bright the screen is", SETTING_CHOICE, false, bright_choices,
-     bright_get, bright_set, NULL},
-    {"screen.off", "Screen", "Screen off after", "With nobody touching or moving her this long, the screen dims, then "
-     "goes dark; she still hears messages, and a touch, the button or picking her up lights it", SETTING_CHOICE, false,
-     off_choices, off_get, off_set, NULL},
-    {"power.readings", "Power", "", "The battery, USB and system supply, and the board's temperature",
-     SETTING_STATUS, false, NULL, readings_get, NULL, NULL},
-    {"power.usb_limit", "Power", "USB current limit", "What it takes from USB, for itself and the charge", SETTING_CHOICE,
-     true, usb_limit_choices, usb_limit_get, usb_limit_set,
-     "USB limit %s? Too low, it may not charge; too high can overload a weak port."},
-    {"power.charge_current", "Power", "Charge current", "The battery's charging current", SETTING_CHOICE, true,
-     charge_current_choices, charge_current_get, charge_current_set,
-     "Charge at %s? More than the cell is made for can damage it."},
-    {"power.charge_voltage", "Power", "Charge voltage", "What the battery is charged to", SETTING_CHOICE, true,
-     charge_voltage_choices, charge_voltage_get, charge_voltage_set,
-     "Charge to %s? Only for a cell made for it: more can damage it."},
-    {"power.reset", "Power", "Reset Power", "Charging back to its defaults: 1000 mA from USB, 500 mA to 4.2 V",
-     SETTING_ACTION, true, NULL, NULL, power_reset_set, NULL},
-    {"unit.version", "Unit", "Version", "The firmware running", SETTING_STATUS, false, NULL, version_get, NULL, NULL},
-    {"unit.restart", "Unit", "Restart", "Starts the unit again", SETTING_ACTION, true, NULL, NULL, restart_set, NULL},
-    {"unit.reset", "Unit", "Reset settings", "Her agent on, the screen turning with gravity and off after 5 minutes; her engine and "
-     "character stay", SETTING_ACTION, true, NULL, NULL, reset_set, NULL},
 };
 
 const setting_t *settings_all(size_t *count) {
-    *count = sizeof SETTINGS / sizeof SETTINGS[0];
-    return SETTINGS;
+    *count = all_n;
+    return all;
 }
 
 const setting_t *settings_find(const char *key) {
-    for (size_t i = 0; i < sizeof SETTINGS / sizeof SETTINGS[0]; i++) {
-        if (!strcmp(SETTINGS[i].key, key)) {
-            return &SETTINGS[i];
+    for (size_t i = 0; i < all_n; i++) {
+        if (!strcmp(all[i].key, key)) {
+            return &all[i];
         }
     }
     return NULL;
+}
+
+// The table as this device has it: no row for whose face she wears where that is her character's always
+static void make_table(void) {
+    const size_t shared = sizeof SHARED / sizeof SHARED[0];
+    setting_t *t = heap_caps_malloc((shared + device->own_count) * sizeof *t, HEAPS_CAPS_ALLOC_DEFAULT_FLAGS);
+    if (t == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < shared; i++) {
+        if (device->has_face == NULL || strcmp(SHARED[i].key, "her.face") != 0) {
+            t[all_n++] = SHARED[i];
+        }
+    }
+    memcpy(&t[all_n], device->own, device->own_count * sizeof *t);
+    all_n += device->own_count;
+    all = t;
 }
 
 // ------------------------------------------------------------------------------------------------ changing one
@@ -536,7 +417,7 @@ static void settings_task(void *arg) {
         c->ok = c->s->set(c->value, c->err, sizeof c->err);
         changing_by = "";
         if (!c->ok) {
-            ESP_LOGW("Settings", "%s = %s refused: %s", c->s->key, c->value, c->err);
+            ESP_LOGW("Settings", "%s = %s refused: %s", c->s->key, c->s->kind == SETTING_SECRET ? "(hidden)" : c->value, c->err);
         }
         if (c->waiter != NULL) {
             xTaskNotifyGive(c->waiter);
@@ -545,7 +426,9 @@ static void settings_task(void *arg) {
     }
 }
 
-void settings_start(void) {
+void settings_start(const settings_device_t *this_device) {
+    device = this_device;
+    make_table();
     changes = xQueueCreate(CHANGES, sizeof(change_t *));
     // Its stack in internal RAM (it writes flash); below the screen and the remote control (ADR-010)
     xTaskCreatePinnedToCoreWithCaps(settings_task, "settings", TASK_STACK, NULL, PRIO_BACKGROUND, NULL, tskNO_AFFINITY,
@@ -597,6 +480,12 @@ bool settings_set(const char *key, const char *value, char *err, size_t err_size
 
 bool settings_set_by(const char *key, const char *value, const char *by, char *err, size_t err_size) {
     return queue_change(key, value, by, true, err, err_size);
+}
+
+bool settings_dress(const char *kind, const char *item, char *err, size_t err_size) {
+    char key[24];
+    snprintf(key, sizeof key, "wardrobe.%s", kind);
+    return settings_set_by(key, item, "you", err, err_size);
 }
 
 void settings_change(const char *key, const char *value) {

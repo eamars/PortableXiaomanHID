@@ -29,7 +29,7 @@
 #include "questions.h"
 #include "firmware.h"
 #include "screen.h"
-#include "settings.h"
+#include "settings_unit.h"
 #include "settings_view.h"
 #include "ui_theme.h"
 #include "log_ring.h"
@@ -129,7 +129,7 @@ void app_main(void) {
     // Each changed area is sent at once, not after the panel's scan has passed it: the face changes a few small areas
     // a refresh, and waiting for the scan before each one cost more than half of the refresh (ADR-001)
     display_flush_set_tear_free(DISPLAY_TEAR_FREE);
-    settings_start();   // the task that makes every change of a setting
+    settings_unit_start();   // the task that makes every change of a setting
     screen_start();     // from here, only the screen's task changes the screen: the rest send it commands
     if (screen_run_wait(build_views, NULL, 0, 5000)) {
         face_view_keep_orientation();   // only her orientation's layouts stay in PSRAM (ADR-013)

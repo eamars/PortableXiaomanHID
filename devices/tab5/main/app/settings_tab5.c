@@ -1,0 +1,60 @@
+#include "settings_tab5.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "firmware.h"
+#include "girl.h"
+#include "her.h"
+#include "loader.h"
+#include "panel.h"
+#include "settings.h"
+
+static const char *const BRIGHTS[] = {"10 %", "20 %", "30 %", "40 %", "50 %", "60 %", "70 %", "80 %", "90 %", "100 %"};
+
+static int bright_choices(char *out, size_t size) { return SETTINGS_LIST(BRIGHTS, out, size); }
+static void bright_get(char *out, size_t size) { snprintf(out, size, "%d %%", panel_brightness()); }
+
+static bool bright_set(const char *value, char *err, size_t err_size) {
+    const int percent = atoi(value);
+    if (percent < 10 || percent > 100) {
+        snprintf(err, err_size, "10 to 100 %%");
+        return false;
+    }
+    if (!panel_set_brightness(percent)) {
+        snprintf(err, err_size, "could not keep it");
+        return false;
+    }
+    return true;
+}
+
+static bool applications_set(const char *value, char *err, size_t err_size) {
+    (void) value, (void) err, (void) err_size;
+    loader_ask();
+    firmware_restart_soon();
+    return true;
+}
+
+static bool reset_set(const char *value, char *err, size_t err_size) {
+    (void) value, (void) err, (void) err_size;
+    her_set_on(true);
+    return panel_set_brightness(PANEL_BRIGHTNESS);
+}
+
+static const setting_t OWN[] = {
+    {"screen.bright", "Screen", "Brightness", "How bright the screen is", SETTING_CHOICE, false, bright_choices, bright_get,
+     bright_set, NULL},
+    {"tab5.applications", "Tab5", "Applications", "The Tab5's list of applications: the station, or her again", SETTING_ACTION,
+     true, NULL, NULL, applications_set, "Open the list of applications? She is away until you start her again there."},
+    {"tab5.version", "Tab5", "Version", "The firmware running", SETTING_STATUS, false, NULL, settings_version, NULL, NULL},
+    {"tab5.restart", "Tab5", "Restart", "Starts her again", SETTING_ACTION, true, NULL, NULL, settings_restart, NULL},
+    {"tab5.reset", "Tab5", "Reset settings", "Her agent on, the screen at 80 %; her engine and character stay",
+     SETTING_ACTION, true, NULL, NULL, reset_set, NULL},
+};
+
+void settings_tab5_start(void) {
+    static const settings_device_t TAB5 = {
+        .own = OWN, .own_count = sizeof OWN / sizeof OWN[0], .has_face = girl_there, .put_on_face = girl_change,
+    };
+    settings_start(&TAB5);
+}

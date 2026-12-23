@@ -34,6 +34,7 @@ set(ALL_DEPS
     her
     net
     screen
+    settings
     unit_base
     bno08x
     XPowersLib
@@ -43,7 +44,6 @@ idf_component_register(
     SRCS ${SRC_FILES}
     INCLUDE_DIRS ${MAIN_INCLUDE_DIRS}
     REQUIRES ${ALL_DEPS}
-    EMBED_TXTFILES tools/settings_page.html
     # The skins' button trims (ADR-009, from the Open Weapon Mount Computer: skins/README.md)
     EMBED_FILES skins/claude_action.bin skins/claude_confirm.bin skins/claude_pressed.bin skins/deepseek_action.bin
                 skins/deepseek_confirm.bin skins/deepseek_neutral.bin skins/deepseek_pressed.bin)

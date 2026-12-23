@@ -6,8 +6,13 @@
 // The Tab5's 720 x 1280 panel, drawn landscape by LVGL, and its touch: up, black, its light off
 esp_err_t panel_start(lv_display_t **disp);
 
-// The panel's light, 0 to 100
+// The panel's light now, 0 to 100
 void panel_light(int percent);
+
+// How bright it is set to be while it is on, kept over a restart; setting it lights it so
+#define PANEL_BRIGHTNESS 80
+int panel_brightness(void);
+bool panel_set_brightness(int percent);
 
 // Puts part of a finished picture (RGB565, pic_w x pic_h, in PSRAM) on the panel at once, without LVGL: `part` in the
 // picture's own pixels, its left top corner at x, y on the screen. On the screen's task. It returns before that is done:

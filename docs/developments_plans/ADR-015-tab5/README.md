@@ -150,7 +150,7 @@ xiaoman/her/                  her storage: what the unit has at /h
 ### The web interface
 
 - **Unchanged:** the same pages, commands and answers, and `xh.py` drives both devices. A face uploaded (`/face`) is written to the card. `/screen` gives the Tab5's own size.
-- **Its settings page** is built from the settings' table, so it lists what the device has: the charging settings of the unit's power chip are not on the Tab5, and Applications is not on the unit.
+- **Its settings page** (`/settings`; done) is built from the settings' table, so it lists what the device has: the charging settings of the unit's power chip are not on the Tab5, and Applications is not on the unit.
 
 ### Its body and its screen
 

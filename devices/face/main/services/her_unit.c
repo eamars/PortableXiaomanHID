@@ -70,14 +70,6 @@ static void sensors(char *out, size_t size) {
 }
 
 
-// Through her settings, as the owner's pages do (the settings' task reads flash), said as hers
-static bool dress(const char *kind, const char *item, char *err, size_t err_size) {
-    char key[24];
-    snprintf(key, sizeof key, "wardrobe.%s", kind);
-    return settings_set_by(key, item, "you", err, err_size);
-}
-
-
 static void working(bool on) {
     speed_hold(SPEED_HER, on);      // the processor at full speed (ADR-012)
 }
@@ -89,7 +81,7 @@ static bool dark(void) {
 
 void her_unit_start(void) {
     static const her_device_t UNIT = {
-        .storage = STORAGE, .mount = mount, .room = room, .say = say, .sensors = sensors, .dress = dress,
+        .storage = STORAGE, .mount = mount, .room = room, .say = say, .sensors = sensors, .dress = settings_dress,
         .working = working, .dark = dark,
     };
     her_start(&UNIT);

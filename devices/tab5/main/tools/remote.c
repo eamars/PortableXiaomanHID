@@ -16,6 +16,7 @@
 #include "panel.h"
 #include "loader.h"
 #include "radio.h"
+#include "settings.h"
 #include "talk_web.h"
 #include "web.h"
 
@@ -99,6 +100,7 @@ esp_err_t remote_start(void) {
     if (ret == ESP_OK) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(her_web_start());
         ESP_ERROR_CHECK_WITHOUT_ABORT(talk_web_start());
+        ESP_ERROR_CHECK_WITHOUT_ABORT(settings_web_start());
     }
     return ret;
 }

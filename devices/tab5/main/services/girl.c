@@ -1,5 +1,6 @@
 #include "girl.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +47,41 @@ static bool there(const char *girl) {
     struct stat st;
     snprintf(path, sizeof path, FACES "/%s.bin", girl);
     return stat(path, &st) == 0;
+}
+
+
+static void keep(const char *girl) {
+    nvs_handle_t h;
+    if (nvs_open(NVS_SPACE, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_str(h, NVS_GIRL, girl);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+
+// Her files' name, from her character's: "Claude-chan" is claude
+static void files_name(const char *character, char *girl, size_t size) {
+    size_t n = 0;
+    for (; character[n] != '\0' && character[n] != '-' && n + 1 < size; n++) {
+        girl[n] = (char) tolower((unsigned char) character[n]);
+    }
+    girl[n] = '\0';
+}
+
+bool girl_there(const char *character) {
+    char girl[FILE_NAME_LEN];
+    files_name(character, girl, sizeof girl);
+    return girl[0] != '\0' && there(girl);
+}
+
+void girl_change(const char *character) {
+    char girl[FILE_NAME_LEN];
+    files_name(character, girl, sizeof girl);
+    if (strcmp(girl, name) != 0) {
+        keep(girl);
+        firmware_restart_soon();
+    }
 }
 
 
@@ -173,12 +209,7 @@ esp_err_t girl_face_post(httpd_req_t *req) {
     if (file_place(path, FACES, girl) != ESP_OK) {
         return web_reply(req, "500 Internal Server Error", "text/plain", "not written to the card\n");
     }
-    nvs_handle_t h;
-    if (nvs_open(NVS_SPACE, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_str(h, NVS_GIRL, girl);
-        nvs_commit(h);
-        nvs_close(h);
-    }
+    keep(girl);
     ESP_LOGI(TAG, "%s's face written, restarting", girl);
     web_reply(req, "200 OK", "text/plain", "ok, restarting\n");
     firmware_restart_soon();

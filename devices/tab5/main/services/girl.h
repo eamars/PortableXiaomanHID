@@ -18,6 +18,11 @@ const char *girl_problem(void);
 // Her name as her files have it ("deepseek"); "" for none
 const char *girl_name(void);
 
+// Whether a character ("Claude-chan") has her pack on the card; and make her the girl here, after a restart, which follows.
+// Not on the screen's task
+bool girl_there(const char *character);
+void girl_change(const char *character);
+
 // The picture behind her, the whole screen; NULL if she has none
 const lv_image_dsc_t *girl_scene(void);
 

@@ -60,7 +60,6 @@ static const char HELP[] =
     "                                state, why, and for lighting the ms to the panel lit and to its first frame\n"
     "POST /standby?face_down=1       as if she were laid face down (1) or lifted (0): her body's part, to test\n"
     "GET  /pm                        ESP-IDF's power management: its locks, who holds them, the time at each speed\n"
-    "POST /wear?item=<name>          put one on, fading from what she wore; item=none&kind=accessory|makeup: none\n"
     "POST /speed?slow=0              the processor kept at full speed (1: allowed to slow when nothing needs it, the\n"
     "                                default; until the next restart)\n"
     "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
@@ -86,11 +85,7 @@ static const char HELP[] =
     "POST /ui?show=menu              what is over her face, to look at it (GET /screen): menu (the power button's),\n"
     "                                settings (page=Her opens a page; row=N opens its row N), setup (the Wi-Fi set-up's QR\n"
     "                                code), or face (all closed).\n"
-    "                                It changes no setting\n"
-    "GET  /settings                  a page of her settings, the same as on the device (ADR-009)\n"
-    "GET  /settings/list             every setting as JSON: key, page, label, about, kind, careful (ask: its\n"
-    "                                question, %s the new value), value, choices\n"
-    "POST /settings?key=her.agent    the body is the new value (\"on\", a choice's label, typed text); an action is done\n";
+    "                                It changes no setting\n";
 
 
 static esp_err_t stats_get(httpd_req_t *req) {
@@ -137,39 +132,6 @@ static esp_err_t speed_post(httpd_req_t *req) {
         return web_reply(req, "400 Bad Request", "text/plain", "slow=1 or 0\n");
     }
     speed_slow(value[0] == '1');
-    return web_reply(req, "200 OK", "text/plain", "ok\n");
-}
-
-
-// Put on an item of her wardrobe (item=<name>), or take off her accessory or makeup (item=none&kind=accessory|makeup)
-static esp_err_t wear_post(httpd_req_t *req) {
-    static const char *const KEYS[WEAR_KINDS] = {"wardrobe.outfit", "wardrobe.accessory", "wardrobe.makeup"};
-    standby_show("the remote control dressed her");      // something to show: the screen lights (ADR-012)
-    char item[32], kind_name[16], err[96], list[512];
-    if (!web_query(req, "item", item, sizeof(item))) {
-        return web_reply(req, "400 Bad Request", "text/plain",
-                     "item=<name> (GET /wardrobe), or item=none&kind=accessory|makeup\n");
-    }
-    // Its kind by which list has it ("none": by kind=, an accessory if not given); put on by the settings' task, which
-    // may read flash
-    wear_kind_t kind = WEAR_ACCESSORY;
-    if (!strcmp(item, "none")) {
-        if (web_query(req, "kind", kind_name, sizeof(kind_name)) && !strcmp(kind_name, "makeup")) {
-            kind = WEAR_MAKEUP;
-        }
-    } else {
-        for (int k = 0; k < WEAR_KINDS; k++) {
-            const int n = her_face_wardrobe_items((wear_kind_t) k, list, sizeof list);
-            for (const char *o = list; n > 0 && *o; o += strlen(o) + 1) {
-                if (!strcmp(o, item)) {
-                    kind = (wear_kind_t) k;
-                }
-            }
-        }
-    }
-    if (!settings_set_by(KEYS[kind], item, "the remote control", err, sizeof err)) {
-        return web_reply(req, "400 Bad Request", "text/plain", err);
-    }
     return web_reply(req, "200 OK", "text/plain", "ok\n");
 }
 
@@ -338,72 +300,6 @@ static esp_err_t ui_post(httpd_req_t *req) {
 }
 
 
-extern const char settings_page_start[] asm("_binary_settings_page_html_start");
-extern const char settings_page_end[] asm("_binary_settings_page_html_end");
-
-static esp_err_t settings_page_get(httpd_req_t *req) {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, settings_page_start, settings_page_end - settings_page_start);
-}
-
-
-static esp_err_t settings_list_get(httpd_req_t *req) {
-    static const char *const KINDS[] = {"switch", "choice", "text", "number", "action", "status", "secret"};
-    size_t n;
-    const setting_t *all = settings_all(&n);
-    buf_t b = {0};
-    char value[160], choices[640];
-    buf_puts(&b, "[");
-    for (size_t i = 0; i < n; i++) {
-        const setting_t *s = &all[i];
-        value[0] = '\0';
-        if (s->get) {
-            s->get(value, sizeof value);
-        }
-        buf_printf(&b, "%s{\"key\":\"%s\",\"page\":\"%s\",\"label\":", i ? "," : "", s->key, s->page);
-        buf_json_str(&b, s->label, strlen(s->label));
-        buf_puts(&b, ",\"about\":");
-        buf_json_str(&b, s->about, strlen(s->about));
-        if (s->ask != NULL) {
-            buf_puts(&b, ",\"ask\":");
-            buf_json_str(&b, s->ask, strlen(s->ask));
-        }
-        buf_printf(&b, ",\"kind\":\"%s\",\"careful\":%s,\"value\":", KINDS[s->kind], s->careful ? "true" : "false");
-        buf_json_str(&b, value, strlen(value));
-        buf_puts(&b, ",\"choices\":[");
-        const int count = s->choices ? s->choices(choices, sizeof choices) : 0;
-        const char *c = choices;
-        for (int k = 0; k < count; k++, c += strlen(c) + 1) {
-            if (k) {
-                buf_puts(&b, ",");
-            }
-            buf_json_str(&b, c, strlen(c));
-        }
-        buf_puts(&b, "]}");
-    }
-    buf_puts(&b, "]");
-    const esp_err_t r = b.oom ? httpd_resp_send_500(req) : web_reply_json(req, b.p);
-    buf_free(&b);
-    return r;
-}
-
-
-static esp_err_t settings_post(httpd_req_t *req) {
-    char key[32], value[160], err[120];
-    if (!web_query(req, "key", key, sizeof key)) {
-        return web_reply(req, "400 Bad Request", "text/plain", "settings?key=... with the value as the body\n");
-    }
-    if (!web_text_body(req, value, sizeof value)) {     // empty: a value too (a key cleared)
-        return web_reply(req, "400 Bad Request", "text/plain", "a value of under 160 bytes\n");
-    }
-    if (!settings_set(key, value, err, sizeof err)) {
-        return web_reply(req, "400 Bad Request", "text/plain", err);
-    }
-    ESP_LOGI(TAG, "Setting %s changed", key);
-    return web_reply(req, "200 OK", "text/plain", "ok\n");
-}
-
-
 // A face's first bytes (its mark and its count of images) are written last, once all of it has come: an upload cut
 // short leaves no face ("No face ... upload one"), not the start of one with blank layers after it
 #define FACE_HEAD 16
@@ -483,7 +379,6 @@ esp_err_t remote_http_start(void) {
         {.uri = "/standby", .method = HTTP_GET, .handler = standby_get},
         {.uri = "/standby", .method = HTTP_POST, .handler = standby_post},
         {.uri = "/pm", .method = HTTP_GET, .handler = pm_get},
-        {.uri = "/wear", .method = HTTP_POST, .handler = wear_post},
         {.uri = "/speed", .method = HTTP_POST, .handler = speed_post},
         {.uri = "/say", .method = HTTP_POST, .handler = say_post},
         {.uri = "/demo", .method = HTTP_POST, .handler = demo_post},
@@ -495,9 +390,6 @@ esp_err_t remote_http_start(void) {
         {.uri = "/touch", .method = HTTP_POST, .handler = touch_post},
         {.uri = "/face", .method = HTTP_POST, .handler = face_post},
         {.uri = "/ui", .method = HTTP_POST, .handler = ui_post},
-        {.uri = "/settings", .method = HTTP_GET, .handler = settings_page_get},
-        {.uri = "/settings/list", .method = HTTP_GET, .handler = settings_list_get},
-        {.uri = "/settings", .method = HTTP_POST, .handler = settings_post},
     };
     static const web_device_t DEVICE = {
         .name = "face", .help = HELP, .uris = URIS, .uri_count = sizeof URIS / sizeof URIS[0], .status = status_own,
@@ -506,6 +398,7 @@ esp_err_t remote_http_start(void) {
     ESP_RETURN_ON_ERROR(web_start(&DEVICE), TAG, "start");
     ESP_RETURN_ON_ERROR(her_web_start(), TAG, "requests about her");
     ESP_RETURN_ON_ERROR(talk_web_start(), TAG, "requests to talk to her");
+    ESP_RETURN_ON_ERROR(settings_web_start(), TAG, "requests for the settings");
     speed_hold(SPEED_WEB, false);    // speed_start held it until the server says itself when it is busy
     return ESP_OK;
 }

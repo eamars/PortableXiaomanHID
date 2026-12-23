@@ -105,3 +105,14 @@ Left for the owner's hands: Ctrl and Space (the remote control used the 中 butt
 - **On the Tab5, asked over the network:** two, three and four choices, picked by a finger and by the arrows with Enter; a question without choices, answered in the line; one left until its time ran out, after which the box went back to what it showed before, without saying it again; one question and one answer too long, refused with the reason. Each answer reached her as an event, in words.
 - **Asked by her agent itself** (a throwaway character on the real engine): the question 2.9 s after the message, the left light yellow, a tap on the second choice, her answer about that choice.
 - **The choices and the question appearing** kept the screen busy for 32 ms at most.
+
+## Step 7, second part: the settings, shared (2026-12-24)
+
+**Verdict: done for the browser; the screen's own pages wait for the mockup to be agreed.** The table of settings, the task that makes each change and the page in a browser are one code for both devices (`components/settings`); each device adds the pages only it has.
+
+- **The unit is as it was:** the same settings, in the same order, with the same words and values as before the move, the same help, the same memory free.
+- **The Tab5 has its settings in a browser** (`/settings`): her own, the Wi-Fi, the brightness (kept over a restart), Applications, restart, reset. Changed and put back there: the brightness, an outfit, the quiet time; what it does not take is refused with the reason. `POST /wear` works there now.
+- **The character brings her face along,** as decided: only characters whose face is on the card are offered. From Claude-chan to DeepSeek-chan by the setting: 15 s, with the restart. Claude-chan stands before black: she has no scene yet.
+- **An engine key that is refused** is no longer written into the log.
+
+Not tried: turning the Wi-Fi off and Forget network on the Tab5, which end the remote control; for the screen's pages, by hand.
