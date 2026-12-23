@@ -1,5 +1,6 @@
-"""Make the Tab5's fonts: Noto Sans SC at the three sizes its screens use, 4 bits a pixel, with ASCII and every character of GB2312
-(6,763 hanzi, and the punctuation and symbols in common Chinese text). They go on its SD card, not into the firmware.
+"""Make the Tab5's fonts: Noto Sans SC at the three sizes its screens use, 4 bits a pixel, with ASCII, accented Latin letters
+and every character of GB2312 (6,763 hanzi, and the punctuation and symbols in common Chinese text). They go on its SD card, not into
+the firmware.
 
 usage (repo venv):  venv\\Scripts\\python.exe tools\\fonts\\make_tab5_fonts.py [path to NotoSansSC]
 
@@ -33,6 +34,8 @@ def make(size, chars):
     font = ImageFont.truetype(str(FONT), size, layout_engine=ImageFont.Layout.BASIC)
     font.set_variation_by_axes([400])
     ascent, descent = font.getmetrics()
+    none = bytes(font.getmask("\uffff", mode="L"))                      # how it draws what it has not
+    chars = [c for c in chars if bytes(font.getmask(c, mode="L")) != none]
     height = round(size * LINE)
     base = round((height - (ascent + descent)) / 2) + descent
     glyphs, bits = [struct.pack("<IIHHhh", 0, 0, 0, 0, 0, 0)], bytearray()
@@ -58,7 +61,7 @@ def make(size, chars):
 
 def main():
     chars = set(gb2312(range(0xA1, 0xAA))) | set(gb2312(range(0xB0, 0xF8))) | {chr(c) for c in range(0x20, 0x7F)} | \
-        set("…—·“”‘’–•°é×÷→←↑↓✓～")
+        {chr(c) for c in range(0xA1, 0x180) if c != 0xAD} | set("…—“”‘’–•→←↑↓✓～")
     for size in SIZES:
         make(size, sorted(chars))
 

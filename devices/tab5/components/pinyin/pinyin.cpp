@@ -9,6 +9,8 @@
 using namespace ime_pinyin;
 
 #define LETTERS_MAX 36              // the engine searches 39 at most
+#define SYLLABLES_MAX 9             // and reads this many
+#define FRONT 5
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool ready, picked_last, learned_more;
@@ -48,10 +50,15 @@ static size_t read_letters() {
 }
 
 static void search() {
-    if (n == 0) {
-        im_reset_search();
-    } else {
+    if (n > 0) {
         im_search(letters, n);
+    }
+    // The engine keeps only what it could read: undoing a pick, it takes any other letter for a fault of its own, and stops
+    const size_t read = n > 0 ? read_letters() : 0;
+    if (read == 0) {
+        im_reset_search();
+    } else if (read < n) {
+        im_search(letters, read);
     }
 }
 
@@ -72,16 +79,45 @@ bool pinyin_ready(void) {
 }
 
 
-bool pinyin_add(char c) {
+// The first words of what is being typed, out of it: not the last syllable, which the next letters may still change
+static void take_front(char *out, size_t size) {
+    const uint16 *start;
+    const size_t syllables = im_get_spl_start_pos(start), fixed = im_get_fixed_len();
+    size_t take = syllables > FRONT ? FRONT : syllables > 0 ? syllables - 1 : 0;
+    take = take < fixed ? fixed : take;
+    char16 words[LETTERS_MAX + 1];
+    if (read_letters() == 0 || take == 0 || im_get_candidate(0, words, LETTERS_MAX + 1) == NULL) {
+        snprintf(out, size, "%s", letters);             // no pinyin: as it was typed
+        n = 0;
+        letters[0] = '\0';
+    } else {
+        put_utf8(out, size, 0, words, take);
+        const size_t from = start[take];
+        memmove(letters, letters + from, n - from + 1);
+        n -= from;
+    }
+    im_reset_search();
+    search();
+}
+
+
+void pinyin_add(char c, char *out, size_t size) {
     Locked l;
-    if (!ready || n == LETTERS_MAX) {
-        return false;
+    out[0] = '\0';
+    if (!ready) {
+        return;
+    }
+    if (n == LETTERS_MAX) {
+        take_front(out, size);
     }
     letters[n++] = c;
     letters[n] = '\0';
     picked_last = false;
     search();
-    return true;
+    const uint16 *start;
+    if (out[0] == '\0' && read_letters() < n && im_get_spl_start_pos(start) >= SYLLABLES_MAX) {
+        take_front(out, size);
+    }
 }
 
 

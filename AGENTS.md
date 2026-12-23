@@ -65,7 +65,7 @@ Her settings (ADR-009) are described once, in `devices/face/main/app/settings.c`
 
 The unit's own drivers go in `devices/face/components/`.
 
-**The Tab5's** `devices/tab5/main/` has the same folders: `board/` (the panel, the card, the keyboard and its lights, the battery), `services/` (the girl whose files are on the card, the fonts, her agent's side, the lights' colour code, typing Chinese), `ui/core/` (the chat read into entries, the words drawn, the colours), `ui/views/` (her, the box and the line you type in, what pinyin can mean, the history). `devices/tab5/components/pinyin/` is Google's pinyin engine, its source in `google/` as it is, behind our `pinyin.h`.
+**The Tab5's** `devices/tab5/main/` has the same folders: `board/` (the panel, the card, the keyboard and its lights, the battery), `services/` (the girl whose files are on the card, the fonts, her agent's side, the lights' colour code, typing Chinese), `ui/core/` (the chat read into entries, the words drawn, the colours), `ui/views/` (her, the box and the line you type in, the answers to her questions, what pinyin can mean, the history). `devices/tab5/components/pinyin/` is Google's pinyin engine, its source in `google/` as it is, behind our `pinyin.h`.
 
 Drawing its whole screen takes about 100 ms, so only what changed is drawn: she goes from the composer straight to the panel, a band at a time (`face_layers_show_with`), not through LVGL; her words are drawn by `ui/core/words.c`, which draws a letter once and keeps each line, not by an LVGL label. `GET /stats` says how much of the screen each step drew: look at it after any change to the screen.
 

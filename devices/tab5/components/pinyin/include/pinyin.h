@@ -16,8 +16,9 @@ extern "C" {
 bool pinyin_open(const char *dictionary, const char *learned);
 bool pinyin_ready(void);
 
-// A letter a to z, or ' between two syllables. False if it does not fit any more
-bool pinyin_add(char c);
+// A letter a to z, or ' between two syllables. A sentence may go on as long as it likes: the engine reads nine syllables, so
+// beyond that its first words are taken as they are likeliest, and given in `out` ("" as a rule)
+void pinyin_add(char c, char *out, size_t size);
 // Takes back the last pick, or else the last letter
 void pinyin_back(void);
 void pinyin_clear(void);

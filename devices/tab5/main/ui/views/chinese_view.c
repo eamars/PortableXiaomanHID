@@ -179,9 +179,12 @@ static const char *mark(uint32_t key) {
 bool chinese_view_key(uint32_t key) {
     const bool typing = pinyin_typing();
     if ((key >= 'a' && key <= 'z') || (typing && (key == '\'' || (key >= 'A' && key <= 'Z')))) {
-        if (pinyin_add((char) tolower((int) key))) {
-            look_again();
+        char words[PINYIN_WORDS_MAX];
+        pinyin_add((char) tolower((int) key), words, sizeof words);
+        if (words[0] != '\0') {
+            insert_cb(words);
         }
+        look_again();
         return true;
     }
     if (typing) {

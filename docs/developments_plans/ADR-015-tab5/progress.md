@@ -74,3 +74,34 @@ Left for the owner's eyes and hands: which of the keyboard's two lights is the l
 - **Found on the way:** the chat showed only the first 400 bytes of what you send, about 130 Chinese characters, on both devices (she got all of it). It shows all of it now.
 
 Left for the owner's hands: Ctrl and Space (the remote control used the 中 button).
+
+## The box and the line pushed past their limits (2026-12-24)
+
+**Verdict: what broke is fixed; the box and the line keep their size in every case below.** Each was provoked on the Tab5: her answers by a stand-in engine (`tools/stand_in_engine.py`, which now says any text it is given), the typing by the remote control.
+
+| Pushed | What the screen does |
+|---|---|
+| Words that go on into the second line, past the third | They wrap at a word; past three lines they move up inside the box |
+| One word longer than the box; Chinese without a space | Broken where the line ends; no line starts with a closing mark |
+| An answer of 4,950 letters | It streams to its end, at most 12 ms of drawing at a time; the whole of it is in the history |
+| Blank lines, lists | Blank lines are left out in the box, kept in the history |
+| Emoji | Left out. An answer of emoji alone leaves your line standing: she is told not to use them |
+| A letter the font has not | An empty box in its place. **Was:** nothing, and the letters after it drawn in the wrong place. Accented Latin letters are in the fonts now |
+| Typing past the end of the line | "28 left", then "Full"; no key is lost before that. **Was:** keys ignored without a word |
+| A key at the end of a line of 1,000 letters | 13 to 29 ms. **Was:** 134, each key laying out the whole line |
+| Deleting and moving in a long line | What is next to the cursor stays in view. **Was:** deleting without seeing what |
+| 1,530 pinyin letters at once | All taken. **Was: the Tab5 restarted.** The keys were worked off in one go, longer than the 10 s the watchdog allows; the screen is now drawn between them |
+| Pinyin the engine cannot read, a pick taken back | Goes on. **Was: a restart waiting to happen,** the engine stopping at a check of its own. Found with random keys on the computer; since then 6 runs of 4,000 random steps under a memory checker, clean |
+| A sentence of pinyin past nine syllables | Its first words are taken, the rest goes on. **Was:** letters past the 36th lost |
+| Six messages while she is busy | Four wait; the fifth stays in the line with "Not sent yet: she is busy". **Was:** Enter did nothing, without a word |
+| Her engine answers with an error of its own, breaks off, declines, or cuts her short | She tries again or answers without it, and the words taken back leave the box |
+| Her engine refuses the key | "I can't reach my engine: please check my settings." |
+| Her engine is not there; her agent is off | The box says so in place of your line. **Was:** the dots, without a reason. It takes 18 s to be sure that the engine is not there |
+
+## Step 7, first part: her questions as choices (2026-12-24)
+
+**Verdict: done; the owner tries it.**
+
+- **On the Tab5, asked over the network:** two, three and four choices, picked by a finger and by the arrows with Enter; a question without choices, answered in the line; one left until its time ran out, after which the box went back to what it showed before, without saying it again; one question and one answer too long, refused with the reason. Each answer reached her as an event, in words.
+- **Asked by her agent itself** (a throwaway character on the real engine): the question 2.9 s after the message, the left light yellow, a tap on the second choice, her answer about that choice.
+- **The choices and the question appearing** kept the screen busy for 32 ms at most.

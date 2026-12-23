@@ -66,6 +66,13 @@ static void add(said_t kind, const char *s, size_t n) {
 }
 
 
+static void capital(said_entry_t *e) {
+    if (e->n > 0) {
+        e->text[0] = (char) toupper((unsigned char) e->text[0]);
+    }
+}
+
+
 static bool starts(const char *s, size_t n, const char *with) {
     const size_t k = strlen(with);
     return n >= k && memcmp(s, with, k) == 0;
@@ -111,6 +118,7 @@ static bool take(const char *s, size_t n, bool whole) {
         add(SAID_HAPPENED, s + sizeof HAPPENED - 1, n - (sizeof HAPPENED - 1));
     } else if (starts(s, n, HARNESS)) {
         add(SAID_NOTE, s + sizeof HARNESS - 1, n - (sizeof HARNESS - 1));
+        capital(last());
     } else if (s[0] == '[' && n > 2) {
         if (isdigit((unsigned char) s[1]) || starts(s, n, "[face {")) {
             return true;                                // what a request cost: the page's; and her face is told in words next
@@ -124,10 +132,7 @@ static bool take(const char *s, size_t n, bool whole) {
             }
         }
         add(SAID_TOOL, s + 1, n - 1 - (s[n - 1] == ']'));
-        e = last();
-        if (e->text != NULL) {
-            e->text[0] = (char) toupper((unsigned char) e->text[0]);
-        }
+        capital(last());
     } else if (e != NULL && (e->kind == SAID_HER || e->kind == SAID_YOU)) {
         add_text(e, "\n", 1);
         add_text(e, s, n);

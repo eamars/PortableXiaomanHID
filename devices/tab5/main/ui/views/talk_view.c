@@ -7,7 +7,9 @@
 #include "chat_feed.h"
 #include "chinese.h"
 #include "chinese_view.h"
+#include "choices_view.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "fonts.h"
 #include "her.h"
 #include "her_face.h"
@@ -18,6 +20,8 @@
 #include "pinyin.h"
 #include "planes.h"
 #include "power.h"
+#include "questions.h"
+#include "screen.h"
 #include "words.h"
 
 // Places and sizes as in the mockup (docs/developments_plans/ADR-015-tab5/mockup)
@@ -47,6 +51,7 @@
 #define DOT 14
 
 #define KEYS_EVERY_MS 15
+#define KEYS_AT_ONCE_MS 10
 #define FEED_EVERY_MS 30
 #define TOP_EVERY_MS 1000
 #define DOTS_EVERY_MS 300
@@ -61,21 +66,46 @@
 #define LINGER_MAX_MS 6000
 
 #define TYPED_MAX 1000              // bytes; the chat takes 2 KB
+#define TYPED_ROOM (TYPED_MAX + PINYIN_WORDS_MAX)           // what was begun in pinyin before it was full still fits
+#define TELL_LEFT 30                // letters: from here the line says how many more fit
+#define SAY_MS 4000
+#define BLANK_MAX 64
+#define ASK_WAIT_MS 3000            // a question lets her finish what she is saying, but not for longer
 
 static struct {
     lv_obj_t *box, *tag, *tag_text, *room, *words, *dots[3];
     uint32_t entry;                 // which of the chat's entries it shows
     bool any;
+    uint32_t unheard;               // the chat's entries before this one were shown: seen again, they are there at once
     size_t said;                    // bytes of it shown
     float due;                      // letters due and not shown yet
     uint32_t last_ms, until;
     bool saying, lingering;
 } box;
 
+// Her question, or the answer you gave it, stands in the box in place of the chat's last words
+#define NOT_THE_CHAT 0x80000000u    // its number among the entries, which are counted from 0
+static struct {
+    bool on;
+    said_entry_t e;
+    char text[QUESTION_TEXT];
+    uint32_t number, since;         // the chat's entries from here on are newer
+} aside;
+
+static void hint_changed(void);
+
+static struct {
+    question_t q;
+    bool open, asked, offered;      // there is one; it is or was in the box; its answers are on the screen
+    uint32_t version;
+} ask;
+
 static struct {
     lv_obj_t *line, *room, *before, *pinyin, *cursor, *after, *hint, *sign, *sign_text;
     lv_timer_t *blink;
-    char text[TYPED_MAX + 1];
+    char text[TYPED_ROOM + 1];
+    lv_obj_t *note;                 // at its right end: how many more letters fit, or why Enter did nothing
+    uint32_t busy_until;            // Enter was refused: she has too many messages waiting
     size_t at;                      // where the cursor is
 } typed;
 
@@ -151,14 +181,30 @@ static void show_dots(bool on) {
 }
 
 
-// What the box shows: the last thing you or she said; or, before anything was, why she could not start
+// What the box shows: the last thing you or she said. While what you said has no answer, why: her engine cannot be reached,
+// her agent is off; or, before anything was said, why she could not start
 static bool find(uint32_t *which) {
     const uint32_t end = chat_feed_end();
+    uint32_t note = end;
     for (uint32_t i = end; i > chat_feed_first(); i--) {
         const said_entry_t *e = chat_feed_at(i - 1);
-        const bool failed = e->kind == SAID_NOTE && i == end && e->n > 0 && strncmp(e->text, "Not started", 11) == 0;
-        if (e->n > 0 && (e->kind == SAID_YOU || (e->kind == SAID_HER && !e->withdrawn) || failed)) {
-            *which = i - 1;
+        if (e->n == 0) {
+            continue;
+        }
+        if (e->kind == SAID_NOTE) {
+            if (i == end && strncmp(e->text, "Not started", 11) == 0) {
+                *which = i - 1;
+                return true;
+            }
+            if (note == end && e->text[0] != '/') {
+                note = i - 1;
+            }
+            continue;
+        }
+        // Words with nothing in them to draw (an emoji alone) would leave the box empty
+        const bool blank = e->n < BLANK_MAX && words_width(font(TEXT_30), e->text, e->n) == 0;
+        if (!blank && (e->kind == SAID_YOU || (e->kind == SAID_HER && !e->withdrawn))) {
+            *which = e->kind == SAID_YOU && note != end ? note : i - 1;
             return true;
         }
     }
@@ -166,10 +212,107 @@ static bool find(uint32_t *which) {
 }
 
 
-static void show_entry(uint32_t which) {
-    const said_entry_t *e = chat_feed_at(which);
+static void put_aside(said_t kind, const char *words) {
+    snprintf(aside.text, sizeof aside.text, "%s", words);
+    aside.e = (said_entry_t) {.kind = kind, .text = aside.text, .n = strlen(aside.text)};
+    aside.number = NOT_THE_CHAT | (aside.number + 1);
+    aside.since = chat_feed_end();
+    aside.on = true;
+}
+
+
+// Her open question, as it comes and goes
+static void look_for_question(void) {
+    const uint32_t v = questions_version();
+    if (v != ask.version) {
+        ask.version = v;
+        const uint32_t was = ask.open ? ask.q.id : 0;
+        ask.open = questions_first(&ask.q);
+        if (was != 0 && (!ask.open || ask.q.id != was)) {
+            aside.on = aside.on && aside.e.kind == SAID_YOU;    // over: its answer may stand there, itself not
+            ask.asked = ask.offered = false;
+            box.unheard = chat_feed_end();                      // what she said beside it is no news any more
+            choices_view_show(NULL);
+            hint_changed();
+        }
+    }
+    const int64_t open_ms = ask.open ? ask.q.seconds * 1000 - (ask.q.deadline_us - esp_timer_get_time()) / 1000 : 0;
+    if (ask.open && !ask.asked && (!box.saying || open_ms > ASK_WAIT_MS)) {
+        ask.asked = true;
+        put_aside(SAID_HER, ask.q.text);
+        hint_changed();
+    }
+}
+
+
+// What the box shows now, and its number; NULL: nothing yet. What you say to her takes the place of her question, what she
+// says that of the answer you gave
+static const said_entry_t *current(uint32_t *which) {
+    uint32_t i;
+    const bool found = find(&i);
+    if (aside.on && found && i >= aside.since && (aside.e.kind == SAID_YOU || chat_feed_at(i)->kind == SAID_YOU)) {
+        aside.on = false;
+    }
+    *which = aside.on ? aside.number : found ? i : 0;
+    return aside.on ? &aside.e : found ? chat_feed_at(i) : NULL;
+}
+
+
+static bool answered(const char *words) {
+    char err[96];
+    const bool taken = questions_answer(ask.q.id, words, "on the screen", err, sizeof err);
+    if (taken) {
+        put_aside(SAID_YOU, words);
+    }
+    return taken;
+}
+
+static void picked(const char *words) {
+    answered(words);
+}
+
+
+// Whether her question can be read and answered on this screen: asked before it is put there. The asker may have stopped
+// waiting when this runs, so what it finds goes back with it
+typedef struct {
+    const question_t *q;
+    int lines, too_long;            // the question's lines, and the answer that is too long; -1: none
+} fit_t;
+
+static void try_fit(void *arg) {
+    fit_t *f = arg;
+    const lv_font_t *big = font(TEXT_30);
+    lv_obj_t *trial = words_create(lv_layer_top(), big, C_TEXT, WORDS_W, 0);
+    lv_obj_set_hidden(trial, true);
+    words_show(trial, f->q->text, strlen(f->q->text), strlen(f->q->text), true, 0);
+    f->lines = (int) (words_bottom(trial) / big->line_height);
+    lv_obj_delete(trial);
+    for (int i = f->q->n - 1; i >= 0; i--) {
+        f->too_long = choices_view_fits(f->q->answers[i]) ? f->too_long : i;
+    }
+}
+
+static bool question_fits(const question_t *q, char *err, size_t err_size) {
+    fit_t f = {.q = q, .too_long = -1};
+    if (!screen_run_wait(try_fit, &f, sizeof f, 2000)) {
+        return true;                                    // the screen too busy to measure: taken
+    }
+    if (f.lines > WORDS_LINES) {
+        snprintf(err, err_size, "the question takes %d lines on the screen and %d fit: shorten it", f.lines, WORDS_LINES);
+    } else if (f.too_long >= 0) {
+        snprintf(err, err_size, "the answer \"%s\" is too long for its button: one line of about 35 letters fits", q->answers[f.too_long]);
+    }
+    return f.lines <= WORDS_LINES && f.too_long < 0;
+}
+
+
+static void show_entry(uint32_t which, const said_entry_t *e) {
     char name[40] = "";
-    const bool saying = e->kind == SAID_HER && box.any;     // the first thing shown is from before: there at once, not said again
+    // The first thing shown is from before: there at once, not said again
+    const bool saying = e->kind == SAID_HER && box.any && which >= box.unheard;
+    if (which < NOT_THE_CHAT) {
+        box.unheard = LV_MAX(box.unheard, which + 1);
+    }
     box.entry = which;
     box.any = true;
     box.said = saying ? 0 : e->n;
@@ -207,17 +350,23 @@ static void box_tick(uint32_t now) {
     static uint32_t dots_ms;
     uint32_t which;
     chat_feed_poll();
-    if (!find(&which)) {
+    look_for_question();
+    const said_entry_t *e = current(&which);
+    if (e == NULL) {
         return;
     }
     if (!box.any || which != box.entry) {
         stop_saying(now);
-        show_entry(which);
+        show_entry(which, e);
         dots_ms = now - DOTS_EVERY_MS;
     }
-    const said_entry_t *e = chat_feed_at(which);
+    if (ask.asked && !ask.offered && (box.entry != aside.number || box.said == e->n)) {     // once it has been read out
+        ask.offered = true;
+        choices_view_show(&ask.q);
+        questions_seen(ask.q.id);
+    }
     if (e->kind != SAID_HER) {
-        const bool waiting = e->kind == SAID_YOU && her_busy();
+        const bool waiting = her_busy();
         box.said = e->n;
         show_words(e, false, waiting ? 1 : 0);
         if (now - dots_ms >= DOTS_EVERY_MS) {
@@ -262,28 +411,55 @@ bool talk_view_saying(void) {
 
 // ---- The line you type in ----------------------------------------------------------------------------------------
 
+// What is to be said at the line's end; the room for the letters is less by that
+static void show_note(void) {
+    const int left = LV_MAX(0, (TYPED_MAX - (int) strlen(typed.text)) / (chinese_on() ? 3 : 1));
+    char s[48] = "";
+    if (typed.busy_until != 0) {
+        snprintf(s, sizeof s, "Not sent yet: she is busy");
+    } else if (left == 0) {
+        snprintf(s, sizeof s, "Full");
+    } else if (left <= TELL_LEFT) {
+        snprintf(s, sizeof s, "%d left", left);
+    }
+    set_text(typed.note, s);
+    lv_obj_set_style_text_color(typed.note, left == 0 || typed.busy_until != 0 ? C_WARNING : C_HINT, 0);
+    const int32_t w = s[0] != '\0' ? words_width(font(TEXT_22), s, strlen(s)) + 20 : 0;
+    lv_obj_set_width(typed.room, LINE_W - TYPED_X - LINE_PAD - w);
+}
+
+
+// Only the letters in view go to the labels: a long line laid out whole at every key would keep the screen waiting
+static void put_part(lv_obj_t *label, const char *s, size_t n) {
+    static char part[TYPED_ROOM + 1];
+    memcpy(part, s, n);
+    part[n] = '\0';
+    set_text(label, part);
+}
+
+
 static void line_changed(void) {
     static int32_t from;                                // how far a long line is moved to the left
-    char *s = typed.text;
-    const char kept = s[typed.at];
-    set_text(typed.after, s + typed.at);
-    s[typed.at] = '\0';
-    set_text(typed.before, s);
-    s[typed.at] = kept;
+    const lv_font_t *f = font(TEXT_30);
+    const char *s = typed.text;
+    const size_t n = strlen(s);
     // What is typed in pinyin, not picked yet, stands at the cursor, underlined
     char pinyin[PINYIN_WORDS_MAX];
     pinyin_line(pinyin, sizeof pinyin);
     set_text(typed.pinyin, pinyin);
-    lv_obj_set_hidden(typed.hint, s[0] != '\0' || pinyin[0] != '\0');
+    lv_obj_set_hidden(typed.hint, n > 0 || pinyin[0] != '\0');
+    show_note();
     lv_obj_update_layout(typed.room);
-    const int32_t before_w = words_width(font(TEXT_30), typed.text, typed.at);
-    const int32_t w = before_w + words_width(font(TEXT_30), pinyin, strlen(pinyin)), room = lv_obj_get_width(typed.room) - CURSOR_W - 1;
-    if (w - from > room) {
-        from = w - room;
-    } else if (w < from) {
-        from = w;
-    }
-    lv_obj_set_x(typed.before, -from);
+    const int32_t room = lv_obj_get_width(typed.room) - CURSOR_W - 1;
+    const int32_t before_w = words_width(f, s, typed.at), w = before_w + words_width(f, pinyin, strlen(pinyin));
+    int32_t after_w, left_out;
+    const size_t after_n = words_fit(f, s + typed.at, n - typed.at, room, &after_w);
+    from = LV_CLAMP(0, from, LV_MAX(0, w + after_w - room));    // no empty room at its end while there is more at its start
+    from = LV_CLAMP(w - room, from, w);
+    const size_t start = words_fit(f, s, typed.at, from, &left_out);
+    put_part(typed.before, s + start, typed.at - start);
+    put_part(typed.after, s + typed.at, after_n);
+    lv_obj_set_x(typed.before, left_out - from);
     lv_obj_set_x(typed.pinyin, before_w - from);
     lv_obj_set_x(typed.cursor, w - from);
     lv_obj_set_x(typed.after, w - from + CURSOR_W);
@@ -294,7 +470,7 @@ static void line_changed(void) {
 
 static void insert(const char *words) {
     const size_t n = strlen(typed.text), more = strlen(words);
-    if (n + more <= TYPED_MAX) {
+    if (n + more <= TYPED_ROOM) {
         memmove(typed.text + typed.at + more, typed.text + typed.at, n - typed.at + 1);
         memcpy(typed.text + typed.at, words, more);
         typed.at += more;
@@ -309,6 +485,10 @@ static void show_language(void) {
     set_text(typed.sign_text, chinese ? "中" : "En");
     lv_obj_set_style_bg_color(typed.sign, chinese ? C_CURSOR : C_SIGN_OFF, 0);
     lv_obj_set_style_text_color(typed.sign_text, chinese ? C_TEXT : C_LINE_TEXT, 0);
+}
+
+static void hint_changed(void) {
+    set_text(typed.hint, ask.asked && ask.q.n == 0 ? "Your answer" : "Say something");
 }
 
 static void language_changed(void) {
@@ -329,16 +509,28 @@ static void line_key(uint32_t key) {
         chinese_view_switch();
         return;
     }
+    if (n >= TYPED_MAX && key >= ' ' && key < 127 && !pinyin_typing()) {
+        return;                                         // full, and says so
+    }
     if (chinese_on() && chinese_view_key(key)) {
+        return;
+    }
+    if (n == 0 && choices_view_key(key)) {
         return;
     }
     if (key == LV_KEY_ENTER) {
         while (*s == ' ') {
             s++;
         }
-        if (*s != '\0' && her_send(s)) {                // kept in the line when she has too many waiting
-            typed.text[0] = '\0';
-            typed.at = 0;
+        if (*s != '\0') {
+            // A question without choices takes what is typed as its answer
+            if ((ask.asked && ask.q.n == 0 && strlen(s) < QUESTION_TEXT && answered(s)) || her_send(s)) {
+                typed.text[0] = '\0';
+                typed.at = 0;
+                typed.busy_until = 0;
+            } else {                                    // she has too many waiting: kept in the line
+                typed.busy_until = lv_tick_get() + SAY_MS;
+            }
         }
     } else if (key == LV_KEY_BACKSPACE && typed.at > 0) {
         const size_t to = letter_before(s, typed.at);
@@ -366,7 +558,8 @@ static void line_key(uint32_t key) {
 static void take_keys(lv_timer_t *t) {
     (void) t;
     uint32_t key;
-    while (!chinese_busy() && keyboard_next(&key)) {
+    const uint32_t start = lv_tick_get();               // however many there are, the screen is drawn between them
+    while (lv_tick_elaps(start) < KEYS_AT_ONCE_MS && !chinese_busy() && keyboard_next(&key)) {
         key &= ~KEY_HELD;
         chinese_typed();
         if (history_view_shown()) {
@@ -404,6 +597,10 @@ static void top(lv_timer_t *t) {
         snprintf(s, sizeof s, "%d%%", b.percent);
     }
     set_text(battery_text, s);
+    if (typed.busy_until != 0 && (int32_t) (lv_tick_get() - typed.busy_until) >= 0) {
+        typed.busy_until = 0;
+        line_changed();
+    }
     if (chinese_ready() == lv_obj_is_hidden(typed.sign)) {      // its dictionary has been read
         show_language();
     }
@@ -489,6 +686,8 @@ static void make_line(lv_obj_t *screen) {
     typed.after = text(typed.room, TEXT_30, C_LINE_TEXT);
     typed.pinyin = text(typed.room, TEXT_30, C_CURSOR);
     lv_obj_set_style_text_decor(typed.pinyin, LV_TEXT_DECOR_UNDERLINE, 0);
+    typed.note = text(line, TEXT_22, C_HINT);
+    lv_obj_align(typed.note, LV_ALIGN_RIGHT_MID, -LINE_PAD, 0);
     typed.sign = plain(line);
     lv_obj_set_pos(typed.sign, SIGN_X, (LINE_H - SIGN_H) / 2);
     lv_obj_set_size(typed.sign, SIGN_W, SIGN_H);
@@ -540,7 +739,7 @@ static void make_top(lv_obj_t *screen) {
 
 int talk_view_over(lv_area_t *out) {
     int n = 0;
-    lv_obj_t *const over[TALK_OVER_MAX] = {box.box, box.tag, typed.line, chinese_view_bar()};
+    lv_obj_t *const over[TALK_OVER_MAX] = {box.box, box.tag, typed.line, chinese_view_bar(), choices_view_area()};
     for (int i = 0; i < TALK_OVER_MAX; i++) {
         if (!lv_obj_is_hidden(over[i])) {
             lv_obj_get_coords(over[i], &out[n++]);
@@ -553,6 +752,8 @@ int talk_view_over(lv_area_t *out) {
 void talk_view_create(lv_obj_t *screen) {
     make_box(screen);
     make_line(screen);
+    choices_view_create(screen, picked);
+    questions_set_fit_check(question_fits);
     chinese_view_create(screen, insert, language_changed);
     make_top(screen);
     history_view_create(screen);

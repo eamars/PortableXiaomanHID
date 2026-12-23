@@ -53,13 +53,47 @@ static bool may_break(uint32_t a, uint32_t b) {
 }
 
 
+// What a letter looks like and how wide it is; the same for laying out and for drawing. False: nothing is drawn. Signs the
+// font has not are left out when they are pictures (emoji) or marks of no width, else a box stands for them
+static bool look_up(const lv_font_t *font, uint32_t c, lv_font_glyph_dsc_t *g) {
+    if (c == '\t') {
+        c = ' ';
+    }
+    if (c >= ' ' && lv_font_get_glyph_dsc(font, g, c, 0)) {
+        return true;
+    }
+    const bool nothing = c < ' ' || (c >= 0x200B && c <= 0x200F) || (c >= 0x2600 && c <= 0x27BF) || (c >= 0xFE00 && c <= 0xFE0F) ||
+                         c == 0xFEFF || c >= 0x1F000;
+    *g = (lv_font_glyph_dsc_t) {.adv_w = (uint16_t) (nothing ? 0 : font->line_height * 2 / 3)};
+    return false;
+}
+
+static int32_t letter_width(const lv_font_t *font, uint32_t c) {
+    lv_font_glyph_dsc_t g;
+    look_up(font, c, &g);
+    return g.adv_w;
+}
+
+
 int32_t words_width(const lv_font_t *font, const char *text, size_t n) {
     int32_t x = 0;
     for (size_t at = 0; at < n;) {
-        const uint32_t c = letter(text, n, &at);
-        x += c == '\n' ? 0 : lv_font_get_glyph_width(font, c, 0);
+        x += letter_width(font, letter(text, n, &at));
     }
     return x;
+}
+
+size_t words_fit(const lv_font_t *font, const char *text, size_t n, int32_t width, int32_t *used) {
+    size_t fits = 0;
+    *used = 0;
+    for (size_t at = 0; at < n; fits = at) {
+        const int32_t w = letter_width(font, letter(text, n, &at));
+        if (*used + w > width) {
+            break;
+        }
+        *used += w;
+    }
+    return fits;
 }
 
 static int32_t width(const words_t *w, size_t from, size_t to) {
@@ -93,7 +127,9 @@ static void lay_out(words_t *w) {
         const size_t here = at;
         const uint32_t c = letter(w->text, w->n, &at);
         if (c == '\n') {
-            if (!begin_line(w, at)) {
+            if (w->rows > 0 && here == w->start[w->lines - 1]) {
+                w->start[w->lines - 1] = (uint32_t) at;                 // a blank line: the next takes its place
+            } else if (!begin_line(w, at)) {
                 return;
             }
             x = 0;
@@ -104,7 +140,7 @@ static void lay_out(words_t *w) {
         if (before != 0 && may_break(before, c)) {
             break_at = here;
         }
-        const int32_t cw = lv_font_get_glyph_width(w->font, c, 0);
+        const int32_t cw = letter_width(w->font, c);
         if (x + cw > w->w && c != ' ' && here > w->start[w->lines - 1]) {
             at = break_at > w->start[w->lines - 1] ? break_at : here;
             if (!begin_line(w, at)) {
@@ -173,6 +209,18 @@ static void drop_strips(const words_t *w) {
 }
 
 
+// An empty box, for a letter the font has not
+static void box_sign(strip_t *s, int32_t w, int32_t h) {
+    const int32_t stride = (int32_t) s->img.header.stride, x1 = s->x + 2, x2 = s->x + w - 3, y1 = h / 5, y2 = h * 4 / 5;
+    for (int32_t y = y1; y <= y2; y++) {
+        for (int32_t x = x1; x <= x2 && x < stride; x++) {
+            if (y <= y1 + 1 || y >= y2 - 1 || x <= x1 + 1 || x >= x2 - 1) {
+                s->px[y * stride + x] = 0xFF;
+            }
+        }
+    }
+}
+
 static void put_letters(strip_t *s, const words_t *w, size_t to) {
     static lv_draw_buf_t *glyph;
     if (glyph == NULL && (glyph = lv_draw_buf_create(GLYPH_MAX, GLYPH_MAX, LV_COLOR_FORMAT_A8, LV_STRIDE_AUTO)) == NULL) {
@@ -180,9 +228,12 @@ static void put_letters(strip_t *s, const words_t *w, size_t to) {
     }
     const int32_t stride = (int32_t) s->img.header.stride, h = (int32_t) s->img.header.h;
     for (size_t at = s->end; at < to;) {
-        lv_font_glyph_dsc_t g = {0};
-        const uint32_t c = letter(w->text, w->n, &at);
-        if (c == '\n' || !lv_font_get_glyph_dsc(w->font, &g, c, 0)) {
+        lv_font_glyph_dsc_t g;
+        if (!look_up(w->font, letter(w->text, w->n, &at), &g)) {
+            if (g.adv_w > 0) {
+                box_sign(s, g.adv_w, w->font->line_height);
+            }
+            s->x += g.adv_w;
             continue;
         }
         const lv_draw_buf_t *b = g.box_w > 0 && g.box_w <= GLYPH_MAX && g.box_h <= GLYPH_MAX ? lv_font_get_glyph_bitmap(&g, glyph) : NULL;

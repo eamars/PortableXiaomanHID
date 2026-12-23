@@ -37,11 +37,11 @@ Drawn at the Tab5's own 1280 × 720 from her real layers, by [mockup/make_mockup
 
 How they behave:
 
-- **The box** holds three lines. A longer answer scrolls as it comes, its newest line in view; the whole of it is in the history. A tap anywhere on the box opens the history.
+- **The box** holds three lines. A longer answer scrolls as it comes, its newest line in view; the whole of it is in the history. A tap anywhere on the box opens the history. While your line has no answer because something is wrong (her engine cannot be reached, her agent is off), the box says what, in its place.
 - **The history** opens at its end, scrolls by a finger or the up and down arrows, and closes by Esc or its arrow. While it is open, new lines join it.
-- **The input line** takes the keys at once, on every screen but the history and the settings; nothing has to be tapped first. Enter sends. What is typed while she is working is sent after, as on the chat page.
-- **Chinese:** letters are pinyin until picked. Space takes the first, 1 to 5 the others, the left and right arrows more of them, Enter the letters as typed, Esc none. A finger picks too, and the arrow at the bar's end shows more. A mark (，。？！) takes the first and follows it. The 中 button, or Ctrl and Space, changes to English and back; the last one used is kept.
-- **Choices** are picked by a tap, or by the up and down arrows and Enter while the input line is empty. Typing to her stays possible.
+- **The input line** takes the keys at once, on every screen but the history and the settings; nothing has to be tapped first. Enter sends. What is typed while she is working is sent after, as on the chat page; with four messages waiting the next stays in the line, and the line says so. It takes 1,000 bytes, about 330 Chinese characters: its right end says how many more fit from the last 30 on, then "Full". A line longer than the screen moves along with the cursor.
+- **Chinese:** letters are pinyin until picked. Space takes the first, 1 to 5 the others, the left and right arrows more of them, Enter the letters as typed, Esc none. A finger picks too, and the arrow at the bar's end shows more. A sentence may be typed on without picking: past nine syllables its first words are taken as they are likeliest. A mark (，。？！) takes the first and follows it. The 中 button, or Ctrl and Space, changes to English and back; the last one used is kept.
+- **Her questions** stand in the box in her name; the choices come once it has been read out. They are picked by a tap, or by the up and down arrows and Enter while the input line is empty. A line under her own pick runs out with the time. Your pick then stands in the box as your line until she answers. Typing to her stays possible. A question without choices takes the line you type as its answer, and the line says "Your answer". A question that would not fit the box, or an answer longer than its button, is refused, and she is told why.
 - **The on-screen keyboard is only for a Tab5 without its keyboard.** While the keyboard answers, a tap on the input line shows nothing. With none, the tap opens it; a keyboard plugged in while it is open closes it, keeping what was typed.
 - **A touch on her** is a touch she feels, told to her agent in words, as on the unit (ADR-008). A touch on the box, the line or a choice is not.
 - **The gear** opens her settings: the same table as the unit's (`settings.c`), and Applications, which goes to the loader.
@@ -167,7 +167,7 @@ One at a time; each ends on the real device.
 4. **She is on it.** (Done.) Her pack from the card, the scene behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
 5. **You talk to her.** (Works; the owner tries it.) The box, the input line in English, the history, her agent with her memory on the card, the keyboard's lights. **From here it is usable, and the owner tries it.**
 6. **Chinese,** and its light. (Works on the hardware keyboard; the owner tries it. The on-screen one comes with step 7 and feeds the same input.)
-7. **The rest of the screens:** choices, settings and Applications, the on-screen keyboard, her body, standby.
+7. **The rest of the screens:** choices (done), settings and Applications, the on-screen keyboard, her body, standby.
 
 ## How the device shows it works
 
