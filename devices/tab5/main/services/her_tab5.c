@@ -27,8 +27,8 @@ static esp_err_t mount(void) {
 
 static void sensors(char *out, size_t size) {
     battery_t b;
-    size_t n = (size_t) snprintf(out, size, "You are on the Tab5, a small tablet with a keyboard, standing in its case. It does not feel "
-                                 "yet whether it is moved.");
+    size_t n = (size_t) snprintf(out, size, "You are on the Tab5, a small tablet in one case with its keyboard. You do not feel "
+                                 "whether it is moved.");
     if (power_battery(&b) && n < size) {
         snprintf(out + n, size - n, " Its battery is at %d %%%s.", b.percent, b.charging ? " and charging" : "");
     }

@@ -27,7 +27,6 @@ body{margin:0;width:1280px;height:720px;overflow:hidden;position:relative;color:
  background:radial-gradient(900px 500px at 78% 12%,#ffcf9e 0,#f09a86 28%,#8f6a9c 58%,#39406f 100%)}
 .floor{position:absolute;inset:0;background:linear-gradient(#171b3500 45%,#171b35d0)}
 .her{position:absolute;left:-98px;top:20px}
-.up{top:-150px}
 .top{position:absolute;top:0;right:0;height:72px;display:flex;align-items:center;gap:22px;font-size:22px;padding:0 26px}
 .box{position:absolute;left:410px;top:430px;width:846px;height:200px;border-radius:18px;background:#171a34;border:1px solid #ffffff33;
  padding:44px 90px 0 32px;font-size:30px;line-height:1.5}
@@ -48,8 +47,6 @@ body{margin:0;width:1280px;height:720px;overflow:hidden;position:relative;color:
 .hist{position:absolute;left:120px;right:120px;top:84px;bottom:0;font-size:26px;line-height:1.5}
 .hist div{margin-bottom:8px}.who{font-size:24px;margin-top:14px;color:#a9bdf5}.who.u{color:#ffb98a}
 .th{color:#a9a6c2;font-size:24px;border-left:3px solid #5d5b80;padding-left:16px}.tl{color:#8fd6cf;font-size:22px}.nt{color:#8a88a3;font-size:22px}
-.kb{position:absolute;left:0;right:0;bottom:0;height:372px;background:#23264a;padding:10px 12px}
-.row{display:flex;gap:8px;height:80px;margin-bottom:8px;justify-content:center}
 .home{position:absolute;inset:0;background:url(scene.png)}
 .set{position:absolute;left:560px;top:24px;width:696px;height:672px;border-radius:18px;background:#171a34;border:1px solid #ffffff33;overflow:hidden}
 .set .head{height:76px;display:flex;align-items:center;font-size:30px;padding:0 30px;gap:18px}.set .x{margin-left:auto;font-size:32px}
@@ -62,8 +59,6 @@ body{margin:0;width:1280px;height:720px;overflow:hidden;position:relative;color:
 .about{padding:0 18px 14px;font-size:22px;line-height:1.45;color:#a9a6c2}.r.on{background:#3f5fb5}
 .field{margin:4px 18px;height:62px;border-radius:14px;background:#faf8ff;color:#23243d;font-size:26px;display:flex;align-items:center;padding:0 16px;white-space:nowrap;overflow:hidden}
 .act{display:flex;gap:14px;padding:18px}.act span{flex:1;height:64px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:#262b52;font-size:26px}.act .go{background:#3f5fb5}
-.k{flex:1;max-width:118px;background:#3a3f6e;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:30px}
-.w{max-width:180px;flex:1.5;background:#2f3360;font-size:24px}.sp{max-width:640px;flex:6}.go{background:#3f5fb5}
 """
 TEETH = "M" + "L".join(f"{12 + rad * math.cos(math.radians(a)):.2f} {12 + rad * math.sin(math.radians(a)):.2f}"
                        for k in range(8) for rad, a in ((7.2, 45 * k - 15), (9.8, 45 * k - 9), (9.8, 45 * k + 9), (7.2, 45 * k + 15))) + "Z"
@@ -75,8 +70,8 @@ TOP = f"<div class=top><span>19:42</span><span>86%</span>{GEAR}</div>"
 HINT = "<div class=in><span class=mode>中</span><span class=hint><span class=cur></span> Say something</span></div>"
 
 
-def scene(face, body, up=False):
-    return f"<div class=floor></div><img class='her {'up' if up else ''}' src={face}.png>{TOP}{body}"
+def scene(face, body):
+    return f"<div class=floor></div><img class=her src={face}.png>{TOP}{body}"
 
 
 def box(who, text, you=False):
@@ -84,11 +79,6 @@ def box(who, text, you=False):
 
 
 SAID = "明天早上是晴天，不过下午会下雨。<br>伞放在门口吧，我怕你又忘记。"
-KEYS = "".join("<div class=row>" + r + "</div>" for r in (
-    "".join(f"<div class=k>{c}</div>" for c in "qwertyuiop"),
-    "".join(f"<div class=k>{c}</div>" for c in "asdfghjkl"),
-    '<div class="k w">Shift</div>' + "".join(f"<div class=k>{c}</div>" for c in "zxcvbnm") + '<div class="k w">Delete</div>',
-    '<div class="k w">123</div><div class="k w">中 / En</div><div class="k sp">Space</div><div class="k w go">Send</div>'))
 SCREENS = {
     "1_talking": scene("smile", box("DeepSeek-chan", SAID) + HINT),
     "2_working": scene("thinking", box("You", "明天要带伞吗？<div class=dots style='margin-top:14px'><span></span><span style='opacity:.6'></span>"
@@ -104,17 +94,13 @@ SCREENS = {
                        "<span style='font-size:34px'>‹</span><span>History</span></div><div class=hist>"
                        "<div class='who u'>You</div><div>今天好累。</div>"
                        "<div class=who>DeepSeek-chan</div><div>辛苦了。先坐一会儿，水在你左手边。</div>"
-                       "<div class=nt>19:40 &nbsp;You were picked up, then put down</div>"
+                       "<div class=nt>19:40 &nbsp;Someone tapped your cheek</div>"
                        "<div class='who u'>You</div><div>明天要带伞吗？</div>"
                        "<div class=who>DeepSeek-chan</div>"
                        "<div class=th>他问明天要不要带伞。先看看他住在哪里，记忆里写过奥克兰。明天早上是晴的，下午有雨，"
                        "所以他出门时不会想到带伞……</div>"
                        "<div class=tl>Read her memory: home.md</div><div class=tl>Face: smile</div>"
                        f"<div>{SAID.replace('<br>', '')}</div></div>"),
-    "6_no_keyboard": scene("smile", f"<div class=box style='top:72px;height:126px;padding-top:16px'>{SAID}{LOG}</div><div class=kb>" + KEYS + "</div>"
-                           "<div class=in style='top:276px;left:410px'><span class=mode>中</span><span>好，<span class=py>xie xie ni</span><span class=cur></span></span></div>"
-                           "<div class=cand style='top:206px;left:410px'><span class=on><i>1</i>谢谢你</span><span><i>2</i>谢谢</span>"
-                           "<span><i>3</i>写写</span><span><i>4</i>谢</span><span><i>5</i>写</span></div>", up=True),
 }
 
 

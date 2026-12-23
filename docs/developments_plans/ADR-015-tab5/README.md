@@ -17,7 +17,8 @@ It is an application the planning station's loader starts from the SD card, besi
 - Her thinking is not shown by default. A tap on the dialog opens the dialog history, as a galgame has, and that shows the thinking and the rest, like a log.
 - "Not flash, you shall utilize the SD card."
 - The camera, the speaker, the microphone and other ways in come later: the application first.
-- With the keyboard present, the on-screen keyboard is not shown.
+- With the keyboard present, the on-screen keyboard is not shown. (Later on 2026-12-24: there is none. The keyboard is fixed in the case with the Tab5.)
+- The motion sensor does not fit a device held and typed on: on the Tab5 it stays off (2026-12-24).
 - DeepSeek-chan first. The local Qwen image service may make what pictures are needed, such as the background.
 - The scene behind her fits her: a maid at home or in a server room; no great effort there. Later perhaps a change of settings, as a real galgame has.
 - The keyboard's two lights show her model's status and other information, by a colour code, as the planning station uses them.
@@ -32,12 +33,12 @@ Drawn at the Tab5's own 1280 × 720 from her real layers, by [mockup/make_mockup
 | **Talking.** Her words appear in the box as they come. | **Working.** Your line stays in the box with moving dots until her words begin. Her face thinks; no thinking is shown. |
 | ![Typing](mockup/3_typing.png) | ![Choices](mockup/4_choices.png) |
 | **Typing Chinese.** What the pinyin can mean, above the line. | **Her questions** as choices. Her own pick is outlined; it stands if nobody answers in time. |
-| ![History](mockup/5_history.png) | ![No keyboard](mockup/6_no_keyboard.png) |
-| **History.** Both sides, her thinking, her tools, what happened to her. | **No keyboard attached.** She moves up, so her face stays in view. |
-| ![Settings](mockup/7_settings.png) | ![A choice](mockup/8_settings_choice.png) |
-| **Settings,** in place of the box and the line; she stays in view. | **A choice.** What you pick is made at once, and shows on her. |
-| ![Typed](mockup/9_settings_typed.png) | ![The Tab5's own page](mockup/10_settings_tab5.png) |
-| **Typed on the keyboard.** Enter saves. | **The Tab5's own page,** with Applications. |
+| ![History](mockup/5_history.png) | ![Settings](mockup/7_settings.png) |
+| **History.** Both sides, her thinking, her tools, what happened to her. | **Settings,** in place of the box and the line; she stays in view. |
+| ![A choice](mockup/8_settings_choice.png) | ![Typed](mockup/9_settings_typed.png) |
+| **A choice.** What you pick is made at once, and shows on her. | **Typed on the keyboard.** Enter saves. |
+| ![The Tab5's own page](mockup/10_settings_tab5.png) | |
+| **The Tab5's own page,** with Applications. | |
 
 How they behave:
 
@@ -46,7 +47,6 @@ How they behave:
 - **The input line** takes the keys at once, on every screen but the history and the settings; nothing has to be tapped first. Enter sends. What is typed while she is working is sent after, as on the chat page; with four messages waiting the next stays in the line, and the line says so. It takes 1,000 bytes, about 330 Chinese characters: its right end says how many more fit from the last 30 on, then "Full". A line longer than the screen moves along with the cursor.
 - **Chinese:** letters are pinyin until picked. Space takes the first, 1 to 5 the others, the left and right arrows more of them, Enter the letters as typed, Esc none. A finger picks too, and the arrow at the bar's end shows more. A sentence may be typed on without picking: past nine syllables its first words are taken as they are likeliest. A mark (，。？！) takes the first and follows it. The 中 button, or Ctrl and Space, changes to English and back; the last one used is kept.
 - **Her questions** stand in the box in her name; the choices come once it has been read out. They are picked by a tap, or by the up and down arrows and Enter while the input line is empty. A line under her own pick runs out with the time. Your pick then stands in the box as your line until she answers. Typing to her stays possible. A question without choices takes the line you type as its answer, and the line says "Your answer". A question that would not fit the box, or an answer longer than its button, is refused, and she is told why.
-- **The on-screen keyboard is only for a Tab5 without its keyboard.** While the keyboard answers, a tap on the input line shows nothing. With none, the tap opens it; a keyboard plugged in while it is open closes it, keeping what was typed.
 - **A touch on her** is a touch she feels, told to her agent in words, as on the unit (ADR-008). A touch on the box, the line or a choice is not.
 - **The gear** opens her settings: the same table as the unit's (`settings.c`), and Applications, which goes to the loader. By finger, or by the arrows, Enter and Esc. What cannot be undone by picking again asks first. What she says meanwhile, and her questions, wait until they are closed; her question's time runs on.
 
@@ -80,7 +80,7 @@ Under the bottom row are two small lights of any colour. They are for when you d
 - **So whatever is in NVS is also on the card,** her engine's key included, once another application has been loaded.
 - The network's name and password are kept by the Tab5's radio chip, one for every application: a Tab5 the station has put on Wi-Fi needs no set-up here, and Forget network here forgets it for the station too.
 - The radio chip's firmware must match the application's (ESP-Hosted 3.x). The station puts its own on it.
-- The Tab5's motion sensor is a BMI270, with no driver here yet. The unit's sensor recognises knocks, shakes and being picked up by itself, and `body.c` is written to it.
+- The Tab5's motion sensor is a BMI270; its driver comes with the board's package, and gives the motion only. The unit's sensor recognises knocks, shakes and being picked up by itself.
 
 ### Her
 
@@ -112,7 +112,7 @@ harness/  tools/  docs/     as now
 ```
 
 - **What both use moves to `components/`, and is one code:** her agent's service (`her`), her events, her questions, the settings' table, her face's engine (the pack, the composer, and her animation, now inside `face_view.c`), the web interface, the log. None of it includes a board. What a device must supply (its storage, its power, its body, its screen's size) it fills in through a small header, as the harness does with `plat.h`.
-- **Each device keeps** its board, its body's sensor, its views, its layouts.
+- **Each device keeps** its board, its body's sensor (the unit's; the Tab5 uses none), its views, its layouts.
 - **The Tab5's board code** (panel, touch, keyboard, card, radio) is copied from the station's, as the first board's was from the Open Weapon Mount Computer's, so this repository builds on its own. Each copied file names where it came from.
 - **`face_view.c` is the one real cut:** her animation (expressions, blinks, glances, talking, her bangs) becomes the shared part; the bubble and the unit's layouts stay the unit's.
 
@@ -135,7 +135,7 @@ xiaoman/her/                  her storage: what the unit has at /h
 
 ### Her picture
 
-- **One new layout, `tab5`,** in the bake, the renderer and the checks: her place and size as the mockup has them, and her place moved up for the on-screen keyboard. The unit's packs do not change.
+- **One new layout, `tab5`,** in the bake, the renderer and the checks: her place and size as the mockup has them. The unit's packs do not change.
 - **A scene behind her:** `back` keeps its soft edge in the Tab5's pack, and the composer starts each frame from the scene under her instead of black.
 - **The box, the line and the choices are solid,** not glass: glass is drawn again whenever what is behind it moves, and she always moves.
 
@@ -149,7 +149,6 @@ xiaoman/her/                  her storage: what the unit has at /h
 
 - **Google's engine as a component,** its source pinned to one version, its licence with it, behind a small interface of ours (letters in, candidates out). Only characters the font has are offered.
 - It learns the words you pick; what it learned is kept on the card.
-- The hardware keyboard and the on-screen one feed the same input, so both type alike.
 
 ### The web interface
 
@@ -158,7 +157,7 @@ xiaoman/her/                  her storage: what the unit has at /h
 
 ### Its body and its screen
 
-- **Body:** picked up, put down, laid face down, knocked and shaken, worked out from the BMI270's motion, in the same words as the unit's. Being carried or riding is left out until it is known to be right: no event beats a false one. The screen does not turn: always the one landscape, the keyboard below it (the owner's decision).
+- **She does not feel being moved,** and is told so: the motion sensor is not used (the owner's decision). It cannot tell a hand set down on the case to type from a knock, and no event beats a false one. A touch on her on the screen she feels. The screen does not turn: always the one landscape, the keyboard below it.
 - **Standby** as the unit's (ADR-012): dimmed, then dark with nobody there. A key lights it too, and that first key does nothing else, as the first touch does.
 
 ## Steps
@@ -170,15 +169,14 @@ One at a time; each ends on the real device.
 3. **The Tab5 starts.** (Done.) From the loader: its screen, touch, keyboard, card and Wi-Fi, and the web interface answering `xh.py`. Loading the station and coming back both work.
 4. **She is on it.** (Done.) Her pack from the card, the scene behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
 5. **You talk to her.** (Works; the owner tries it.) The box, the input line in English, the history, her agent with her memory on the card, the keyboard's lights. **From here it is usable, and the owner tries it.**
-6. **Chinese,** and its light. (Works on the hardware keyboard; the owner tries it. The on-screen one comes with step 7 and feeds the same input.)
-7. **The rest of the screens:** choices (done), settings and Applications (done), the on-screen keyboard, her body, standby.
+6. **Chinese,** and its light. (Works on the hardware keyboard; the owner tries it.)
+7. **The rest of the screens:** choices (done), settings and Applications (done), standby.
 
 ## How the device shows it works
 
 - **Her face:** 30 frames a second or more while she rests and talks, also while her words stream; each state on the screen as `render.py` draws it.
 - **A key** shows in the input line within 50 ms, also while she is answering.
-- **A conversation** in Chinese, typed on the keyboard and once on the screen's: her words stream, the thinking is nowhere but in the history, and the history agrees with the web page.
-- **The on-screen keyboard** never shows with the keyboard on; taken off and put back while typing, no letter is lost (the remote control stands in for that: the kit is fixed in its case).
+- **A conversation** in Chinese, typed on the keyboard: her words stream, the thinking is nowhere but in the history, and the history agrees with the web page.
 - **Her memory** is whole after: the station loaded and her loaded again; an update over Wi-Fi; the power cut twenty times while she writes (by the remote control, not by hand).
 - **No card, and a card without her folder:** the screen says which.
 - **The unit** does everything as before, from its new folder.

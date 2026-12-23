@@ -150,3 +150,11 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 - **Wrong on the way:** that jobs waiting one behind another were the cause. One at a time stopped it as well.
 - **The screen's task is watched now,** as on the planning station: stuck for 10 s, the Tab5 restarts and keeps a record of the crash. It did so each time the copier was made to stop.
 - **Seen for sure only from the internal memory,** where this application draws. The planning station draws in the PSRAM: in a test of its own on the same Tab5, 350,000 parts of these sizes from the PSRAM never stopped the copier, and from the internal memory they did after 10 to 4,529, whichever way up the screen is. The station goes around these sizes now all the same. Its loader does not use the copier.
+
+## Step 7: no sense of motion, no on-screen keyboard (2026-12-24)
+
+**Verdict: neither is on the Tab5; both by the owner's decision.** The keyboard is fixed in the case, so one on the screen would never show. The motion sensor does not fit a device held and typed on.
+
+- **What was tried:** the sensor read 200 times a second, and a judge of knocks, shakes, lifting and putting down, written and run on the Tab5 for a short while. It worked at rest (the noise is 1.2 thousandths of g, and no false event came). No real hand was recorded: the owner was away.
+- **Why it goes, on made-up motion:** a keystroke is told apart by the keyboard's own report, also one 0.1 s late. A hand set down on the case has none: from 0.6 s before the first key on it counted as a knock. That is how typing begins.
+- **Taken out again,** with the part shared with the unit that was to carry the words. The unit is as it was. She is told that she does not feel being moved.
