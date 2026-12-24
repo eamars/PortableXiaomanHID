@@ -140,6 +140,10 @@ typedef struct {
     bool (*go)(const char *place, char *out, size_t out_size);
     // Where she is now, in words
     void (*where)(char *out, size_t n);
+    // One picture from the device's camera (ADR-015), given to `picture` as a JPEG. Without permission, puts `asking`, her
+    // words, on the screen instead, and gives none. True with what to tell her in out, or false with why. NULL: no camera
+    bool (*see)(const char *asking, void (*picture)(void *ctx, const uint8_t *jpeg, size_t size), void *ctx, char *out,
+                size_t out_size);
 } hx_ui_t;
 
 // ---- the agent ----
@@ -162,6 +166,7 @@ typedef struct {
     char *places;         // her places' text, ours: the names below point into it
     const char *place_name[24];
     int n_places;
+    buf_t picture;        // what she sees, base64: sent with each request of this turn, never kept
     bool silent;          // she chose to let this turn pass without a word (stay_silent)
     char declined[48];    // her engine declined her last request (its category): she is told at her next turn
     // Summing up (ADR-011)

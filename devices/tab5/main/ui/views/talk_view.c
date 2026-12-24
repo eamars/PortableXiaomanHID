@@ -256,7 +256,7 @@ static const said_entry_t *current(uint32_t *which) {
 
 static bool answered(const char *words) {
     char err[96];
-    const bool taken = questions_answer(ask.q.id, words, "on the screen", err, sizeof err);
+    const bool taken = questions_answer(ask.q.id, words, QUESTIONS_HERE, err, sizeof err);
     if (taken) {
         put_aside(SAID_YOU, words);
     }

@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "camera.h"
 #include "card.h"
 #include "chinese.h"
 #include "display_stats.h"
@@ -20,6 +19,7 @@
 #include "location.h"
 #include "radio.h"
 #include "settings.h"
+#include "sight.h"
 #include "standby.h"
 #include "talk_web.h"
 #include "web.h"
@@ -34,7 +34,8 @@ static const char HELP[] =
     "GET  /tasks?ms=2000             every task over a window: its share of both cores, priority, core, stack left\n"
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
     "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
-    "GET  /camera                    a picture from its camera (JPEG); it is on only for the second or two this takes\n"
+    "GET  /camera                    a picture from its camera (JPEG); it is on only for the second or two this takes.\n"
+    "                                Only when the camera is allowed, in the Tab5's own settings\n"
     "POST /face                      the body is a girl's face (tools/face_bake/board/tab5/<name>.bin), which goes on the\n"
     "                                card and makes her the girl here; restarts\n"
     "GET  /locations                 where she is, and the places she can be in\n"
@@ -84,9 +85,11 @@ static esp_err_t stats_get(httpd_req_t *req) {
 static esp_err_t camera_get(httpd_req_t *req) {
     uint8_t *jpeg;
     size_t size;
-    camera_took_t took;
-    const esp_err_t ret = camera_take(&jpeg, &size, &took);
-    if (ret != ESP_OK) {
+    const sight_t seen = sight_take(false, &jpeg, &size);
+    if (seen == SIGHT_NOT_ALLOWED) {
+        return web_reply(req, "403 Forbidden", "text/plain", "not allowed: Settings, Permissions, Camera on the Tab5 itself\n");
+    }
+    if (seen != SIGHT_SEEN) {
         return web_reply(req, "503 Service Unavailable", "text/plain", "no picture: the log says why\n");
     }
     httpd_resp_set_type(req, "image/jpeg");

@@ -85,6 +85,9 @@ static esp_err_t settings_list_get(httpd_req_t *req) {
             buf_puts(&b, ",\"ask\":");
             buf_json_str(&b, s->ask, strlen(s->ask));
         }
+        if (settings_here(s)) {
+            buf_puts(&b, ",\"here\":true");
+        }
         buf_printf(&b, ",\"kind\":\"%s\",\"careful\":%s,\"value\":", KINDS[s->kind], s->careful ? "true" : "false");
         buf_json_str(&b, value, strlen(value));
         buf_puts(&b, ",\"choices\":[");
@@ -113,6 +116,10 @@ static esp_err_t settings_post(httpd_req_t *req) {
     if (!web_text_body(req, value, sizeof value)) {     // empty: a value too (a key cleared)
         return web_reply(req, "400 Bad Request", "text/plain", "a value of under 160 bytes\n");
     }
+    const setting_t *s = settings_find(key);
+    if (s != NULL && settings_here(s)) {
+        return web_reply(req, "403 Forbidden", "text/plain", "changed on the device itself only\n");
+    }
     if (!settings_set(key, value, err, sizeof err)) {
         return web_reply(req, "400 Bad Request", "text/plain", err);
     }
@@ -126,7 +133,8 @@ static const char HELP[] =
     "                                her own agent is off (/her?on=0): what she wears is hers alone to change\n"
     "GET  /settings                  a page of her settings, the same as on the device (ADR-009)\n"
     "GET  /settings/list             every setting as JSON: key, page, label, about, kind, careful (ask: its\n"
-    "                                question, %s the new value), value, choices\n"
+    "                                question, %s the new value), value, choices; here: changed on the\n"
+    "                                device itself only\n"
     "POST /settings?key=her.agent    the body is the new value (\"on\", a choice's label, typed text); an action is done\n";
 
 esp_err_t settings_web_start(void) {

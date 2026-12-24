@@ -57,6 +57,10 @@ static void questions_task(void *arg) {
             wait = t < wait ? t : wait;
         }
         xSemaphoreGive(lock);
+        if (any && ended.decided) {
+            ended.decided(-1);
+            continue;
+        }
         if (any) {
             events_add("no answer to your question \"%s\" in %d s%s%s%s", ended.text, ended.seconds,
                        ended.preferred >= 0 ? ": your own choice stands, " : "",
@@ -89,8 +93,8 @@ void questions_start(void) {
 }
 
 
-uint32_t questions_ask(const char *text, const char *const *answers, int n, const char *preferred, int seconds,
-                       char *err, size_t err_size) {
+static uint32_t ask(const char *text, const char *const *answers, int n, const char *preferred, int seconds,
+                    void (*decided)(int answer), char *err, size_t err_size) {
     if (lock == NULL) {
         snprintf(err, err_size, "questions are not running on this device");
         return 0;
@@ -115,7 +119,7 @@ uint32_t questions_ask(const char *text, const char *const *answers, int n, cons
             choice = i;
         }
     }
-    if (n > 0 && choice < 0) {
+    if (n > 0 && choice < 0 && !decided) {
         snprintf(err, err_size, "default: one of its answers, the one she would pick (it stands if nobody answers)");
         return 0;
     }
@@ -150,6 +154,7 @@ uint32_t questions_ask(const char *text, const char *const *answers, int n, cons
         q->n = n;
         q->preferred = choice;
         q->seconds = seconds;
+        q->decided = decided;
         q->deadline_us = esp_timer_get_time() + (int64_t) seconds * 1000000;
         version++;
     }
@@ -164,13 +169,28 @@ uint32_t questions_ask(const char *text, const char *const *answers, int n, cons
 }
 
 
+uint32_t questions_ask(const char *text, const char *const *answers, int n, const char *preferred, int seconds,
+                       char *err, size_t err_size) {
+    return ask(text, answers, n, preferred, seconds, NULL, err, err_size);
+}
+
+
+uint32_t questions_ask_here(const char *text, const char *const *answers, int n, int seconds, void (*decided)(int answer),
+                            char *err, size_t err_size) {
+    return ask(text, answers, n, NULL, seconds, decided, err, err_size);
+}
+
+
+const char QUESTIONS_HERE[] = "on the screen";
+
 bool questions_answer(uint32_t id, const char *answer, const char *where, char *err, size_t err_size) {
     if (lock == NULL) {
         snprintf(err, err_size, "questions are not running on this device");
         return false;
     }
     question_t q = {0};
-    bool found = false, fits = false;
+    bool found = false, fits = false, elsewhere = false;
+    int at = -1;
     xSemaphoreTake(lock, portMAX_DELAY);
     for (int i = 0; i < open_n && !found; i++) {
         if (open_q[i].id != id) {
@@ -178,10 +198,15 @@ bool questions_answer(uint32_t id, const char *answer, const char *where, char *
         }
         found = true;
         q = open_q[i];
+        elsewhere = q.decided && where != QUESTIONS_HERE;
+        if (elsewhere) {
+            continue;
+        }
         fits = q.n == 0 ? answer != NULL && *answer : false;
         for (int k = 0; k < q.n && answer != NULL; k++) {
             if (strcasecmp(answer, q.answers[k]) == 0) {
                 answer = q.answers[k];
+                at = k;
                 fits = true;
             }
         }
@@ -194,11 +219,19 @@ bool questions_answer(uint32_t id, const char *answer, const char *where, char *
         snprintf(err, err_size, "question %lu is not open (answered already, or its time ran out)", (unsigned long) id);
         return false;
     }
+    if (elsewhere) {
+        snprintf(err, err_size, "this one is answered on the device's own screen only");
+        return false;
+    }
     if (!fits) {
         snprintf(err, err_size, q.n ? "not one of its answers" : "an empty answer");
         return false;
     }
     xTaskNotifyGive(task);
+    if (q.decided) {
+        q.decided(at);
+        return true;
+    }
     events_add("someone answered your question \"%s\" %s: %.*s", q.text, where, QUESTION_TEXT, answer);
     return true;
 }
@@ -247,7 +280,10 @@ size_t questions_json(char *out, size_t size) {
     buf_t b = {0};
     buf_puts(&b, "[");
     for (int i = 0; i < n; i++) {
-        buf_printf(&b, "%s{\"id\":%lu,\"question\":", i ? "," : "", (unsigned long) qs[i].id);
+        if (qs[i].decided) {
+            continue;
+        }
+        buf_printf(&b, "%s{\"id\":%lu,\"question\":", b.n > 1 ? "," : "", (unsigned long) qs[i].id);
         buf_json_str(&b, qs[i].text, strlen(qs[i].text));
         buf_puts(&b, ",\"answers\":[");
         for (int k = 0; k < qs[i].n; k++) {

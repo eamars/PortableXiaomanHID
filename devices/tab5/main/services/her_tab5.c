@@ -10,6 +10,7 @@
 #include "power.h"
 #include "questions.h"
 #include "settings.h"
+#include "sight.h"
 #include "standby.h"
 
 #define STORAGE HER_FOLDER "/her"
@@ -58,7 +59,7 @@ static bool go(const char *place, char *err, size_t err_size) {
 void her_tab5_start(void) {
     static const her_device_t TAB5 = {
         .storage = STORAGE, .mount = mount, .sensors = sensors, .dress = settings_dress, .say = say, .dark = dark, .earlier = true,
-        .places = location_places, .go = go, .where = location_words,
+        .places = location_places, .go = go, .where = location_words, .see = sight_see,
     };
     questions_start();
     her_start(&TAB5);

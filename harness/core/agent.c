@@ -355,13 +355,37 @@ static bool request_to(agent_t *ag, const engine_t *e, const buf_t *prefix, cons
     return !r->err[0];
 }
 
+// What she sees goes at the end of the last message, which is her tools' results: into the request only, so neither her
+// transcript nor her storage has it. Her next requests of the turn carry it again, or she would have seen it only once
+static const char MESSAGE_END[] = "]}\n";
+static const char SEEN_HEAD[] = ",{\"type\":\"text\",\"text\":\"[device] What you see through the camera:\"},"
+                                "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":\"";
+static const char SEEN_END[] = "\"}}]}\n";
+
+static bool with_picture(const agent_t *ag, buf_t *all) {
+    const buf_t *p = &ag->pending;
+    const size_t end = sizeof MESSAGE_END - 1;
+    if (!ag->picture.n || p->n < end || memcmp(p->p + p->n - end, MESSAGE_END, end)) return false;
+    buf_put(all, p->p, p->n - end);
+    buf_puts(all, SEEN_HEAD);
+    buf_put(all, ag->picture.p, ag->picture.n);
+    buf_puts(all, SEEN_END);
+    if (all->oom) buf_free(all);
+    return all->n > 0;
+}
+
 // Her turn's request: her engine, her conversation, what is waiting to be added to it
 static bool request(agent_t *ag, const buf_t *prefix, reply_t *r) {
     engine_t e;
     engine_now(ag, &e);
     char rel[40];
     conv_rel(ag->conv, rel, sizeof rel);
-    return request_to(ag, &e, prefix, rel, &ag->pending, r);
+    buf_t all = {0};
+    const bool sees = with_picture(ag, &all);
+    const bool ok = request_to(ag, &e, prefix, rel, sees ? &all : &ag->pending, r);
+    if (sees) r->req_bytes -= all.n - ag->pending.n;    // a conversation's size is counted without it
+    buf_free(&all);
+    return ok;
 }
 
 static void stats(agent_t *ag, const char *kind, const reply_t *r) {
@@ -658,6 +682,16 @@ static bool turn_once(agent_t *ag, const char *text, fail_t *why) {
                 step--;
                 continue;
             }
+            // Her engine takes no pictures: she is told, and carries on without it
+            if (ag->picture.n && r.status >= 400 && r.status < 500) {
+                buf_free(&ag->picture);
+                ag->pending.n -= sizeof MESSAGE_END - 1;
+                buf_puts(&ag->pending, ",{\"type\":\"text\",\"text\":\"[device] Your engine did not take the picture: you did "
+                         "not see it.\"}]}\n");
+                reply_free(&r);
+                step--;
+                continue;
+            }
             // Too long, or a form her engine can't read: summed up, and sent once more
             if (!again && (f == F_LONG || f == F_FORM)) {
                 again = true;
@@ -725,7 +759,9 @@ bool agent_turn(agent_t *ag, const char *text) {
     static bool inner;   // the first tier's own turn gets no first tier
     ag->placeholder[0] = 0;
     fail_t why = F_OK;
-    if (turn_once(ag, text, &why)) return true;
+    const bool answered = turn_once(ag, text, &why);
+    buf_free(&ag->picture);     // seen in this turn only
+    if (answered) return true;
     if (inner) return false;
     if (why == F_DECLINED || why == F_OUTPUT) {
         char line[400];
@@ -1241,6 +1277,7 @@ static bool open_agent(agent_t *ag, const char *settings_file, const char *data_
 void agent_close(agent_t *ag) {
     buf_free(&prefix);
     buf_free(&ag->pending);
+    buf_free(&ag->picture);
     hx_free(ag->system);
     ag->system = NULL;
     hx_free(ag->tools);

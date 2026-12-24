@@ -186,19 +186,20 @@ One at a time; each ends on the real device.
 7. **The rest of the screens:** choices (done), settings and Applications (done), standby (done).
 8. **Xiaoman is herself.** (Works; the owner reads and corrects her.) Her character, from who she is in the Asuna project.
 9. **The camera starts,** with the green light while it is on. (Works; its colours are to be seen in a lit room.)
-10. **Permissions, and she looks.** (Proposed, not started; "Her sight" below.)
+10. **Permissions, and she looks.** (Works; the owner tries it. "Her sight" below.)
 
-## Her sight, with her permission (proposed)
+## Her sight, with permission
 
 - **She has a tool to look,** as she has one to dress and one to go: it takes one picture, which she sees. She uses it when she is asked to, or when she wants to.
 - **The camera needs a permission,** and it starts Off. In her settings, a page Permissions with one row for each thing that needs one; the camera is the first, the microphone the next when there is one.
-  - **Off:** no picture. When she wants one she asks, on the screen, in the words of what she wants it for: Allow once, Always allow, No.
+  - **Off:** no picture. When she wants one she asks, on the screen, in the words of what she wants it for: allow once, always allow, no. The words are hers; the answers are not, and name the camera, so what is allowed is always plain.
   - **Allow once:** the next picture, then it is Off again.
   - **Always allow:** she looks without asking.
-- **After a No** she is told so, and cannot ask again before the user next writes to her: a No is not to be worn down.
-- **It is the camera's, not hers:** whoever asks, her own agent, another one or the computer over the network, needs the same permission. Until this is built, `GET /camera` gives a picture to anyone on the network; the green light shows it.
+- **After a No,** or no answer in a minute, she is told so, and cannot ask again before the user next writes to her: a No is not to be worn down.
+- **It is the camera's, not hers:** whoever asks, her own agent, another one or the computer over the network, needs the same permission.
+- **Only somebody at the Tab5 gives it:** the settings page in a browser shows it and cannot change it, and her question is not answered over the network. The remote control has a stand-in for a finger (`/press`), for tests, which can: it is as far as this goes while anyone on the network can also install a firmware.
 - **It replaces** the earlier direction that pictures need no permission in this project (ADR-002).
-- **The picture is sent small** (640 × 360, about 20 KB) and is not kept on the card: her conversation keeps her own words about it.
+- **The picture is sent small** (640 × 360, about 20 KB) and is not kept, on the card or in her conversation: it goes with each request of the turn she looks in, and what she remembers is her own words about it.
 
 ## How the device shows it works
 

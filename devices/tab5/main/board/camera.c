@@ -33,6 +33,7 @@ static bool (*show_on)(bool on);
 static int core;             // the one that started the screen
 
 typedef struct {
+    bool small;
     uint8_t *jpeg;
     size_t size;
     camera_took_t took;
@@ -64,7 +65,23 @@ static esp_err_t encode(uint8_t *picture, int w, int h, uint8_t **jpeg, size_t *
 }
 
 
-static esp_err_t take(int fd, uint8_t **jpeg, size_t *size, camera_took_t *took, int64_t began) {
+// Half as wide and high, in its own place: each four pixels their mean
+static void halve(uint16_t *px, int w, int h) {
+    uint16_t *to = px;
+    for (int y = 0; y < h; y += 2) {
+        for (int x = 0; x < w; x += 2) {
+            const uint16_t *a = px + y * w + x, four[4] = {a[0], a[1], a[w], a[w + 1]};
+            unsigned r = 0, g = 0, b = 0;
+            for (int i = 0; i < 4; i++) {
+                r += four[i] >> 11, g += four[i] >> 5 & 63, b += four[i] & 31;
+            }
+            *to++ = (uint16_t) ((r + 2) / 4 << 11 | (g + 2) / 4 << 5 | (b + 2) / 4);
+        }
+    }
+}
+
+
+static esp_err_t take(int fd, bool small, uint8_t **jpeg, size_t *size, camera_took_t *took, int64_t began) {
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     struct v4l2_format format = {.type = type};
     ESP_RETURN_ON_FALSE(ioctl(fd, VIDIOC_G_FMT, &format) == 0, ESP_FAIL, TAG, "no format");
@@ -96,6 +113,10 @@ static esp_err_t take(int fd, uint8_t **jpeg, size_t *size, camera_took_t *took,
             took->first_ms = (esp_timer_get_time() - began) / 1000;
         }
         if (n == SETTLE) {
+            if (small) {
+                halve((uint16_t *) pictures[b.index], took->width, took->height);
+                took->width /= 2, took->height /= 2;
+            }
             ret = encode(pictures[b.index], took->width, took->height, jpeg, size);
         }
         ioctl(fd, VIDIOC_QBUF, &b);
@@ -119,7 +140,7 @@ static void picture(void *arg) {
     if (job->ret == ESP_OK) {
         job->took.start_ms = (esp_timer_get_time() - began) / 1000;
         const int fd = open(BSP_CAMERA_DEVICE, O_RDONLY);
-        job->ret = fd >= 0 ? take(fd, &job->jpeg, &job->size, &job->took, began) : ESP_ERR_NOT_FOUND;
+        job->ret = fd >= 0 ? take(fd, job->small, &job->jpeg, &job->size, &job->took, began) : ESP_ERR_NOT_FOUND;
         if (fd >= 0) {
             close(fd);
         }
@@ -132,8 +153,8 @@ static void picture(void *arg) {
 }
 
 
-esp_err_t camera_take(uint8_t **jpeg, size_t *size, camera_took_t *took) {
-    job_t job = {.asker = xTaskGetCurrentTaskHandle(), .ret = ESP_ERR_NO_MEM};
+esp_err_t camera_take(bool small, uint8_t **jpeg, size_t *size, camera_took_t *took) {
+    job_t job = {.small = small, .asker = xTaskGetCurrentTaskHandle(), .ret = ESP_ERR_NO_MEM};
     if (!one) {
         return ESP_ERR_INVALID_STATE;
     }

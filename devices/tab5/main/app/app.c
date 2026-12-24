@@ -34,6 +34,7 @@
 #include "screen.h"
 #include "settings_tab5.h"
 #include "settings_view.h"
+#include "sight.h"
 #include "standby.h"
 #include "start_view.h"
 #include "talk_view.h"
@@ -104,6 +105,7 @@ void app_main(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
+    sight_start();
     settings_tab5_start();      // the task that makes every change of a setting
     card_start();       // before the screen, which says so when there is none
     bool she_is_here = girl_load();

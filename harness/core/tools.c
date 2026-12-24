@@ -83,6 +83,18 @@ static const char ASK_TOOL_JSON[] =
     "\"seconds\":{\"type\":\"integer\",\"description\":\"How long it stays open, 10 to 600; 60 if left out.\"}},"
     "\"required\":[\"question\"]}}";
 
+// Only where the device has a camera (ui.see)
+static const char SEE_TOOL_JSON[] =
+    ",{\"name\":\"see\",\"description\":\"Look through the device's camera, which faces whoever is before the screen: one "
+    "picture, which you see at once. Look when you are asked to, or when you want to know what is before you: who is "
+    "there, what they show you, the room, the light. A green light beside the camera shows that you look. It needs "
+    "permission: without it, your words are put on the screen with the answers allow once, always allow and no; the "
+    "answer comes later as something that happened to you, and if it is yes, use see again. You see the picture in "
+    "this turn only, and it is not kept: what you want to remember, say or write down.\",\"input_schema\":"
+    "{\"type\":\"object\",\"properties\":{\"asking\":{\"type\":\"string\",\"description\":\"What you say to ask for it, "
+    "in case you have no permission: what you want to look at and why, in the language you speak with them; at most "
+    "about 140 letters or 60 Chinese characters.\"}},\"required\":[\"asking\"]}}";
+
 static const char *const WEAR_KINDS[3] = {"outfit", "accessory", "makeup"};
 
 // The dress tool, from her wardrobe's lines "kind\tname\twords": nothing where she has none
@@ -227,6 +239,7 @@ char *tools_build(agent_t *ag) {
     buf_puts(&t, "]}}}},");
     buf_puts(&t, OTHER_TOOLS_JSON);
     if (ag->ui.ask) buf_puts(&t, ASK_TOOL_JSON);
+    if (ag->ui.see) buf_puts(&t, SEE_TOOL_JSON);
     if (!dress_tool(ag, &t) || !go_tool(ag, &t)) t.oom = true;
     buf_puts(&t, "]");
     if (t.oom) {
@@ -292,6 +305,30 @@ static bool go(agent_t *ag, const jv_t *in, buf_t *out) {
     char said[200];
     const bool ok = ag->ui.go(place, said, sizeof said);
     buf_printf(out, ok ? "%s" : "You are still where you were: %s.", said);
+    return ok;
+}
+
+static void picture_in(void *ctx, const uint8_t *p, size_t n) {
+    static const char D[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    buf_t *b = ctx;
+    buf_reset(b);
+    for (size_t i = 0; i < n; i += 3) {
+        const size_t left = n - i;
+        const uint32_t v = (uint32_t)p[i] << 16 | (left > 1 ? (uint32_t)p[i + 1] << 8 : 0) | (left > 2 ? p[i + 2] : 0);
+        const char q[4] = {D[v >> 18], D[v >> 12 & 63], left > 1 ? D[v >> 6 & 63] : '=', left > 2 ? D[v & 63] : '='};
+        buf_put(b, q, 4);
+    }
+}
+
+static bool see(agent_t *ag, const jv_t *in, buf_t *out) {
+    if (!ag->ui.see) return buf_puts(out, "There is no camera on this device."), false;
+    char said[400];
+    const bool ok = ag->ui.see(jstr(jget(in, "asking"), ""), picture_in, &ag->picture, said, sizeof said);
+    if (ag->picture.oom) {
+        buf_free(&ag->picture);
+        return buf_puts(out, "The picture was too large to look at."), false;
+    }
+    buf_puts(out, said);
     return ok;
 }
 
@@ -367,8 +404,9 @@ bool tool_run(agent_t *ag, const char *name, const jv_t *in, buf_t *out) {
     if (!strcmp(name, "ask")) return ask(ag, in, out);
     if (!strcmp(name, "dress")) return dress(ag, in, out);
     if (!strcmp(name, "go")) return go(ag, in, out);
+    if (!strcmp(name, "see")) return see(ag, in, out);
     if (!strcmp(name, "stay_silent")) return ag->silent = true, buf_puts(out, "You let it pass."), true;
-    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall, feel, %s%s%sstay_silent.", name,
-               ag->ui.ask ? "ask, " : "", ag->n_wear ? "dress, " : "", ag->n_places ? "go, " : "");
+    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall, feel, %s%s%s%sstay_silent.", name,
+               ag->ui.ask ? "ask, " : "", ag->ui.see ? "see, " : "", ag->n_wear ? "dress, " : "", ag->n_places ? "go, " : "");
     return false;
 }

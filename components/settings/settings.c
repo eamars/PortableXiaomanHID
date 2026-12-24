@@ -324,6 +324,10 @@ const setting_t *settings_find(const char *key) {
     return NULL;
 }
 
+bool settings_here(const setting_t *s) {
+    return device->here_page != NULL && strcmp(s->page, device->here_page) == 0;
+}
+
 // The table as this device has it: no row for whose face she wears where that is her character's always
 static void make_table(void) {
     const size_t shared = sizeof SHARED / sizeof SHARED[0];

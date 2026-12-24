@@ -21,7 +21,7 @@ This ADR builds the harness on the computer, as a proof of concept, and measures
 - **The proof of concept uses the local inference engine on this computer, port 1919.**
 - **Claude-chan is the girl the harness is tested with.**
 - **Proof of concept first, functional features later.**
-- **Taking pictures needs no permission in this project**, on the local model or the APIs (2026-12-10).
+- **Taking pictures needs no permission in this project**, on the local model or the APIs (2026-12-10). (Changed 2026-12-24: a camera needs a permission, ADR-015.)
 
 ## What we know
 

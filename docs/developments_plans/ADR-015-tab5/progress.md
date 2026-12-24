@@ -221,3 +221,15 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 - **The local model sees it:** a corner of a wall or ceiling, the edge of an object on the left, a bright light at the bottom right, a purple hue. 6.5 s at full size, 2.1 s at 640 x 360, with as much understood.
 - **The green light** is a short bar in the middle of the screen's right edge, over every page: seen over her, the history and the settings. The lens is beside it, by the measures of the planning station's case (40 mm up, as the screen's middle is). It was a dot in the top right corner first. It stays 2.5 s at least, as a picture is too short to notice. A dark screen lights up first, and if it cannot be shown, no picture is taken.
 - **The remote control's `/screen`** left out what lies over all pages, the light too; it shows it now.
+
+## Permissions, and she looks (2026-12-24)
+
+**Verdict: works on the Tab5 with her own agent, every answer tried; the owner has not tried it yet.**
+
+- **On the computer:** given a picture of the kitchen, Xiaoman said what was in it, and in the next turn, without the picture, answered from what she had said. Nothing of a picture is in her transcript. It adds about 250 tokens to a request.
+- **Off:** asked "看看我现在在干嘛", she asked for the camera in her own words, with the three answers under them. `GET /camera`, the setting over the network and the answer over the network were each refused, and said why.
+- **No:** she pouted and spoke of something else. **No answer in a minute:** she was told, and said so. In neither case did she ask again before she was written to.
+- **Once:** she looked, and it was off again. **Always:** she looked without asking, also after a restart, and by herself when told only "guess what is in my hand".
+- **Her engine takes no pictures:** she is told she did not see it, and carries on. Written, not tried: both engines here take them.
+- **Left for the owner:** whether the picture is upright and not mirrored to her (hold up something written), and the violet cast in a lit room: she called a wall pink and purple.
+- **Left for when her character is approved:** Xiaoman's is not yet among those a new device comes with.

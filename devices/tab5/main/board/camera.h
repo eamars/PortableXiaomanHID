@@ -17,5 +17,5 @@ typedef struct {
 // picture. False: it could not be shown, and no picture is taken
 void camera_start(bool (*shown)(bool on));
 
-// A picture as a JPEG, `*jpeg` to be freed by the caller. Takes a second or two: the light is measured over its first pictures
-esp_err_t camera_take(uint8_t **jpeg, size_t *size, camera_took_t *took);
+// A picture as a JPEG, `*jpeg` to be freed by the caller; `small`: half as wide and high. Takes a second or two: the light is measured over its first pictures
+esp_err_t camera_take(bool small, uint8_t **jpeg, size_t *size, camera_took_t *took);

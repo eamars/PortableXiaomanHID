@@ -33,7 +33,7 @@ static bool shown;
 static void answer_cb(lv_event_t *e) {
     const char *answer = lv_label_get_text(lv_obj_get_child(lv_event_get_target_obj(e), 0));
     char err[96];
-    if (!questions_answer(shown_id, answer, "on the screen", err, sizeof err)) {
+    if (!questions_answer(shown_id, answer, QUESTIONS_HERE, err, sizeof err)) {
         ESP_LOGW(TAG, "Answer not taken: %s", err);
     }
 }

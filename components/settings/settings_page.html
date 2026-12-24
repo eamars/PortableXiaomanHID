@@ -32,7 +32,7 @@ async function change(s, value) {
   setTimeout(load, s.key.startsWith('her.') ? 800 : 200);
 }
 function control(s) {
-  if (s.kind === 'status') { const v = document.createElement('div'); v.className = 'value'; v.textContent = s.value; return v; }
+  if (s.kind === 'status' || s.here) { const v = document.createElement('div'); v.className = 'value'; v.textContent = s.value; return v; }
   if (s.kind === 'action') { const b = document.createElement('button'); b.textContent = s.label; if (s.careful) b.className = 'careful'; b.onclick = () => change(s, '1'); return b; }
   if (s.kind === 'switch') { const c = document.createElement('input'); c.type = 'checkbox'; c.checked = s.value === 'on'; c.onchange = () => change(s, c.checked ? 'on' : 'off'); return c; }
   if (s.kind === 'choice') {
@@ -58,7 +58,7 @@ async function load() {
     row.className = 'row'; what.className = 'what';
     what.innerHTML = '<div class="label"></div><div class="about"></div>';
     what.children[0].textContent = s.kind === 'action' ? '' : s.label;
-    what.children[1].textContent = s.about;
+    what.children[1].textContent = s.about + (s.here ? ' (Changed on the device itself.)' : '');
     row.append(what, control(s)); list.appendChild(row);
   }
 }

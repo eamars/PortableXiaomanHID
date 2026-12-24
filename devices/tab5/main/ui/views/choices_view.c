@@ -75,9 +75,9 @@ void choices_view_show(const question_t *q) {
         lv_obj_set_height(view.one[i], h);
         lv_obj_set_style_border_width(view.one[i], hers ? PICK_EDGE : 1, 0);
         lv_obj_set_style_border_color(view.one[i], hers ? C_YOU_TEXT : C_BOX_EDGE, 0);
-        if (hers) {
+        if (hers || (q->preferred < 0 && i == view.n - 1)) {
             lv_obj_set_parent(view.time, view.one[i]);
-            lv_obj_align(view.time, LV_ALIGN_BOTTOM_LEFT, RADIUS - PICK_EDGE, -5);
+            lv_obj_align(view.time, LV_ALIGN_BOTTOM_LEFT, RADIUS - (hers ? PICK_EDGE : 1), -5);
         }
     }
     view.deadline_us = q->deadline_us;

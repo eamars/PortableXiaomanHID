@@ -2,10 +2,12 @@
 //
 //   harness chat --settings harness/settings/local.json --data logs/harness/claude_chan
 //                [--stats logs/harness/stats.jsonl] [--quiet SECONDS] [--budget TOKENS] [--faces FILE] [--wardrobe FILE]
+//                [--picture JPEG]
 //
 // --faces: what her face can show, as her face pack lists it (tools/face_bake/animation.py NAME --faces); without it,
 // the harness's own list. --wardrobe: her wardrobe, lines "<kind><TAB><name><TAB><what it is>" (ADR-013); what she
 // puts on is shown as text, and she starts in the first outfit, nothing in her hair and no makeup.
+// --picture: what her camera sees; a file that is not there stands for a camera she has no permission for yet.
 //
 // Lines starting with '/' are for the harness: /compact, /status, /wait SECONDS, /quit.
 // Input can be typed or piped from a file (one message per line).
@@ -150,6 +152,26 @@ static void ui_worn(char *out, size_t n) {
     snprintf(out, n, "%s, %s%s, %s%s", worn[0], worn[1][0] ? worn[1] : "nothing in your hair", worn[1][0] ? " in your hair" : "",
              worn[2][0] ? worn[2] : "no makeup", worn[2][0] ? " makeup" : "");
 }
+
+// What the camera sees is a file: seen when it is there, refused as the device would when it is "ask" or "no"
+static const char *picture_file;
+
+static bool ui_see(const char *asking, void (*picture)(void *, const uint8_t *, size_t), void *ctx, char *out, size_t n) {
+    static uint8_t jpeg[512 * 1024];
+    FILE *f = fopen(picture_file, "rb");
+    if (!f) {
+        printf("\x1b[35m[asks to look: %s]\x1b[0m\n", asking);
+        snprintf(out, n, "You have no permission yet. Your words are on the screen; the answer comes as something that "
+                 "happens to you.");
+        return true;
+    }
+    picture(ctx, jpeg, fread(jpeg, 1, sizeof jpeg, f));
+    fclose(f);
+    printf("\x1b[35m[looks through the camera]\x1b[0m\n");
+    snprintf(out, n, "The picture is below.");
+    return true;
+}
+
 static const char *ui_faces(void) {
     return faces_text;
 }
@@ -164,7 +186,7 @@ int main(int argc, char **argv) {
     int quiet = -1, budget = -1;
     if (argc < 2 || strcmp(argv[1], "chat")) {
         fprintf(stderr, "usage: harness chat --settings FILE --data FOLDER [--stats FILE] [--quiet S] [--budget TOKENS] "
-                        "[--faces FILE] [--wardrobe FILE]\n");
+                        "[--faces FILE] [--wardrobe FILE] [--picture JPEG]\n");
         return 2;
     }
     for (int i = 2; i + 1 < argc; i += 2) {
@@ -175,6 +197,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--budget")) budget = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--faces")) faces = argv[i + 1];
         else if (!strcmp(argv[i], "--wardrobe")) wardrobe = argv[i + 1];
+        else if (!strcmp(argv[i], "--picture")) picture_file = argv[i + 1];
         else return fprintf(stderr, "unknown option %s\n", argv[i]), 2;
     }
     if (!settings || !data) return fprintf(stderr, "--settings and --data are needed\n"), 2;
@@ -199,6 +222,7 @@ int main(int argc, char **argv) {
     }
     hx_ui_t ui = {ui_text,   ui_thinking, ui_face,    ui_tool,     ui_note, ui_stats, NULL, ui_faces, NULL,
                   ui_retract, ui_wardrobe, ui_dress, ui_worn};
+    if (picture_file) ui.see = ui_see;
     char err[300];
     if (!agent_open(&ag, settings, data, ui, err, sizeof err)) return fprintf(stderr, "%s\n", err), 1;
     if (quiet >= 0) ag.set.quiet_s = quiet;

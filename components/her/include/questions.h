@@ -24,6 +24,9 @@ typedef struct {
     int seconds;                 // how long it stays open
     int64_t deadline_us;
     bool seen;                   // it has been on the screen
+    // Told the answer's place in the list instead of her feed being told the answer; -1: nobody answered in time. On the
+    // task that answers. Such a question is answered on the screen only, by somebody who is there
+    void (*decided)(int answer);
 } question_t;
 
 void questions_start(void);
@@ -38,8 +41,14 @@ void questions_set_fit_check(bool (*fits)(const question_t *q, char *err, size_t
 uint32_t questions_ask(const char *text, const char *const *answers, int n, const char *preferred, int seconds,
                        char *err, size_t err_size);
 
+// The same for something only somebody at the screen may decide, such as a permission: no answer is hers, and none stands
+// when the time runs out
+uint32_t questions_ask_here(const char *text, const char *const *answers, int n, int seconds, void (*decided)(int answer),
+                            char *err, size_t err_size);
+
 // Answers one: with one of its answers (or anything, for a typed one); `where` says how, for her event ("on the
-// screen", "in a browser"). False, with why in err, if it is not open or the answer is not one of its own
+// screen" (QUESTIONS_HERE), "in a browser"). False, with why in err, if it is not open or the answer is not one of its own
+extern const char QUESTIONS_HERE[];
 bool questions_answer(uint32_t id, const char *answer, const char *where, char *err, size_t err_size);
 
 // The first open question (the one the screen shows); false if none
@@ -51,7 +60,7 @@ void questions_seen(uint32_t id);
 // Changes with every question asked, answered or ended
 uint32_t questions_version(void);
 
-// The open questions as JSON: [{"id":3,"question":"...","answers":["..."],"default":"...","seconds":60,
+// The open questions that can be answered from elsewhere, as JSON: [{"id":3,"question":"...","answers":["..."],"default":"...","seconds":60,
 // "seconds_left":42}, ...] ("default" null for a typed answer)
 size_t questions_json(char *out, size_t size);
 

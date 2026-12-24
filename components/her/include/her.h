@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -25,6 +26,9 @@ typedef struct {
     const char *(*places)(void);
     bool (*go)(const char *place, char *err, size_t err_size);
     void (*where)(char *out, size_t size);
+    // One picture from its camera, or her words `asking` for it put on the screen (hx.h, hx_ui_t's see)
+    bool (*see)(const char *asking, void (*picture)(void *ctx, const uint8_t *jpeg, size_t size), void *ctx, char *out,
+                size_t out_size);
     // Her words, whole, at the end of a turn; from_chat: what she answers was typed in the chat page. NULL: the screen
     // shows them from the chat, as they come
     void (*say)(const char *words, bool from_chat);
@@ -48,6 +52,9 @@ size_t her_chat_read(size_t from, char *buf, size_t size, size_t *next);
 // Waits for the changes to her storage in progress, at most 2 s, and holds new ones: before the unit goes down. Every
 // restart does it by itself (a shutdown handler); power off calls it (ADR-010)
 void her_storage_stop(void);
+
+// How many messages somebody has written to her since the start: what happened to her does not count
+uint32_t her_messages(void);
 
 // Whether she is working on a message
 bool her_busy(void);

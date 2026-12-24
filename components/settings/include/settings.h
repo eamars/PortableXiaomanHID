@@ -40,6 +40,8 @@ typedef struct {
 // Every setting, in page order
 const setting_t *settings_all(size_t *count);
 const setting_t *settings_find(const char *key);
+// Whether it is changed on the device itself only
+bool settings_here(const setting_t *s);
 
 // What the device supplies
 typedef struct {
@@ -48,6 +50,8 @@ typedef struct {
     // What is hers alone to change on this device beside her clothes (settings_hers): of each only its key and set
     const setting_t *hers;
     size_t hers_count;
+    const char *here_page;          // the page whose settings are changed on the device itself only: over the network they are
+                                    // shown. NULL: none
     // Where the faces lie at hand and hers changes with her character: whether that character has one, and hers from now on.
     // NULL: her face is uploaded by itself
     bool (*has_face)(const char *character);

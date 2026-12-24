@@ -51,6 +51,7 @@ static char settings_path[PATH_LEN];
 static agent_t ag;
 static bool ready;            // her harness is open
 static volatile bool busy;
+static volatile uint32_t messages;
 static volatile bool opened;   // she was opened, or it was tried
 static volatile bool trouble;  // her engine did not answer the last time, or she could not be opened
 static QueueHandle_t inbox;
@@ -378,12 +379,23 @@ static void ui_where(char *out, size_t n) {
     dev->where(out, n);
 }
 
+static bool ui_see(const char *asking, void (*picture)(void *ctx, const uint8_t *jpeg, size_t size), void *ctx, char *out,
+                   size_t n) {
+    const bool ok = dev->see(asking, picture, ctx, out, n);
+    if (((const buf_t *) ctx)->n > 0) {
+        chat_line("[looked through the camera]");
+    } else {
+        chat_line("[wanted to look through the camera: %.300s]", asking);
+    }
+    return ok;
+}
+
 static void ui_sensors(char *out, size_t n) {
     dev->sensors(out, n);
 }
 
 static void ui_tool(const char *name, const char *input) {
-    if (strcmp(name, "dress") != 0 && strcmp(name, "go") != 0) {        // those say what came of it
+    if (strcmp(name, "dress") != 0 && strcmp(name, "go") != 0 && strcmp(name, "see") != 0) {        // those say what came of it
         chat_line("[%s %.200s%s]", name, input, strlen(input) > 200 ? "..." : "");
     }
     if (!strcmp(name, "feel")) {
@@ -973,7 +985,7 @@ static void open_her(void) {
     char data[PATH_LEN];
     read_settings(data, sizeof data);
     const hx_ui_t ui = {ui_text,    ui_thinking, ui_face,  ui_tool, ui_note, ui_stats, ui_sensors, ui_faces, ui_ask,
-                        ui_retract, ui_wardrobe, ui_dress, ui_worn, ui_places, ui_go, ui_where};
+                        ui_retract, ui_wardrobe, ui_dress, ui_worn, ui_places, ui_go, ui_where, dev->see ? ui_see : NULL};
     char err[300];
     ready = agent_open(&ag, settings_path, data, ui, err, sizeof(err));
     trouble = !ready;
@@ -1262,6 +1274,7 @@ static void her_task(void *arg) {
         } else if (!ready) {
             open_her();   // settings may have arrived since
             if (ready && msg[0] != '/') {
+                messages++;
                 round_trip("chat", msg, msg_at);
                 turn_from_chat = true;
                 turn(msg);
@@ -1277,6 +1290,7 @@ static void her_task(void *arg) {
         } else if (msg[0] == '/') {
             chat_line("[harness] commands: /compact, /status, /reload");
         } else {
+            messages++;
             round_trip("chat", msg, msg_at);
             turn_from_chat = true;
             turn(msg);
@@ -1293,6 +1307,11 @@ static void clock_set(struct timeval *tv) {
     ESP_LOGI(TAG, "Clock set: %s", when);
 }
 
+
+
+uint32_t her_messages(void) {
+    return messages;
+}
 
 
 bool her_send(const char *text) {

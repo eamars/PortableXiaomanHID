@@ -9,6 +9,7 @@
 #include "loader.h"
 #include "location.h"
 #include "panel.h"
+#include "permission.h"
 #include "settings.h"
 #include "standby.h"
 
@@ -45,10 +46,14 @@ static bool reset_set(const char *value, char *err, size_t err_size) {
     (void) value, (void) err, (void) err_size;
     her_set_on(true);
     standby_set_off_s(300);
+    permission_all_off();
     return panel_set_brightness(PANEL_BRIGHTNESS);
 }
 
 static const setting_t OWN[] = {
+    {"permission.camera", "Permissions", "Camera", "Pictures from the camera, for her or over the network. Allow once: the next "
+     "picture only. Off: she asks you when she wants to look", SETTING_CHOICE, false, permission_choices, permission_camera_get,
+     permission_camera_set, NULL},
     {"screen.bright", "Screen", "Brightness", "How bright the screen is", SETTING_CHOICE, false, bright_choices, bright_get,
      bright_set, NULL},
     {"screen.off", "Screen", "Screen off after", "With nobody typing or touching it this long, the screen dims, then goes dark; "
@@ -58,16 +63,17 @@ static const setting_t OWN[] = {
      true, NULL, leads_on, applications_set, "Open the list of applications? She is away until you start her again there."},
     {"tab5.version", "Tab5", "Version", "The firmware running", SETTING_STATUS, false, NULL, settings_version, NULL, NULL},
     {"tab5.restart", "Tab5", "Restart", "Starts her again", SETTING_ACTION, true, NULL, NULL, settings_restart, NULL},
-    {"tab5.reset", "Tab5", "Reset settings", "Her agent on, the screen at 80 % and off after 5 minutes; her engine and character stay",
+    {"tab5.reset", "Tab5", "Reset settings", "Her agent on, the screen at 80 % and off after 5 minutes, no permissions; her engine and character stay",
      SETTING_ACTION, true, NULL, NULL, reset_set, NULL},
 };
 
 static const setting_t HERS[] = {{.key = "location", .set = location_go}};
 
 void settings_tab5_start(void) {
+    permission_start();
     static const settings_device_t TAB5 = {
         .own = OWN, .own_count = sizeof OWN / sizeof OWN[0], .has_face = girl_there, .put_on_face = girl_change,
-        .hers = HERS, .hers_count = sizeof HERS / sizeof HERS[0],
+        .hers = HERS, .hers_count = sizeof HERS / sizeof HERS[0], .here_page = "Permissions",
     };
     settings_start(&TAB5);
 }
