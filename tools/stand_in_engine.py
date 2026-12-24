@@ -14,7 +14,7 @@ summary under her four headings when she is asked to sum up. Fill the queue:
     GET  /seen   the last requests, summed up: their size, roles, thinking blocks, system messages, output_config
 Names: ok, refusal (declined before any output), refusal_mid (part way through), bad_summary (no headings),
 cut (stopped at max_tokens), tool (a tool call where none is wanted), drop (the connection closed part way),
-slow (answers after 30 s),
+slow (answers after 30 s), {"say": "text"} (that text, whatever it is: how a screen shows awkward words),
 e400, e400_signature, e400_system, e400_long, e401, e402, e403, e404, e413, e429, e500, e529.
 """
 import argparse
@@ -134,6 +134,9 @@ class Engine(BaseHTTPRequestHandler):
                 how = "ok"
             SEEN.append(dict(look(body), answered=how, at=time.strftime("%H:%M:%S"),
                              key="x-api-key" in self.headers))   # whether a key came, never the key
+        say = None
+        if isinstance(how, dict):
+            how, say = "say", how["say"]
         if how in ERRORS:
             status, kind, message = ERRORS[how]
             message = message.replace("{at}", str(SYSTEM_AT[0]))
@@ -161,8 +164,8 @@ class Engine(BaseHTTPRequestHandler):
             stop, details = "refusal", {"type": "refusal", "category": "reasoning_extraction",
                                         "explanation": "It asked for the model's own reasoning."}
         else:
-            text = {"bad_summary": "Here is a summary without its headings.", "refusal_mid": "Let me think about"}.get(
-                how, SUMMARY if summing_up else "Hi from the stand-in engine.")
+            text = {"bad_summary": "Here is a summary without its headings.", "refusal_mid": "Let me think about",
+                    "say": say}.get(how, SUMMARY if summing_up else "Hi from the stand-in engine.")
             self.event("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}})
             for i in range(0, len(text), 12):
                 self.event("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": text[i:i + 12]}})

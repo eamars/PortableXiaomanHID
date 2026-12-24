@@ -1,4 +1,4 @@
-"""Her animation on the computer: the board's clock (main/ui/views/face_view.c: tick_cb, layers_tick, her expressions,
+"""Her animation on the computer: the board's clock (components/face/her_face.c: her_face_tick, layers_tick, her expressions,
 moments, looks, glances, blinks, the lids an opening eye passes, her blush fading), stepped every 10 ms in 32-bit
 floats as the chip computes, each frame drawn by render.Board from her pack. Her bangs hang still, she does not talk,
 and the layout does not change: what a script of expressions and looks shows.
@@ -95,7 +95,7 @@ class Sim:
         img = self.board.layer(f"iris_{seed}_{'LR'[side]}")
         return None if img is None else (F(img["x"] + img["w"] / 2), F(img["y"] + img["h"]))
 
-    # ---- face_view.c
+    # ---- her_face.c
     def layers_rest(self):
         e = self.shown
         look = self.looks.get(self.gaze) if e["glances"] and self.gaze is not None else None
@@ -305,7 +305,7 @@ def main():
     import xh
     # Her own agent off while the unit is recorded: told she is being dressed, she answers with a face and words of
     # her own, which the computer's frames do not have
-    unit = xh.Unit(xh.default_host())
+    unit = xh.Unit(xh.default_host("face"))
     her_on = unit.request("/her")[0].strip() == b"on"
     unit.post("/her?on=0")
     try:

@@ -1,14 +1,14 @@
 """Bake one character's face for the board: her layer set at the panel's pixels, for each layout, into one file written
 to the board's `face` partition (idf.py flash does it when the file is there; the remote control's /face upload does it
-over Wi-Fi). The board composes her layers (main/ui/core/face_layers.c).
+over Wi-Fi). The board composes her layers (components/face/face_layers.c).
 
 For each layout of the screen (in landscape the face alone, or the face beside the speech bubble; in portrait one layout,
 the face high enough for the bubble to fit below it): where the face's centre is on the canvas and how large it is
 drawn on the panel (LAYOUTS).
 
-usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\bake_board.py [name] [--preview]
+usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\bake_board.py [name] [--preview] [--tab5]
 Writes tools/face_bake/board/<name>.bin; --preview also draws her calm face on each layout into board/<name>_<layout>.png,
-and her touch map beside it.
+and her touch map beside it. --tab5: the Tab5's layout instead (ADR-015), into board/tab5/, for its SD card.
 """
 
 import json
@@ -20,6 +20,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 import animation
+import make_location
 import touch_map
 
 HERE = pathlib.Path(__file__).parent
@@ -32,6 +33,10 @@ LANDSCAPE, PORTRAIT = (456, 280), (280, 456)              # the panel as LVGL se
 LAYOUTS = {"face": {"panel": LANDSCAPE, "cx": 450, "cy": 446, "s": .94},     # the mockup's layouts
            "talk": {"panel": LANDSCAPE, "cx": 352, "cy": 452, "s": .62},
            "portrait": {"panel": PORTRAIT, "cx": 450, "cy": 525, "s": .58}}
+# The Tab5 (ADR-015): her whole layer set, the same square for every girl, `set` px wide with its corner `at` this place,
+# on the part of the screen she is drawn on (`panel`, its left side). In a location: nothing black is baked behind her
+TAB5 = {"tab5": {"panel": (620, 720), "set": 700, "at": (-98, 20), "location": True}}
+DEVICES = {"face": LAYOUTS, "tab5": TAB5}
 FORMAT_RGB565, FORMAT_RGB565A8 = 0, 1
 
 
@@ -48,6 +53,7 @@ ALWAYS = ("body", "face", "headwear")    # drawn in every state, unmoved but by 
 KEEP_WHOLE = ("eyewhite_", "iris_", "front_hair")  # stored whole: an eye white clips its iris, which glides; her bangs
                                                    # bend
 PACK_VERSION = 4        # 4: her wardrobe (ADR-013), stored last (3: no wardrobe)
+SKIN_OFF, SKIN_SHARE = 10, .3             # blush_over: levels a state's skin may be off the calm one; the least of it that is so
 OPAQUE, TURN_Y_SHARE = 250, 0.6          # face_layers.c: a pixel this opaque is copied, hiding what is under it
 
 
@@ -228,6 +234,11 @@ def placements(name, spec):
         t = (off_ - np.array([L["cx"], L["cy"]])) * L["s"] + np.array(L["panel"]) / 2
         turn = spec["turn_px"] * k
         out[layout] = {"panel": L["panel"], "k": k, "t": t, "turn": turn, "margin": int(np.ceil(turn)) + 2}
+    for layout, L in TAB5.items():
+        k = L["set"] / spec["size"][0]
+        turn = spec["turn_px"] * k
+        out[layout] = {"panel": L["panel"], "k": k, "t": np.array(L["at"], float), "turn": turn,
+                       "margin": int(np.ceil(turn)) + 2}
     return out
 
 
@@ -251,7 +262,32 @@ def load_wardrobe(name):
     return out
 
 
-def bake_layers(name, preview):
+def blush_over(state, calm):
+    """A face state's skin as it lies on her calm one (both RGBA on the panel): only where it differs, and with no edge where
+    that ends.
+
+    Each seed's skin comes out of see-through a few levels off the calm one everywhere: that much does not count as different.
+    Its end goes over into the calm skin in grain: a colour has 32 or 64 steps on the panel and the board's blend rounds down,
+    so the last of a soft end would be a whole step darker, and a line. So it is solid here, from the calm skin's own steps to
+    the state's."""
+    solid = (state[..., 3] > OPAQUE) & (calm[..., 3] > OPAQUE)
+    d = state[..., :3].astype(float) - calm[..., :3]
+    like = solid & (np.abs(d).max(axis=2) < SKIN_OFF)
+    if like.sum() > solid.sum() * SKIN_SHARE:           # else the state has no calm skin in it (a face gone pale)
+        d -= np.median(d[like], axis=0)
+    m = np.clip((np.abs(d).max(axis=2) - 3) / 12, 0, 1)
+    m = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2))) / 255
+    out = state.copy()
+    out[..., 3] = (state[..., 3] * m).astype(np.uint8)
+    n = .5 + (make_location.grain(*m.shape) - .5) * (1 - m)      # none where it is all the state's
+    for c, step in enumerate((8, 4, 8)):
+        on = calm[..., c] // step * (1 - m) + (state[..., c].astype(float) - (step - 1) / 2) / step * m
+        out[..., c] = np.where(solid, np.clip(np.floor(on + n), 0, 256 // step - 1) * step, out[..., c])
+    out[..., 3] = np.where(solid & (m > 0), 255, out[..., 3])
+    return out
+
+
+def bake_layers(name, preview, device="face"):
     """Pack version 4: per layout, each layer at the panel's scale (RGB565 then A8), with its depth for the turn (the
     board composes her picture for the move between layouts too); where her eyes are and how far a full turn
     moves a layer (`<layout>/meta`); where on her each spot of the screen is, in words (`<layout>/touch`, touch_map.py);
@@ -259,6 +295,7 @@ def bake_layers(name, preview):
     as her body (`<layout>/body@<item>`), each accessory as what she wears on her head (`<layout>/headwear@<item>`),
     and the list of them (`wardrobe`), stored last. A layer may reach past
     the panel's edge by what a turn can move it, so x and y are signed."""
+    layouts, to = DEVICES[device], OUT if device == "face" else OUT / device
     folder = CHARACTERS / name / "layers"
     spec = json.loads((folder / "layers.json").read_text(encoding="utf-8"))
     place = placements(name, spec)
@@ -276,9 +313,9 @@ def bake_layers(name, preview):
     wardrobe = load_wardrobe(name)
     order = {p: i for i, p in enumerate(spec["order"])}
 
-    OUT.mkdir(parents=True, exist_ok=True)
+    to.mkdir(parents=True, exist_ok=True)
     images = []                                          # (name, x, y, w, h, format, depth, bytes)
-    for layout, L in LAYOUTS.items():
+    for layout, L in layouts.items():
         size = L["panel"]
         k, t, turn, margin = (place[layout][q] for q in ("k", "t", "turn", "margin"))
         def on_panel_scale(path, x, y, w, h):
@@ -319,14 +356,14 @@ def bake_layers(name, preview):
                 scaled[key] = e
 
         # What turns with her head behind her face (her back hair, her ears) as one opaque picture, on black over all
-        # she covers: at the panel's scale a turn moves these parts by under 2 px, so they move together, by the back
+        # she covers (in a location: with its own soft edges, nothing black): at the panel's scale a turn moves these parts by under 2 px, so they move together, by the back
         # hair's depth. Her body, which does not turn, is one picture over it (none of her ears lies on her body)
         back = [k_ for k_ in spec["order"] if k_ in BACK and k_ in scaled]
         body = [k_ for k_ in spec["order"] if k_ in BODY and k_ in scaled]
         x0 = min(scaled[k_][0] for k_ in back + body); y0 = min(scaled[k_][1] for k_ in back + body)
         x1 = max(scaled[k_][0] + scaled[k_][2].shape[1] for k_ in back + body)
         y1 = max(scaled[k_][1] + scaled[k_][2].shape[0] for k_ in back + body)
-        canvas = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 255))
+        canvas = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0 if L.get("location") else 255))
         for k_ in back:
             bx, by, a = scaled.pop(k_)
             canvas.alpha_composite(Image.fromarray(a), (bx - x0, by - y0))
@@ -368,16 +405,10 @@ def bake_layers(name, preview):
                 ex, ey, ea = entry
                 c[ey + margin:ey + margin + ea.shape[0], ex + margin:ex + margin + ea.shape[1]] = ea
                 return c
-            # Each seed's skin comes out of see-through a few levels off the calm one everywhere, so the state is
-            # kept only where it differs clearly (the blush), fading out where it differs a little
             fa, ca = on_panel(scaled[key]), on_panel(scaled["face"])
             if "nose" in scaled:
                 ca = np.asarray(Image.alpha_composite(Image.fromarray(ca), Image.fromarray(on_panel(scaled["nose"]))))
-            d = np.abs(fa[..., :3].astype(int) - ca[..., :3].astype(int)).max(axis=2)
-            m = np.clip((d - 8) / 16, 0, 1)
-            m = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2))) / 255
-            fa = fa.copy()
-            fa[..., 3] = (fa[..., 3] * m).astype(np.uint8)
+            fa = blush_over(fa, ca)
             ys, xs = np.nonzero(fa[..., 3] > 2)
             scaled[key] = (xs.min() - margin, ys.min() - margin, fa[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
 
@@ -419,7 +450,7 @@ def bake_layers(name, preview):
 
         sheet, drawn = None, []
         if preview:                                      # her calm face on the panel, as the board draws it
-            sheet = Image.new("RGBA", size, (0, 0, 0, 255))
+            sheet = make_location.part(size) if L.get("location") else Image.new("RGBA", size, (0, 0, 0, 255))
             sheet.alpha_composite(canvas, (max(back_at[0], 0), max(back_at[1], 0)),
                                   (max(-back_at[0], 0), max(-back_at[1], 0)))
         # In the layer set's order; her body (made from her body's layers and her rest) where her rest is, behind her face
@@ -470,7 +501,7 @@ def bake_layers(name, preview):
                         continue
                     if look and item is None and f"{key}@{look}" in keys:
                         continue                         # her own mouth, where the look has one
-                    if item == look and key.startswith("mouth_") and key != f"mouth_calm@{look}":
+                    if look and item == look and key.startswith("mouth_") and key != f"mouth_calm@{look}":
                         continue                         # the look's other mouths
                     pic.alpha_composite(layer)
                 return pic
@@ -478,7 +509,7 @@ def bake_layers(name, preview):
                 if not w_.get("own"):
                     k_ = w_["kind"]
                     worn(item if k_ == "outfit" else own, item if k_ == "accessory" else None,
-                         item if k_ == "makeup" else None).convert("RGB").save(OUT / f"{name}_{layout}@{item}.png")
+                         item if k_ == "makeup" else None).convert("RGB").save(to / f"{name}_{layout}@{item}.png")
             sheet = worn(own, None)
         L_ = spec["layers"]
         ex = np.mean([(L_[s][0] + L_[s][2] / 2) for s in ("eyelash_calm_L", "eyelash_calm_R")]) * k + t[0]
@@ -489,9 +520,9 @@ def bake_layers(name, preview):
         places, cells = touch_map.grid(touch_map.words_map(folder, spec, place[layout]))
         images.append((f"{layout}/touch", 0, 0, 0, 0, FORMAT_TEXT, 0, touch_map.text(places, cells)))
         if preview:
-            touch_map.picture(places, cells, size).save(OUT / f"{name}_{layout}_touch.png")
+            touch_map.picture(places, cells, size).save(to / f"{name}_{layout}_touch.png")
         if sheet is not None:
-            sheet.convert("RGB").save(OUT / f"{name}_{layout}.png")
+            sheet.convert("RGB").save(to / f"{name}_{layout}.png")
     # Who she is, for the skin her settings pages wear (ADR-009)
     images.append(("name", 0, 0, 0, 0, FORMAT_TEXT, 0, name.encode()))
     # Her wardrobe (ADR-013), one line an item: its kind, its name, `own` for what she wears unless told otherwise, and
@@ -521,9 +552,9 @@ def bake_layers(name, preview):
     out[len(head):len(head) + entry.size * len(images)] = b"".join(entries)
     for at, data in blobs:
         out[at:at + len(data)] = data
-    path = OUT / f"{name}.bin"
+    path = to / f"{name}.bin"
     path.write_bytes(out)
-    for layout in LAYOUTS:
+    for layout in layouts:
         n = [i for i in images if i[0].startswith(layout + "/")]
         print(f"{name} {layout}: {len(n)} images, {sum(len(i[7]) for i in n) / 1024:.0f} KB")
     print(f"{name}: {len(out) / 1024 / 1024:.2f} MB in {path}")
@@ -534,4 +565,4 @@ if __name__ == "__main__":
     who = args[0] if args else "xiaoman"
     if not (CHARACTERS / who / "layers" / "layers.json").exists():
         sys.exit(f"{who} has no layer set: make one (make_seeds.py, make_layers.py)")
-    bake_layers(who, "--preview" in sys.argv)
+    bake_layers(who, "--preview" in sys.argv, "tab5" if "--tab5" in sys.argv else "face")

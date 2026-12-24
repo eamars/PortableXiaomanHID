@@ -1,4 +1,4 @@
-// plat.h on ESP-IDF: memory from PSRAM, lwIP sockets, files on the LittleFS partition, the clock from NTP.
+// plat.h on ESP-IDF: memory from PSRAM, lwIP sockets, files on the device's storage (LittleFS or a FAT card), the clock from NTP.
 #include <dirent.h>
 #include <errno.h>
 #include <netdb.h>
@@ -9,8 +9,8 @@
 #include <time.h>
 #include <unistd.h>
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_timer.h"
-#include "esp_littlefs.h"
 #include "esp_tls.h"
 #include "esp_crt_bundle.h"
 #include "mbedtls/x509.h"
@@ -18,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "plat.h"
+#include "plat_esp.h"
 
 void *plat_alloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 void plat_free(void *p) { heap_caps_free(p); }
@@ -152,26 +153,96 @@ void plat_tcp_close(int h) {
     conns[h].used = false;
 }
 
-// Her storage (the `harness` partition, the only volume), less room for the files beside her data and for LittleFS
-// to write a changed block anew before freeing the old
+static size_t (*volume_bytes)(void);
+void plat_volume_is(size_t (*bytes)(void)) { volume_bytes = bytes; }
 size_t plat_volume_bytes(const char *path) {
     (void)path;
-    size_t total = 0, used = 0;
-    if (esp_littlefs_info("harness", &total, &used) != ESP_OK || total < 512 * 1024) return (size_t)-1;
-    return total - 256 * 1024;
+    return volume_bytes ? volume_bytes() : (size_t)-1;
 }
 
 bool plat_mkdir(const char *path) { return mkdir(path, 0777) == 0 || errno == EEXIST; }
 bool plat_remove_file(const char *path) { return unlink(path) == 0; }
 bool plat_remove_dir(const char *path) { return rmdir(path) == 0; }
-// LittleFS replaces `to` in one step, but not while another task has it open (EBUSY): a reader (her settings read
-// at a reload, the remote control's /file) holds it for milliseconds, so the change waits for it, up to 2 s
-bool plat_rename(const char *from, const char *to) {
+
+#define OLD ".old~"
+
+// Not while another task has the file open (LittleFS says EBUSY, FAT EACCES): a reader (her settings read at a reload,
+// the remote control's /file) holds it for milliseconds, so the change waits for it, up to 2 s
+static bool rename_free(const char *from, const char *to) {
     for (int waited = 0;; waited += 10) {
         if (rename(from, to) == 0) return true;
-        if (errno != EBUSY || waited >= 2000) return false;
+        if ((errno != EBUSY && errno != EACCES) || waited >= 2000) return false;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+}
+
+// LittleFS replaces `to` in one step. FAT refuses (EEXIST): the old file steps aside first, and is there until the new
+// one has its place. The old one aside means the new one is whole: what plat_finish_changes goes by
+bool plat_rename(const char *from, const char *to) {
+    if (rename_free(from, to)) return true;
+    if (errno != EEXIST) return false;
+    char old[320];
+    snprintf(old, sizeof old, "%s" OLD, to);
+    unlink(old);
+    if (!rename_free(to, old)) return false;
+    if (!rename_free(from, to)) {
+        rename(old, to);
+        return false;
+    }
+    unlink(old);
+    return true;
+}
+
+static bool there(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+// Of the file `path`, whose new or old one was found beside it (not inlined: finish_in, which calls itself, would hold
+// its names once a level)
+static __attribute__((noinline)) void finish_change(const char *path) {
+    char coming[320], old[320];
+    snprintf(coming, sizeof coming, "%s" PLAT_NEW, path);
+    snprintf(old, sizeof old, "%s" OLD, path);
+    if (!there(path) && there(old)) rename(there(coming) ? coming : old, path);
+    unlink(coming);             // cut while it was written, if it is still there: the file is as it was before
+    unlink(old);
+    ESP_LOGW("plat", "%s: a change cut short, %s", path, there(path) ? "settled" : "undone");
+}
+
+// `path` holds the folder's name, and room for the names in it
+static void finish_in(char *path, size_t size) {
+    const size_t len = strlen(path);
+    char found[128];
+    do {                        // one at a time, the folder read anew: it has changed
+        found[0] = 0;
+        DIR *d = opendir(path);
+        for (struct dirent *e = d ? readdir(d) : NULL; e && !found[0]; e = readdir(d)) {
+            const size_t n = strlen(e->d_name);
+            const bool half = n > 5 && (!strcmp(e->d_name + n - 5, PLAT_NEW) || !strcmp(e->d_name + n - 5, OLD));
+            if (half && n < sizeof found) snprintf(found, sizeof found, "%.*s", (int)n - 5, e->d_name);
+        }
+        if (d) closedir(d);
+        if (found[0]) {
+            snprintf(path + len, size - len, "/%s", found);
+            finish_change(path);
+            path[len] = 0;
+        }
+    } while (found[0]);
+    DIR *d = opendir(path);
+    for (struct dirent *e = d ? readdir(d) : NULL; e; e = readdir(d)) {
+        if (e->d_type != DT_DIR || e->d_name[0] == '.' || len + strlen(e->d_name) + 2 > size) continue;
+        snprintf(path + len, size - len, "/%s", e->d_name);
+        finish_in(path, size);
+        path[len] = 0;
+    }
+    if (d) closedir(d);
+}
+
+void plat_finish_changes(const char *root) {
+    char path[300];
+    snprintf(path, sizeof path, "%s", root);
+    finish_in(path, sizeof path);
 }
 
 static portMUX_TYPE writes_lock = portMUX_INITIALIZER_UNLOCKED;

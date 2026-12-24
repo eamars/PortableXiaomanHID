@@ -410,7 +410,7 @@ bool store_write(const char *rel, const void *data, size_t n) {
     if (!room(n, freed)) return false;
     char p[300], tmp[310];
     store_path(p, sizeof p, rel);
-    snprintf(tmp, sizeof tmp, "%s.new", p);
+    snprintf(tmp, sizeof tmp, "%s.new~", p);     // '~': no name of hers has it
     // Written whole beside it, then put in its place in one step: the old file or the new one, never part of one
     plat_writing(true);
     FILE *f = fopen(tmp, "wb");

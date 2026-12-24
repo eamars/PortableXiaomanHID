@@ -3,7 +3,7 @@ changes expression, in real time, while the board logs its composing every 10 s 
 composed, their mean and longest time, weighted over the windows the workload covers. The unit must run the pack to
 measure, with nobody touching her.
 
-usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\bench_board.py [label]
+usage (repo venv):  venv\\Scripts\\python.exe tools\\face_bake\\bench_board.py [label] [--tab5]
 Appends its numbers to logs/bench_board.jsonl.
 """
 
@@ -24,8 +24,9 @@ SECONDS, EVERY = 40, 0.8
 
 
 def main():
-    label = sys.argv[1] if len(sys.argv) > 1 else ""
-    unit = xh.Unit(xh.default_host())
+    device = "tab5" if "--tab5" in sys.argv else "face"
+    label = next((a for a in sys.argv[1:] if not a.startswith("--")), "")
+    unit = xh.Unit(xh.default_host(device))
     unit.post("/express?name=neutral")
     time.sleep(11)                                       # past one stats window, so the workload's windows are its own
     start = int(unit.request("/log?from=999999999")[1]["X-Log-Next"])
@@ -45,7 +46,7 @@ def main():
     mean = sum(s["frames"] * s["compose_mean_ms"] for s in stats) / max(frames, 1)
     longest = max((s["compose_max_ms"] for s in stats), default=0)
     area = sum(s["frames"] * s["area_pct"] for s in stats) / max(frames, 1)
-    row = {"label": label, "windows": len(stats), "frames": frames, "compose_mean_ms": round(mean, 2),
+    row = {"device": device, "label": label, "windows": len(stats), "frames": frames, "compose_mean_ms": round(mean, 2),
            "compose_max_ms": longest, "area_pct": round(area, 1), "time": time.strftime("%Y-%m-%d %H:%M")}
     print(json.dumps(row))
     with (REPO / "logs" / "bench_board.jsonl").open("a", encoding="utf-8") as f:

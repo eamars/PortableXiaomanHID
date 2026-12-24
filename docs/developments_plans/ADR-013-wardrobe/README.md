@@ -4,6 +4,8 @@
 
 ## What we want
 
+**Changed by the owner on 2026-12-24 (ADR-015):** she alone chooses what she wears. The rows on her settings pages are gone, and the network dresses her only while her own agent is off, for another agent that drives her.
+
 Each girl can wear more than one outfit and more than one look of makeup, and change them while she runs: not often, but when she chooses. She changes them herself, through her agent; the owner can change them on her settings pages, and any other agent over the network, the same way. What she wears is kept across a restart, and she and any agent driving her are told when it changes.
 
 Her look stays hers: every outfit and every look of makeup is made from her own pictures, as her face is (ADR-001).

@@ -1,0 +1,101 @@
+{
+ "living_room": {
+  "words": "the living room at home, with a sofa, a bookshelf and a floor lamp",
+  "inside": true,
+  "light": "night",
+  "drawing": "The living room of a cosy home in the evening: a sofa, a bookshelf, a floor lamp with warm light, a window with light curtains and a blue dusk sky at the right, a plain pale wall at the left."
+ },
+ "bedroom-claude": {
+  "words": "your own bedroom: books everywhere, a telescope at the window, orange daisies",
+  "inside": true,
+  "light": "day",
+  "drawing": "An empty bedroom, warm and a little crowded with things: honey coloured wooden walls, tall shelves overflowing with colourful books, stacks of books on the floor, a brass telescope standing at a wide arched window at the right with a blue sky, a globe, a vase of orange daisies on the window sill, an orange armchair, a bed with an orange quilt, sunlight."
+ },
+ "bedroom-deepseek": {
+  "words": "your own bedroom, like under the sea: a round porthole, shell lamps, a big plush whale",
+  "inside": true,
+  "light": "night",
+  "drawing": "An empty, very neat bedroom like a room under the sea: deep blue walls painted with soft waves, a large round brass porthole window at the right with a dark blue night sky and stars, glowing seashell lamps, a very big blue plush whale on a white lace bed, glass bubbles hanging from the ceiling, a small shelf with a white porcelain tea set."
+ },
+ "bedroom-xiaoman": {
+  "words": "your own bedroom: black and white, very tidy, a line of green light, a wide window over the city",
+  "inside": true,
+  "light": "night",
+  "drawing": "An empty bedroom in a modern city flat at night, very tidy and plain, all in black, white and grey: a low black bed with white sheets, a white wall with a long black shelf high up, a bright neon green line of light all along it, a pair of white sneakers, a black floor lamp, a wide window at the right over a city skyline with many lights."
+ },
+ "kitchen": {
+  "words": "the kitchen at home, with a kettle, fruit and herbs on the window sill",
+  "inside": true,
+  "light": "day",
+  "drawing": "A bright home kitchen in the morning: a wooden counter with a bowl of fruit and a kettle, white cupboards, potted herbs on the window sill at the right, sunlight through thin curtains."
+ },
+ "classroom": {
+  "words": "an empty classroom after lessons",
+  "inside": true,
+  "light": "day",
+  "drawing": "A Japanese high school classroom after lessons: rows of wooden desks and chairs, tall windows at the right with golden late afternoon light across the floor, a clean green blackboard, light curtains moving.",
+  "lights": {
+   "night": "Change the time of day to night: a dark blue night sky and a moon outside the windows, the lights are off, pale blue moonlight falls across the desks.",
+   "sunset": "Change the time of day to late sunset: a deep orange and pink sky with glowing clouds outside the windows, the whole room in strong orange light, long dark shadows of the desks, the corners dim."
+  }
+ },
+ "rooftop": {
+  "words": "the roof of the school, with a wide sky and the town far below",
+  "inside": false,
+  "light": "day",
+  "drawing": "The rooftop of a school on a clear day: a green wire fence, pale concrete floor, a low bench, a wide blue sky with tall white summer clouds, a small town and hills far away."
+ },
+ "library": {
+  "words": "a quiet old library, with a long reading table",
+  "inside": true,
+  "light": "day",
+  "drawing": "A quiet old library: tall wooden bookshelves full of books, a long reading table with a small green lamp, dust in the sunlight from a high window at the right.",
+  "lights": {
+   "night": "Change the time of day to night: a dark blue night sky outside the window, the library is lit only by the small green desk lamp and a few warm wall lamps, the shelves in soft shadow."
+  }
+ },
+ "cafe": {
+  "words": "a small cosy cafe by a window, with rain in the street outside",
+  "inside": true,
+  "light": "day",
+  "drawing": "The inside of a small cosy cafe: a wooden table by a large window at the right with a rainy street outside, hanging warm lamps, a counter with cups and a coffee machine, green plants.",
+  "lights": {
+   "sunset": "Change the time of day to sunset: the rain is ending, the sky outside the window is bright orange and gold between the clouds, the wet street shines gold, warm golden light falls through the window across the table and the wall.",
+   "night": "Change the time of day to night: outside the window it still rains, the street is dark blue with glowing wet reflections of street lights, the hanging lamps give warm light, the corners are dark."
+  }
+ },
+ "park": {
+  "words": "the park, under cherry trees in bloom, by a pond",
+  "inside": false,
+  "light": "day",
+  "drawing": "A city park in spring: a path under cherry trees in full bloom, petals falling, a wooden bench, a calm pond at the right with a small bridge, soft morning light."
+ },
+ "street": {
+  "words": "a small shopping street of old wooden shops with paper lanterns",
+  "inside": false,
+  "light": "sunset",
+  "drawing": "A quiet Japanese shopping street at dusk: small shops with warm lit windows and plain cloth awnings, paper lanterns, power lines against a purple and orange sky, wet paving reflecting the lights."
+ },
+ "beach": {
+  "words": "a quiet beach with a wooden pier",
+  "inside": false,
+  "light": "sunset",
+  "drawing": "A quiet beach at sunset: gentle waves, smooth sand, a wooden pier at the right, a low orange sun over the sea, pink and gold clouds."
+ },
+ "shrine": {
+  "words": "a shrine with a red gate and rows of festival lanterns",
+  "inside": false,
+  "light": "night",
+  "drawing": "A Japanese shrine on a summer festival evening: stone steps, a red torii gate, rows of glowing paper lanterns, dark trees, small fireworks far away in the deep blue sky at the right."
+ },
+ "server_room": {
+  "words": "a server room, rows of racks with small blue lights",
+  "inside": true,
+  "light": "day",
+  "drawing": "Inside a tidy modern server room: rows of tall dark server racks with small blue and teal status lights, neat bundles of cables, a polished floor with soft reflections, cool pale blue light from the ceiling at the left.",
+  "lights": {
+   "sunset": null,
+   "night": "Change it to night: the white ceiling lights are off, and the room glows in strong blue and teal light from the many bright status lights of the servers, with clear blue reflections on the floor; every rack can still be seen well."
+  }
+ }
+}

@@ -11,7 +11,8 @@ each part is off its own place (the glides); dip (0 or 1: her blink's); outfit, 
 ADR-013: None for her own outfit, nothing on her head, no makeup), wear_kind (the kind changing: "outfit", "accessory",
 "makeup" or None), outfit_from, accessory_from and look_from (what she wore before it) and wear_new and wear_old (0 to 255: the new item's and the
 old one's opacity through it, `wear_opa`). Both return an RGB image of the panel, each
-colour as RGB565 expanded by shifts, as the unit's own screen grab gives it.
+colour as RGB565 expanded by shifts, as the unit's own screen grab gives it. On the Tab5's layout she is drawn over a
+location (make_location.py: SHOWN), on the unit's over black.
 """
 
 import json
@@ -21,6 +22,8 @@ import struct
 
 import numpy as np
 from PIL import Image
+
+import make_location
 
 HERE = pathlib.Path(__file__).parent
 CHARACTERS = HERE / "characters"
@@ -43,7 +46,7 @@ def frame(e, **kw):
 
 def wear_opa(elapsed_ms, wear_ms):
     """Through a change of what she wears, elapsed_ms into its wear_ms: the new item's opacity and the old one's (0 to
-    255), in whole numbers as face_view.c computes them. The new fades in over the old in the first half, the old fades
+    255), in whole numbers as her_face.c computes them. The new fades in over the old in the first half, the old fades
     out in the second, so nothing behind them shows through"""
     if elapsed_ms >= wear_ms:
         return 255, 0
@@ -128,13 +131,20 @@ def blend(fg, bg, a):
     return (r | (r >> 16)).astype(np.uint16)
 
 
+def panel(layout):
+    """A layout's size, and what is behind her on it: a location as RGB565, or None for black."""
+    import bake_board
+    L = {k: v for d in bake_board.DEVICES.values() for k, v in d.items()}[layout]
+    return tuple(L["panel"]), make_location.rgb565_part(L["panel"]) if L.get("location") else None
+
+
 class Board:
     def __init__(self, pack_path, layout):
         self.pack = read_pack(pack_path)
         self.layout = layout
         meta = dict(l.split(" ", 1) for l in self.pack[f"{layout}/meta"]["text"].strip().split("\n"))
         self.turn = float(meta["turn"])
-        self.size = (456, 280) if layout in ("face", "talk") else (280, 456)
+        self.size, self.behind = panel(layout)
         dip = pack_animation(self.pack)["blink"]["dip"]
         self.dip_down, self.dip_in = dip.get("down", 0), dip.get("in", 0)
         lines = self.pack.get("wardrobe", {}).get("text", "").splitlines()
@@ -208,7 +218,7 @@ class Board:
 
     def draw(self, f):
         W, H = self.size
-        fb = np.zeros((H, W), np.uint16)
+        fb = np.zeros((H, W), np.uint16) if self.behind is None else self.behind.copy()
         for img, dx, dy, opa, clip, cdx, cdy in self.items(f):
             ox, oy, w, h = img["x"] + dx, img["y"] + dy, img["w"], img["h"]
             x0, y0, x1, y1 = max(ox, 0), max(oy, 0), min(ox + w, W), min(oy + h, H)
@@ -254,7 +264,7 @@ class Design:
         self.spec = json.loads((self.folder / "layers.json").read_text(encoding="utf-8"))
         place = bake_board.placements(name, self.spec)[layout]
         self.k, self.t, self.turn_px = place["k"], place["t"], self.spec["turn_px"]
-        self.size = tuple(place["panel"])
+        self.size, self.behind = panel(layout)
         L = self.spec["layers"]
         pad = int(self.turn_px) + 4
         W, H = self.size                                 # the canvas covers her layers and the whole panel
@@ -307,7 +317,7 @@ class Design:
 
     def draw(self, f):
         L, k = self.spec["layers"], self.k
-        canvas = Image.new("RGBA", (self.x1 - self.x0, self.y1 - self.y0), (0, 0, 0, 255))
+        canvas = Image.new("RGBA", (self.x1 - self.x0, self.y1 - self.y0), (0, 0, 0, 255 if self.behind is None else 0))
 
         def put(key, dx=0., dy=0., opa=1.0, clip=None, worn=None):
             if worn is not None:                 # a wardrobe item: (x, y, RGBA), moved as its kind
@@ -398,8 +408,12 @@ class Design:
         W, H = self.size
         box = ((0 - self.t[0]) / k - self.x0, (0 - self.t[1]) / k - self.y0,
                (W - self.t[0]) / k - self.x0, (H - self.t[1]) / k - self.y0)
-        panel = canvas.convert("RGB").resize((W, H), Image.LANCZOS, box=box)
-        return Image.fromarray(expand(to565(np.asarray(panel))))
+        if self.behind is None:
+            drawn = canvas.convert("RGB").resize((W, H), Image.LANCZOS, box=box)
+            return Image.fromarray(expand(to565(np.asarray(drawn))))
+        drawn = Image.fromarray(expand(self.behind)).convert("RGBA")
+        drawn.alpha_composite(canvas.resize((W, H), Image.LANCZOS, box=box))    # by its alpha: PIL premultiplies
+        return Image.fromarray(expand(to565(np.asarray(drawn.convert("RGB")))))
 
 
 def difference(a, b):
