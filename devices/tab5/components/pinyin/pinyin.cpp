@@ -16,6 +16,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool ready, picked_last, learned_more;
 static char letters[LETTERS_MAX + 1];
 static size_t n;
+static size_t offers;                // how many candidates the engine has. Asked past them, it gives the first again, or an old one
 
 struct Locked {
     Locked() { pthread_mutex_lock(&lock); }
@@ -51,14 +52,14 @@ static size_t read_letters() {
 
 static void search() {
     if (n > 0) {
-        im_search(letters, n);
+        offers = im_search(letters, n);
     }
     // The engine keeps only what it could read: undoing a pick, it takes any other letter for a fault of its own, and stops
     const size_t read = n > 0 ? read_letters() : 0;
     if (read == 0) {
         im_reset_search();
     } else if (read < n) {
-        im_search(letters, read);
+        offers = im_search(letters, read);
     }
 }
 
@@ -127,7 +128,7 @@ void pinyin_back(void) {
         return;
     }
     if (picked_last && im_get_fixed_len() > 0) {
-        im_cancel_last_choice();
+        offers = im_cancel_last_choice();
         picked_last = im_get_fixed_len() > 0;
         return;
     }
@@ -136,7 +137,7 @@ void pinyin_back(void) {
     if (n == 0) {
         im_reset_search();
     } else if (read > n) {
-        im_delsearch(n, false, false);          // the picks before it stay
+        offers = im_delsearch(n, false, false); // the picks before it stay
     }
     picked_last = false;
 }
@@ -201,7 +202,7 @@ void pinyin_letters(char *out, size_t size) {
 bool pinyin_candidate(int i, char *out, size_t size) {
     Locked l;
     char16 words[LETTERS_MAX + 1];
-    if (n == 0 || read_letters() == 0 || i < 0 || im_get_candidate((size_t) i, words, LETTERS_MAX + 1) == NULL || words[0] == 0) {
+    if (n == 0 || read_letters() == 0 || i < 0 || (size_t) i >= offers || im_get_candidate((size_t) i, words, LETTERS_MAX + 1) == NULL || words[0] == 0) {
         return false;
     }
     // The first is the whole of it, with what was picked already: only what is left to pick is offered
@@ -218,7 +219,7 @@ bool pinyin_pick(int i, char *out, size_t size) {
     if (n == 0 || read == 0) {
         return false;
     }
-    im_choose((size_t) i);
+    offers = im_choose((size_t) i);
     picked_last = learned_more = true;
     const uint16 *start;
     if (im_get_fixed_len() < im_get_spl_start_pos(start)) {
