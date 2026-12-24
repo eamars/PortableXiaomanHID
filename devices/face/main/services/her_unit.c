@@ -46,13 +46,20 @@ static size_t room(void) {
 
 // Her words go to the bubble and light the screen, unless what she answers came from the chat page: whoever typed it
 // reads her there (ADR-012). From the chat page with the screen dark, the bubble is left as it is
-static void say(const char *words, bool from_chat) {
-    if (!from_chat) {
-        standby_show("she spoke");
-    } else if (standby_state() == STANDBY_DARK) {
-        return;
+static void say(const char *words, bool whole, bool from_chat) {
+    static bool showing;            // some of this turn's are in the bubble, and more may come
+    if (!showing) {
+        if (*words == '\0') {
+            return;
+        }
+        if (!from_chat) {
+            standby_show("she spoke");
+        } else if (standby_state() == STANDBY_DARK) {
+            return;
+        }
     }
-    face_view_say(words);
+    showing = !whole;
+    face_view_say(words, whole);
 }
 
 

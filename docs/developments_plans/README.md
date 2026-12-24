@@ -23,6 +23,7 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-013](ADR-013-wardrobe/README.md) | Her clothes and her makeup, changed by her | Built | |
 | [ADR-014](ADR-014-screen-fade/README.md) | Her screen fades in and out, and never shows white | Built | |
 | [ADR-015](ADR-015-tab5/README.md) | Her on the Tab5, a visual novel you type to | Built | |
+| [ADR-016](ADR-016-her-words-printed/README.md) | Her words printed as they come, at one pace on every device | Built | |
 
 ## Parked
 
@@ -34,7 +35,6 @@ Ideas set aside, each with what brings it back. Pick one up as an ADR.
 | Burn-in: shift her picture by a pixel or two (sleeping when nobody is around and dimming are ADR-012) | ADR-001 | Before the unit runs for hours at a time (step 3, on the turret) |
 | A gentle idle sway or breathing, through the layout move (about 27 frames a second) | ADR-001 | After the harness runs on the unit, if she looks too still |
 | Her bangs stored as runs: `front_hair` is stored whole, so whatever is composed inside its box (a blink, a mouth) reads its empty middle a pixel at a time. It needs the bake, `render.py` and the board together: a row of runs shifted by the bend | The review of 2026-12-14 | Composing has to get faster again, or the pack's format changes for another reason |
-| Her words in the bubble as each step of her turn ends, not when the whole turn does: a turn that speaks and then calls a tool shows them one request sooner (1 to 2 s on the local engine). Open: what a later `stay_silent` does to words already shown, and how the bubble takes more words | The review of 2026-12-14 | Her words still feel late after the shorter wait for events (0.7 s) |
 | On a cloud engine: the TLS session kept between requests (each one pays a whole handshake, 1.4 s of her CPU: ADR-011), a larger TCP send buffer than 11.5 KB (it caps how fast a long conversation is sent), and her quiet time against the cache's 5 minutes (a summing up after 10 quiet minutes reads the whole conversation uncached). None can be measured on the local engine | The review of 2026-12-14 | She runs on a cloud engine day to day |
 | Her glides (gaze, irises, brows) ease by a share a tick, not by the time passed: when a tick is late they are slower on the unit than `animate.py` draws them | The review of 2026-12-14 | Her glides look slower on the unit than in a recording |
 | A whole strip as one transfer to the panel (`LCD_QSPI_MAX_TRANSFER_SIZE` 16384, not 4091): the write measured 156 ns a pixel against 164. Not kept: what the panel itself shows was not looked at | The review of 2026-12-14 | Someone can watch the panel while it is tried; the same on the Open Weapon Mount Computer |

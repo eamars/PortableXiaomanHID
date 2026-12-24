@@ -17,6 +17,10 @@ typedef enum { RTT_THINK, RTT_FACE, RTT_WORDS, RTT_SHOWS } rtt_show_t;
 void rtt_begin(const char *cause, const char *what, int64_t at_us, bool dark);
 // Her engine's first token (thinking or words), the first time only
 void rtt_token(void);
+// Words of hers came from her engine
+void rtt_word(void);
+// On the screen's task: all of her words that came are printed. Called again when more came: the last time counts
+void rtt_said(void);
 // She asks the screen for one of her shows, the first time in this turn only; `name` for her face
 void rtt_ask(rtt_show_t show, const char *name);
 // On the screen's task: a show asked for is applied now (the face set, the bubble filled)

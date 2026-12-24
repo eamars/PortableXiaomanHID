@@ -20,6 +20,7 @@ typedef struct {
     bool dark;                         // the screen was dark when it happened
     bool answered;
     int64_t at, begin, token, end;     // µs
+    int64_t came, written, said;       // her words: the first and the last from her engine, the last printed
     mark_t show[RTT_SHOWS];
 } rec_t;
 
@@ -47,6 +48,25 @@ void rtt_token(void) {
     taskENTER_CRITICAL(&lock);
     if (open && cur()->token == 0) {
         cur()->token = now;
+    }
+    taskEXIT_CRITICAL(&lock);
+}
+
+void rtt_word(void) {
+    const int64_t now = esp_timer_get_time();
+    taskENTER_CRITICAL(&lock);
+    if (open) {
+        cur()->came = cur()->came ? cur()->came : now;
+        cur()->written = now;
+    }
+    taskEXIT_CRITICAL(&lock);
+}
+
+void rtt_said(void) {
+    const int64_t now = esp_timer_get_time();
+    taskENTER_CRITICAL(&lock);
+    if (added > 0 && cur()->came) {
+        cur()->said = now;
     }
     taskEXIT_CRITICAL(&lock);
 }
@@ -133,9 +153,10 @@ size_t rtt_read(uint32_t from, char *out, size_t size, uint32_t *next) {
         }
         const int n = snprintf(out + at, size - at,
                                "{\"n\":%lu,\"cause\":\"%s\",\"what\":\"%s\",\"dark\":%s,\"begin\":%ld,\"token\":%ld,"
-                               "%s,%s,%s,\"face_name\":\"%s\",\"end\":%ld,\"answered\":%s}\n",
+                               "%s,%s,%s,\"came\":%ld,\"written\":%ld,\"said\":%ld,\"face_name\":\"%s\",\"end\":%ld,\"answered\":%s}\n",
                                (unsigned long) i, r.cause, what, r.dark ? "true" : "false", ms(r.begin, r.at),
-                               ms(r.token, r.at), shows[0], shows[1], shows[2], r.face, ms(r.end, r.at),
+                               ms(r.token, r.at), shows[0], shows[1], shows[2], ms(r.came, r.at), ms(r.written, r.at),
+                               ms(r.said, r.at), r.face, ms(r.end, r.at),
                                r.answered ? "true" : "false");
         if (n < 0 || (size_t) n >= size - at) {
             break;

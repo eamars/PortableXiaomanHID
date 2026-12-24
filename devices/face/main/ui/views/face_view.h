@@ -28,8 +28,9 @@ void face_view_brightness(uint8_t pct);
 int face_view_rotation(void);
 
 
-// Say a text (UTF-8) in the speech bubble, typed out while her mouth talks
-void face_view_say(const char *text);
+// Say a text (UTF-8) in the speech bubble, typed out while her mouth talks. `whole`: it is all of it; if not, the next call
+// brings it again with more (or fewer) words, and the bubble waits for them. Whole and empty: the bubble closes. For any task
+void face_view_say(const char *text, bool whole);
 
 // Cycle through the expressions and lines by herself, to measure the screen
 void face_view_demo(bool on);

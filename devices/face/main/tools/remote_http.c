@@ -138,7 +138,7 @@ static esp_err_t say_post(httpd_req_t *req) {
     if (text == NULL) {
         return ESP_OK;
     }
-    face_view_say(text);
+    face_view_say(text, true);
     free(text);
     return web_reply(req, "200 OK", "text/plain", "ok\n");
 }

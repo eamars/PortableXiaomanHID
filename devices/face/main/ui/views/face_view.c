@@ -21,6 +21,7 @@
 #include "lvgl_display.h"
 #include "nvs.h"
 #include "over_her.h"
+#include "pace.h"
 #include "screen.h"
 
 #define TAG "FaceView"
@@ -59,9 +60,8 @@ static const orientation_t PORTRAIT = {&LAYOUT_PORTRAIT, &LAYOUT_PORTRAIT, 280, 
 
 LV_FONT_DECLARE(font_bubble_20)   // Noto Sans SC, ASCII and GB2312 (tools/fonts/make_bubble_font.py)
 
-// Typing: characters a second (Chinese is read slower), and how long the bubble stays after the last one
-#define TYPE_CPS 17
-#define TYPE_CPS_CJK 7
+#define PRINT_EVERY_MS 30
+// How long the bubble stays after her last word
 #define LINGER_MS 1500
 #define LINGER_PER_CHAR_MS 40
 #define LINGER_MAX_MS 6000
@@ -91,10 +91,12 @@ static struct {
     lv_anim_t move_anim;
     const layout_t *move_from, *move_to;
 
-    char *text;
+    char *text;                     // her words so far; NULL: she says nothing
     size_t text_len, typed;
-    bool typing;
-    uint32_t next_char_ms, bubble_until;
+    bool whole;                     // no more of them will come
+    bool typing;                    // some wait to be printed
+    float due;                      // pace.h
+    uint32_t printed_ms, bubble_until;
     bool bubble_shown;
 
     bool demo;
@@ -103,10 +105,18 @@ static struct {
 } fv;
 
 
+// Her words on their way from her task to the screen's: the newest only, so none pile up
+static SemaphoreHandle_t next_lock;
+static struct {
+    char *text;
+    bool any, fresh, whole;         // fresh: not the ones before with more to them
+} next;
+
 static SemaphoreHandle_t turn_lock;    // one turn of the screen at a time: each changes which layouts are in PSRAM
 
 void face_view_start(void) {
     turn_lock = xSemaphoreCreateMutex();
+    next_lock = xSemaphoreCreateMutex();
     her_face_dress();
 }
 
@@ -160,9 +170,9 @@ static void start_typing(void) {
     lv_obj_set_hidden(fv.bubble, false);
     bubble_covers(true);
     fv.bubble_shown = true;
-    fv.typing = true;
-    her_face_talking(true);
-    fv.next_char_ms = lv_tick_get();
+    fv.typed = 0;
+    fv.due = 0;
+    fv.typing = false;              // from the next tick on
 }
 
 
@@ -223,68 +233,130 @@ static void start_move(const layout_t *to) {
 
 // ---- Speech ---------------------------------------------------------------------------------------------------
 
-static size_t utf8_next(const char *s, size_t at, size_t len) {
-    if (at >= len) {
-        return len;
-    }
-    at++;
-    while (at < len && ((unsigned char) s[at] & 0xC0) == 0x80) {
-        at++;
-    }
-    return at;
+// Her words up to the last one printed. A text longer than the bubble scrolls by whole lines: its newest line stays at the bottom
+static void show_typed(void) {
+    const char c = fv.text[fv.typed];
+    fv.text[fv.typed] = '\0';
+    lv_label_set_text(fv.label, fv.text);
+    fv.text[fv.typed] = c;
+    lv_obj_update_layout(fv.label);
+    const int32_t room = lv_obj_get_height(fv.text_box), h = lv_obj_get_height(fv.label);
+    lv_obj_set_y(fv.label, h > room ? room - h : 0);
 }
 
 
-static void say(const char *text) {
+static void rest_mouth(void) {
+    if (fv.typing) {
+        fv.typing = false;
+        her_face_talking(false);
+    }
+}
+
+
+static void close_bubble(uint32_t now) {
+    rest_mouth();
+    if (fv.bubble_shown) {
+        fv.bubble_shown = false;
+        her_face_spoke(now);
+        lv_obj_set_hidden(fv.bubble, true);
+        bubble_covers(false);
+    }
     free(fv.text);
-    fv.text = strdup(text);
-    fv.text_len = fv.text ? strlen(fv.text) : 0;
-    fv.typed = 0;
-    if (fv.text == NULL || fv.text_len == 0) {
+    fv.text = NULL;
+}
+
+
+// `text` is kept. Not fresh: what of it is printed already stays
+static void say(char *text, bool fresh, bool whole) {
+    if (text == NULL) {             // no memory for the last of them: what came before stands
+        fv.whole = true;
         return;
     }
-    if (fv.layout == fv.orient->talk && !fv.moving) {
-        start_typing();
-    } else {
-        start_move(fv.orient->talk);
+    if (*text == '\0') {
+        free(text);
+        close_bubble(lv_tick_get());
+        return;
+    }
+    const bool begins = fresh || fv.text == NULL;
+    size_t same = 0;
+    while (!begins && same < fv.typed && text[same] == fv.text[same]) {
+        same++;
+    }
+    while (same > 0 && ((unsigned char) text[same] & 0xC0) == 0x80) {
+        same--;
+    }
+    const bool fewer = !begins && same < fv.typed;
+    free(fv.text);
+    fv.text = text;
+    fv.text_len = strlen(text);
+    fv.whole = whole;
+    if (begins) {
+        rest_mouth();
+        fv.typed = 0;
+        if (fv.layout == fv.orient->talk && !fv.moving) {
+            start_typing();
+        } else {
+            start_move(fv.orient->talk);
+        }
+        return;
+    }
+    fv.typed = same;
+    if (fewer && fv.bubble_shown) {
+        show_typed();
+    }
+}
+
+
+static void take_words(void) {
+    xSemaphoreTake(next_lock, portMAX_DELAY);
+    char *text = next.text;
+    const bool any = next.any, fresh = next.fresh, whole = next.whole;
+    next.text = NULL;
+    next.any = next.fresh = false;
+    xSemaphoreGive(next_lock);
+    if (any) {
+        say(text, fresh, whole);
     }
 }
 
 
 static void speech_tick(uint32_t now) {
-    if (planes_cover_all()) {
-        return;                             // what she says waits for the page over her to go
+    take_words();
+    if (planes_cover_all() || fv.moving) {
+        fv.printed_ms = now;
+        return;                             // what she says waits for the page over her to go, and for her to be in place
     }
-    if (fv.typing) {
-        if ((int32_t) (now - fv.next_char_ms) >= 0) {
-            const size_t start = fv.typed;
-            fv.typed = utf8_next(fv.text, fv.typed, fv.text_len);
-            char c = fv.text[fv.typed];
-            fv.text[fv.typed] = '\0';
-            lv_label_set_text(fv.label, fv.text);
-            fv.text[fv.typed] = c;
-            // A text longer than the bubble scrolls by whole lines: its newest line stays at the bottom
-            lv_obj_update_layout(fv.label);
-            const int32_t room = lv_obj_get_height(fv.text_box), h = lv_obj_get_height(fv.label);
-            lv_obj_set_y(fv.label, h > room ? room - h : 0);
-            const bool cjk = (unsigned char) fv.text[start] >= 0xE3;   // its first byte: U+3000 and up
-            fv.next_char_ms = now + 1000 / (cjk ? TYPE_CPS_CJK : TYPE_CPS);
+    if (!fv.bubble_shown) {
+        fv.printed_ms = now;
+        if (fv.text == NULL && fv.layout != fv.orient->face) {
+            start_move(fv.orient->face);    // she has said it, or took it back on the way
+        }
+        return;
+    }
+    if (fv.typed < fv.text_len) {
+        if (!fv.typing) {
+            fv.typing = true;
+            fv.printed_ms = now;
+            her_face_talking(true);
+        }
+        if (now - fv.printed_ms >= PRINT_EVERY_MS) {
+            const size_t before = fv.typed;
+            fv.typed = pace_words(fv.text, fv.text_len, fv.typed, &fv.due, now - fv.printed_ms);
+            fv.printed_ms = now;
+            if (fv.typed != before) {
+                show_typed();
+                rtt_applied(RTT_WORDS);
+            }
         }
         her_face_talk(now);
         if (fv.typed >= fv.text_len) {
-            fv.typing = false;
-            her_face_talking(false);
-            uint32_t linger = LINGER_MS + LINGER_PER_CHAR_MS * (uint32_t) fv.text_len;
+            rest_mouth();
+            rtt_said();
+            const uint32_t linger = LINGER_MS + LINGER_PER_CHAR_MS * (uint32_t) fv.text_len;
             fv.bubble_until = now + (linger < LINGER_MAX_MS ? linger : LINGER_MAX_MS);
         }
-    } else if (fv.bubble_shown && (int32_t) (now - fv.bubble_until) >= 0) {
-        fv.bubble_shown = false;
-        her_face_spoke(now);
-        lv_obj_set_hidden(fv.bubble, true);
-        bubble_covers(false);
-        free(fv.text);
-        fv.text = NULL;
-        start_move(fv.orient->face);
+    } else if (fv.whole && (int32_t) (now - fv.bubble_until) >= 0) {
+        close_bubble(now);
     }
 }
 
@@ -325,12 +397,15 @@ static const char *layout_now(int *w, int *h) {
 
 
 static void demo_tick(uint32_t now) {
-    if (!fv.demo || (int32_t) (now - fv.next_demo) < 0 || fv.typing || fv.bubble_shown || fv.moving) {
+    if (!fv.demo || (int32_t) (now - fv.next_demo) < 0 || fv.text != NULL || fv.moving) {
         return;
     }
     fv.demo_at++;
     if (fv.demo_at % 4 == 0) {
-        say(DEMO_LINES[(fv.demo_at / 4) % (sizeof(DEMO_LINES) / sizeof(DEMO_LINES[0]))]);
+        char *line = strdup(DEMO_LINES[(fv.demo_at / 4) % (sizeof(DEMO_LINES) / sizeof(DEMO_LINES[0]))]);
+        if (line != NULL) {
+            say(line, true, true);
+        }
     } else {
         her_face_show_nth(fv.demo_at, now);
     }
@@ -516,7 +591,7 @@ void face_view_create(lv_obj_t *screen) {
 
 
 bool face_view_showing(void) {
-    return fv.typing || fv.bubble_shown || fv.demo;
+    return fv.text != NULL || fv.demo;
 }
 
 static void do_bright(void *arg) {
@@ -539,20 +614,20 @@ int face_view_rotation(void) {
 }
 
 
-static void do_say(void *arg) {
-    char *text = *(char **) arg;
-    if (fv.ready) {
-        say(text);
-        rtt_applied(RTT_WORDS);
-    }
-    free(text);
-}
-
-void face_view_say(const char *text) {
+void face_view_say(const char *text, bool whole) {
+    static bool more_to_come;
     char *copy = strdup(text);
-    if (copy != NULL && !screen_run(do_say, &copy, sizeof copy)) {
-        free(copy);
+    if (copy == NULL && !whole) {
+        return;                     // the next call brings them again
     }
+    xSemaphoreTake(next_lock, portMAX_DELAY);
+    free(next.text);
+    next.text = copy;
+    next.any = true;
+    next.fresh |= !more_to_come;
+    next.whole = whole;
+    more_to_come = !whole;
+    xSemaphoreGive(next_lock);
 }
 
 

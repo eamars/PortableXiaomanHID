@@ -22,6 +22,8 @@
 #include "power.h"
 #include "questions.h"
 #include "screen.h"
+#include "pace.h"
+#include "rtt.h"
 #include "seen_view.h"
 #include "settings_view.h"
 #include "standby.h"
@@ -60,10 +62,6 @@
 #define TOP_EVERY_MS 1000
 #define DOTS_EVERY_MS 300
 
-// Her words appear at this many letters a second, faster the more of them wait; a letter of Chinese counts as LETTERS_CJK
-#define LETTERS_S 32
-#define LETTERS_CJK 3
-#define CATCH_UP_LETTERS 150        // this many waiting: twice as fast
 #define LINGER_MS 1500              // an emotion stays while they are read
 #define LINGER_LETTER_MS 25
 #define LINGER_MAX_MS 6000
@@ -142,18 +140,6 @@ static void cover_box(void) {
 
 static void cover_line(void) {
     look_cover(PLANE_LINE, PLANE_LINE_SIDES, LINE_X, LINE_Y, LINE_W, LINE_H, LINE_RADIUS);
-}
-
-static size_t next_letter(const char *s, size_t at) {
-    at++;
-    while (((unsigned char) s[at] & 0xC0) == 0x80) {
-        at++;
-    }
-    return at;
-}
-
-static int letters(const char *s) {
-    return (unsigned char) *s >= 0xE3 ? LETTERS_CJK : 1;        // its first byte: U+3000 and up
 }
 
 
@@ -321,6 +307,7 @@ static void show_entry(uint32_t which, const said_entry_t *e) {
         if (saying) {
             box.saying = true;
             her_face_talking(true);
+            rtt_applied(RTT_WORDS);
         }
     } else if (e->kind == SAID_YOU) {
         strcpy(name, "You");
@@ -336,6 +323,7 @@ static void stop_saying(uint32_t now) {
     if (box.saying) {
         box.saying = false;
         her_face_talking(false);
+        rtt_said();
         const uint32_t linger = LINGER_MS + LINGER_LETTER_MS * (uint32_t) box.said / 2;
         box.until = now + (linger < LINGER_MAX_MS ? linger : LINGER_MAX_MS);
         box.lingering = true;
@@ -378,16 +366,8 @@ static void box_tick(uint32_t now) {
         box.said = e->n;
     }
     if (box.said < e->n) {
-        float waiting = 0;
-        for (size_t i = box.said; i < e->n; i = next_letter(e->text, i)) {
-            waiting += letters(e->text + i);
-        }
-        box.due += (float) (now - box.last_ms) / 1000 * LETTERS_S * (1 + waiting / CATCH_UP_LETTERS);
         const size_t before = box.said;
-        while (box.said < e->n && box.due >= letters(e->text + box.said)) {
-            box.due -= letters(e->text + box.said);
-            box.said = next_letter(e->text, box.said);
-        }
+        box.said = pace_words(e->text, e->n, box.said, &box.due, now - box.last_ms);
         if (box.said != before) {
             if (!box.saying) {                          // more of them, after a wait
                 box.saying = true;

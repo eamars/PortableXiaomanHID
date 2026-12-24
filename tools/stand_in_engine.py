@@ -14,7 +14,9 @@ summary under her four headings when she is asked to sum up. Fill the queue:
     GET  /seen   the last requests, summed up: their size, roles, thinking blocks, system messages, output_config
 Names: ok, refusal (declined before any output), refusal_mid (part way through), bad_summary (no headings),
 cut (stopped at max_tokens), tool (a tool call where none is wanted), drop (the connection closed part way),
-slow (answers after 30 s), {"say": "text"} (that text, whatever it is: how a screen shows awkward words),
+slow (answers after 30 s), {"say": "text"} (that text, whatever it is: how a screen shows awkward words; with "ms": 80,
+two letters at a time, so many ms apart; with "then": "stay_silent" or "device", that tool is called after it, with
+"refusal", it is declined after it),
 e400, e400_signature, e400_system, e400_long, e401, e402, e403, e404, e413, e429, e500, e529.
 """
 import argparse
@@ -134,9 +136,9 @@ class Engine(BaseHTTPRequestHandler):
                 how = "ok"
             SEEN.append(dict(look(body), answered=how, at=time.strftime("%H:%M:%S"),
                              key="x-api-key" in self.headers))   # whether a key came, never the key
-        say = None
+        say, pace, then = None, 0, None
         if isinstance(how, dict):
-            how, say = "say", how["say"]
+            pace, then, how, say = how.get("ms", 0), how.get("then"), "say", how["say"]
         if how in ERRORS:
             status, kind, message = ERRORS[how]
             message = message.replace("{at}", str(SYSTEM_AT[0]))
@@ -167,23 +169,25 @@ class Engine(BaseHTTPRequestHandler):
             text = {"bad_summary": "Here is a summary without its headings.", "refusal_mid": "Let me think about",
                     "say": say}.get(how, SUMMARY if summing_up else "Hi from the stand-in engine.")
             self.event("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}})
-            for i in range(0, len(text), 12):
-                self.event("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": text[i:i + 12]}})
+            size = 2 if pace else 12
+            for i in range(0, len(text), size):
+                time.sleep(pace / 1000)
+                self.event("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": text[i:i + size]}})
                 if how == "drop" and i > 12:
                     self.wfile.write(b"0\r\n\r\n")   # ends the body with no message_stop: the reply broke off
                     self.close_connection = True
                     return
             self.event("content_block_stop", {"index": 0})
-            if how == "tool":
+            if how == "tool" or then in ("device", "stay_silent"):
                 self.event("content_block_start", {"index": 1, "content_block": {"type": "tool_use", "id": "toolu_1",
-                                                                                 "name": "device", "input": {}}})
+                                                                                 "name": then or "device", "input": {}}})
                 self.event("content_block_delta", {"index": 1, "delta": {"type": "input_json_delta",
-                                                                         "partial_json": "{\"op\":\"time\"}"}})
+                                                                         "partial_json": "{}" if then else "{\"op\":\"time\"}"}})
                 self.event("content_block_stop", {"index": 1})
                 stop = "tool_use"
             elif how == "cut":
                 stop = "max_tokens"
-            elif how == "refusal_mid":
+            elif how == "refusal_mid" or then == "refusal":
                 stop, details = "refusal", {"type": "refusal", "category": "general_harms", "explanation": None}
         delta = {"stop_reason": stop}
         if details:
