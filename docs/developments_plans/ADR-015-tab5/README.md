@@ -26,7 +26,7 @@ It is an application the planning station's loader starts from the SD card, besi
 - (The same day) Going from one place to another is shown as a galgame does, the picture going dark and coming back.
 - (The same day) What she wears and where she is are hers alone to choose, through her agent. The user has no setting for them.
 - (The same day) Xiaoman's character and her sight are part of bringing up the Tab5.
-- (The same day) While the camera is in use, a mark in the top right corner of the screen says so, as on an iPhone.
+- (The same day) While the camera is in use, a green light on the screen says so, as on an iPhone: a short bar beside the lens, at the exact middle of the right edge.
 - (The same day) What she may use needs a permission. Each has its setting: allow once, always allow, off; and she can ask for one she does not have when she needs it.
 - The keyboard's two lights show her model's status and other information, by a colour code, as the planning station uses them.
 
@@ -185,7 +185,7 @@ One at a time; each ends on the real device.
 6. **Chinese,** and its light. (Works on the hardware keyboard; the owner tries it.)
 7. **The rest of the screens:** choices (done), settings and Applications (done), standby (done).
 8. **Xiaoman is herself.** (Works; the owner reads and corrects her.) Her character, from who she is in the Asuna project.
-9. **The camera starts,** with the green dot while it is on. (Works; its colours are to be seen in a lit room.)
+9. **The camera starts,** with the green light while it is on. (Works; its colours are to be seen in a lit room.)
 10. **Permissions, and she looks.** (Proposed, not started; "Her sight" below.)
 
 ## Her sight, with her permission (proposed)
@@ -196,7 +196,7 @@ One at a time; each ends on the real device.
   - **Allow once:** the next picture, then it is Off again.
   - **Always allow:** she looks without asking.
 - **After a No** she is told so, and cannot ask again before the user next writes to her: a No is not to be worn down.
-- **It is the camera's, not hers:** whoever asks, her own agent, another one or the computer over the network, needs the same permission. Until this is built, `GET /camera` gives a picture to anyone on the network; the green dot shows it.
+- **It is the camera's, not hers:** whoever asks, her own agent, another one or the computer over the network, needs the same permission. Until this is built, `GET /camera` gives a picture to anyone on the network; the green light shows it.
 - **It replaces** the earlier direction that pictures need no permission in this project (ADR-002).
 - **The picture is sent small** (640 × 360, about 20 KB) and is not kept on the card: her conversation keeps her own words about it.
 

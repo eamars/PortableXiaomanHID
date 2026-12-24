@@ -3,7 +3,7 @@
 // without a card, a keyboard or a radio it starts all the same, and says what it lacks.
 
 #include "camera.h"
-#include "camera_dot.h"
+#include "camera_light.h"
 #include "card.h"
 #include "chinese.h"
 #include "crash_report.h"
@@ -119,7 +119,7 @@ void app_main(void) {
         screen_watch();
         location_start();
         panel_light(panel_brightness());
-        camera_start(camera_dot);
+        camera_start(camera_light);
     } else {
         ESP_LOGE(TAG, "No screen: the panel or its touch did not start");
     }

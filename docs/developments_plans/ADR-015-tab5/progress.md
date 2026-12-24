@@ -209,7 +209,7 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 - **Six messages on the computer,** in Chinese and English: a shopping list sorted by shop, her age worked out from the date, a tired evening answered without a speech.
 - **On the Tab5:** asked to see her room, she went there. She was told 21:17 and said eleven o'clock: the model's slip, not the clock's.
 
-## The camera, and its green dot (2026-12-24)
+## The camera, and its green light (2026-12-24)
 
 **Verdict: the camera works with ESP-IDF 6.1.1 on this Tab5, a chip below revision 3.0.** What M5Stack warned of did not happen, with the driver's version 2.6.0.
 
@@ -218,5 +218,5 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 - **Its tuning did not fit this chip,** which has one matrix for colour correction and white balance together and refuses it whole when a value is over 4. The driver's tuning goes over it in a lamp's light and in daylight: the log said 6.03, and there was no white balance at all. `tools/camera/make_tuning.py` makes ours, each light's colour correction held back until it fits.
 - **Left: a violet cast,** strongest in the dark parts, seen in a dim room with a lamp and a screen in the picture. Perhaps the sensor's black level, which this chip cannot take away. To be judged in a lit room.
 - **The local model sees it:** a corner of a wall or ceiling, the edge of an object on the left, a bright light at the bottom right, a purple hue. 6.5 s at full size, 2.1 s at 640 x 360, with as much understood.
-- **The green dot** is in the screen's very corner, over every page: seen over her, the history and the settings. It stays 2.5 s at least, as a picture is too short to notice. A dark screen lights up first, and if the dot cannot be shown, no picture is taken.
-- **The remote control's `/screen`** left out what lies over all pages, the dot too; it shows it now.
+- **The green light** is a short bar in the middle of the screen's right edge, over every page: seen over her, the history and the settings. The lens is beside it, by the measures of the planning station's case (40 mm up, as the screen's middle is). It was a dot in the top right corner first. It stays 2.5 s at least, as a picture is too short to notice. A dark screen lights up first, and if it cannot be shown, no picture is taken.
+- **The remote control's `/screen`** left out what lies over all pages, the light too; it shows it now.
