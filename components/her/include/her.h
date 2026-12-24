@@ -29,9 +29,9 @@ typedef struct {
     // One picture from its camera, or her words `asking` for it put on the screen (hx.h, hx_ui_t's see)
     bool (*see)(const char *asking, void (*picture)(void *ctx, const uint8_t *jpeg, size_t size), void *ctx, char *out,
                 size_t out_size);
-    // Her words, whole, at the end of a turn; from_chat: what she answers was typed in the chat page. NULL: the screen
-    // shows them from the chat, as they come
-    void (*say)(const char *words, bool from_chat);
+    // Her words of this turn so far, each time more of them come (or fewer: her engine did not keep some). `whole`: no more will;
+    // whole and empty: she says nothing after all. from_chat: what she answers was typed in the chat page
+    void (*say)(const char *words, bool whole, bool from_chat);
     void (*working)(bool on);       // she is opening, or in a turn (true from the start until she is open)
     bool (*dark)(void);             // the screen shows nothing now
     bool earlier;                   // the chat starts with the end of her conversation from before the restart

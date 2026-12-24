@@ -131,6 +131,15 @@ static bool take(const char *s, size_t n, bool whole) {
                 }
             }
         }
+        if (starts(s, n, "[she let it pass")) {         // what she wrote before she did is not said
+            for (uint32_t i = end; i > first; i--) {
+                said_entry_t *of = &kept[(i - 1) % KEPT];
+                if (of->kind == SAID_YOU || of->kind == SAID_HAPPENED) {
+                    break;
+                }
+                of->withdrawn |= of->kind == SAID_HER;
+            }
+        }
         add(SAID_TOOL, s + 1, n - 1 - (s[n - 1] == ']'));
         capital(last());
     } else if (e != NULL && (e->kind == SAID_HER || e->kind == SAID_YOU)) {

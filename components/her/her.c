@@ -247,8 +247,28 @@ static void show_mood(void) {
 }
 
 
+static bool face_this_turn;   // she showed an expression this turn: it stays through her words, then fades
+
+// "Thinking" ends: the face she chose this turn, or her mood's
+static void own_face(void) {
+    show_mood();
+    if (face_this_turn) {
+        her_face_express(ag.face);
+    } else {
+        her_face_settle();
+    }
+}
+
+static void say_words(const char *text, bool whole);
+
+
 static void ui_text(const char *s, size_t n) {
+    if (words_n == 0) {
+        own_face();             // with her first word
+    }
     rtt_token();
+    rtt_word();
+    rtt_ask(RTT_WORDS, NULL);
     if (mode != 2) {
         chat_puts(mode ? "\n" : "");
         chat_puts(ag.set.name);
@@ -268,6 +288,7 @@ static void ui_text(const char *s, size_t n) {
     memcpy(words + words_n, s, n);
     words_n += n;
     words[words_n] = '\0';
+    say_words(words, false);
 }
 
 // Her last n bytes of words were not kept (her engine declined part way): off the bubble, and the chat says so
@@ -275,6 +296,7 @@ static void ui_retract(size_t n) {
     words_n = n < words_n ? words_n - n : 0;
     if (words) {
         words[words_n] = '\0';
+        say_words(words, false);
     }
     if (mode) {
         chat_puts("\n");
@@ -289,7 +311,7 @@ static bool thinking_line;   // the next character of her thinking starts a line
 static void ui_thinking(const char *s, size_t n) {
     rtt_token();
     if (mode != 1) {
-        if (mode == 0) {
+        if (mode == 0 && words_n == 0) {     // not over words she has said this turn
             rtt_ask(RTT_THINK, NULL);
             her_face_express("thinking");
         }
@@ -310,9 +332,6 @@ static void ui_thinking(const char *s, size_t n) {
         n -= k;
     }
 }
-
-static bool face_this_turn;   // she showed an expression this turn: it stays through her words, then fades
-
 
 static void ui_face(const char *expression, const char *look) {
     rtt_ask(RTT_FACE, expression);
@@ -1002,9 +1021,9 @@ static void open_her(void) {
 // Her words go to the screen as well as the chat page
 static bool turn_from_chat;
 
-static void say_words(const char *text) {
+static void say_words(const char *text, bool whole) {
     if (dev->say != NULL) {
-        dev->say(text, turn_from_chat);
+        dev->say(text, whole, turn_from_chat);
     }
 }
 
@@ -1038,7 +1057,7 @@ static void turn(const char *text) {
         chat_line("[in her place] %s", ag.placeholder);
         her_face_settle();
         rtt_ask(RTT_WORDS, NULL);
-        say_words(ag.placeholder);
+        say_words(ag.placeholder, true);
         rtt_end(false);
         return;
     }
@@ -1046,16 +1065,10 @@ static void turn(const char *text) {
         chat_line("[she let it pass]");
         words_n = 0;   // nothing she wrote on the way is said
     }
-    show_mood();
-    if (face_this_turn) {
-        her_face_express(ag.face);   // her expression again after "thinking"; it fades once her words have gone
-    } else {
-        her_face_settle();           // "thinking" ends: her mood's face
+    if (words_n == 0) {
+        own_face();
     }
-    if (words_n) {
-        rtt_ask(RTT_WORDS, NULL);
-        say_words(words);
-    }
+    say_words(words_n ? words : "", true);
     rtt_end(answered);
     agent_after_turn(&ag);   // her conversation summed up if it has grown long: after her words, not before them
 }

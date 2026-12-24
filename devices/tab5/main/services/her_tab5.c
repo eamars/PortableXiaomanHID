@@ -39,11 +39,12 @@ static void sensors(char *out, size_t size) {
 
 
 // Her words are in the box as they come. A dark screen lights for them, but for an answer to somebody's browser (ADR-012)
-static void say(const char *words, bool from_chat) {
-    (void) words;
-    if (!from_chat) {
+static void say(const char *words, bool whole, bool from_chat) {
+    static bool begun;
+    if (!begun && *words != '\0' && !from_chat) {
         standby_show("she spoke");
     }
+    begun = !whole && *words != '\0';
 }
 
 static bool dark(void) {
