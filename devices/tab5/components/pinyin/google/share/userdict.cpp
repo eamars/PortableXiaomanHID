@@ -361,7 +361,42 @@ MileStoneHandle UserDict::extend_dict(MileStoneHandle from_handle,
   DEBUG_PERF_END;
   LOGD_PERF("extend_dict");
 #endif
-  return ((*lpi_num > 0 || need_extend) ? 1 : 0);
+  // Changed for XiaomanHID: need_extend is known only for the one longer lemma
+  // that _get_lpis came upon, so a lemma could be offered but not chosen
+  return ((*lpi_num > 0 || need_extend ||
+           starts_a_lemma(dep->splids, dep->splids_extended + 1)) ? 1 : 0);
+}
+
+bool UserDict::starts_a_lemma(const uint16 *splid_str, uint16 splid_str_len) {
+  UserDictSearchable searchable;
+  prepare_locate(&searchable, splid_str, splid_str_len);
+
+  // The lemmas are in order of their length, then of their initial letters
+  for (uint16 len = splid_str_len + 1; len <= kMaxLemmaSize; len++) {
+    uint32 begin = 0;
+    uint32 end = dict_info_.lemma_count;
+    while (begin < end) {
+      uint32 middle = (begin + end) >> 1;
+      uint8 nchar = get_lemma_nchar(offsets_[middle]);
+      if (nchar < len || (nchar == len && fuzzy_compare_spell_id(
+          get_lemma_spell_ids(offsets_[middle]), splid_str_len,
+          &searchable) < 0))
+        begin = middle + 1;
+      else
+        end = middle;
+    }
+    for (; begin < dict_info_.lemma_count; begin++) {
+      uint32 offset = offsets_[begin];
+      const uint16 *splids = get_lemma_spell_ids(offset);
+      if (get_lemma_nchar(offset) != len ||
+          !is_fuzzy_prefix_spell_id(splids, len, &searchable))
+        break;
+      if (!(offset & kUserDictOffsetFlagRemove) &&
+          is_prefix_spell_id(splids, len, &searchable))
+        return true;
+    }
+  }
+  return false;
 }
 
 int UserDict::is_fuzzy_prefix_spell_id(

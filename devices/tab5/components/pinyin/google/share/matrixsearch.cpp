@@ -239,6 +239,15 @@ bool MatrixSearch::reset_search0() {
     return true;
 }
 
+// Changed for XiaomanHID: the first mile stones of these nodes. A node of the
+// user dictionary alone has none, and the first of a row may be one: nothing
+// was cleared then, until there was no room for more
+static MileStoneHandle *first_handles(DictMatchInfo *dmi, DictMatchInfo *end) {
+  while (dmi < end && 0 == dmi->dict_handles[0])
+    dmi++;
+  return dmi < end ? dmi->dict_handles : NULL;
+}
+
 bool MatrixSearch::reset_search(size_t ch_pos, bool clear_fixed_this_step,
                                 bool clear_dmi_this_step,
                                 bool clear_mtrx_this_step) {
@@ -257,11 +266,8 @@ bool MatrixSearch::reset_search(size_t ch_pos, bool clear_fixed_this_step,
     // If there are more steps, and this step is not allowed to clear, find
     // milestones of next step.
     if (pys_decoded_len_ > ch_pos && !clear_dmi_this_step) {
-      dict_handles_to_clear = NULL;
-      if (matrix_[ch_pos + 1].dmi_num > 0) {
-        dict_handles_to_clear =
-            dmi_pool_[matrix_[ch_pos + 1].dmi_pos].dict_handles;
-      }
+      dict_handles_to_clear = first_handles(
+          dmi_pool_ + matrix_[ch_pos + 1].dmi_pos, dmi_pool_ + dmi_pool_used_);
     }
 
     if (NULL != dict_handles_to_clear) {
@@ -325,11 +331,9 @@ bool MatrixSearch::reset_search(size_t ch_pos, bool clear_fixed_this_step,
       // If there are more steps, and this step is not allowed to clear, find
       // milestones of next step.
       if (pys_decoded_len_ > fixed_ch_pos && !clear_dmi_this_step) {
-        dict_handles_to_clear = NULL;
-        if (matrix_[fixed_ch_pos + 1].dmi_num > 0) {
-          dict_handles_to_clear =
-              dmi_pool_[matrix_[fixed_ch_pos + 1].dmi_pos].dict_handles;
-        }
+        dict_handles_to_clear = first_handles(
+            dmi_pool_ + matrix_[fixed_ch_pos + 1].dmi_pos,
+            dmi_pool_ + dmi_pool_used_);
       }
 
       if (NULL != dict_handles_to_clear) {
@@ -872,6 +876,10 @@ size_t MatrixSearch::choose(size_t cand_id) {
     step_to++;
   }
 
+  // Changed for XiaomanHID: what follows the fixed part may be read as other
+  // syllables now ("tu nan g" as "tu nang"), so they are taken again
+  get_spl_start_id();
+
   if (fixed_hzs_ < spl_id_num_) {
     prepare_candidates();
   } else {
@@ -911,6 +919,7 @@ size_t MatrixSearch::cancel_last_choice() {
       step_start++;
     }
 
+    get_spl_start_id();  // Changed for XiaomanHID: as in choose()
     prepare_candidates();
   }
   return get_candidate_num();

@@ -317,6 +317,9 @@ class UserDict : public AtomDictBase {
   bool is_prefix_spell_id(const uint16 * fullids,
                           uint16 fulllen, const UserDictSearchable *searchable);
 
+  // Changed for XiaomanHID: whether a longer lemma starts with these spellings
+  bool starts_a_lemma(const uint16 *splid_str, uint16 splid_str_len);
+
   uint32 get_dict_file_size(UserDictInfo * info);
 
   bool reset(const char *file);
