@@ -76,13 +76,18 @@ def picture(name=None):
     return img
 
 
-def dithered(img):
-    """A picture as the panel has it (RGB565), each channel dithered over 8 x 8 pixels (an ordered pattern: it does not
-    crawl)."""
+def grain(h, w):
+    """What dithers a picture of h x w to the panel's few steps of a colour: 0 to 1 over 8 x 8 pixels (an ordered pattern: it
+    does not crawl)."""
     m = np.array([[0]])
     for _ in range(3):
         m = np.block([[4 * m, 4 * m + 2], [4 * m + 3, 4 * m + 1]])
-    m = np.tile((m + .5) / 64, (SIZE[1] // 8, SIZE[0] // 8))
+    return np.tile((m + .5) / 64, (h // 8 + 1, w // 8 + 1))[:h, :w]
+
+
+def dithered(img):
+    """A picture as the panel has it (RGB565), each channel dithered."""
+    m = grain(SIZE[1], SIZE[0])
     a = np.asarray(img).astype(float)
     r, g, b = (np.minimum(a[..., i] / 255 * top + m, top).astype(np.uint16) for i, top in enumerate((31, 63, 31)))
     return r << 11 | g << 5 | b

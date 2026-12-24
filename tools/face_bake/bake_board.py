@@ -53,6 +53,7 @@ ALWAYS = ("body", "face", "headwear")    # drawn in every state, unmoved but by 
 KEEP_WHOLE = ("eyewhite_", "iris_", "front_hair")  # stored whole: an eye white clips its iris, which glides; her bangs
                                                    # bend
 PACK_VERSION = 4        # 4: her wardrobe (ADR-013), stored last (3: no wardrobe)
+SKIN_OFF, SKIN_SHARE = 10, .3             # blush_over: levels a state's skin may be off the calm one; the least of it that is so
 OPAQUE, TURN_Y_SHARE = 250, 0.6          # face_layers.c: a pixel this opaque is copied, hiding what is under it
 
 
@@ -261,6 +262,31 @@ def load_wardrobe(name):
     return out
 
 
+def blush_over(state, calm):
+    """A face state's skin as it lies on her calm one (both RGBA on the panel): only where it differs, and with no edge where
+    that ends.
+
+    Each seed's skin comes out of see-through a few levels off the calm one everywhere: that much does not count as different.
+    Its end goes over into the calm skin in grain: a colour has 32 or 64 steps on the panel and the board's blend rounds down,
+    so the last of a soft end would be a whole step darker, and a line. So it is solid here, from the calm skin's own steps to
+    the state's."""
+    solid = (state[..., 3] > OPAQUE) & (calm[..., 3] > OPAQUE)
+    d = state[..., :3].astype(float) - calm[..., :3]
+    like = solid & (np.abs(d).max(axis=2) < SKIN_OFF)
+    if like.sum() > solid.sum() * SKIN_SHARE:           # else the state has no calm skin in it (a face gone pale)
+        d -= np.median(d[like], axis=0)
+    m = np.clip((np.abs(d).max(axis=2) - 3) / 12, 0, 1)
+    m = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2))) / 255
+    out = state.copy()
+    out[..., 3] = (state[..., 3] * m).astype(np.uint8)
+    n = .5 + (make_location.grain(*m.shape) - .5) * (1 - m)      # none where it is all the state's
+    for c, step in enumerate((8, 4, 8)):
+        on = calm[..., c] // step * (1 - m) + (state[..., c].astype(float) - (step - 1) / 2) / step * m
+        out[..., c] = np.where(solid, np.clip(np.floor(on + n), 0, 256 // step - 1) * step, out[..., c])
+    out[..., 3] = np.where(solid & (m > 0), 255, out[..., 3])
+    return out
+
+
 def bake_layers(name, preview, device="face"):
     """Pack version 4: per layout, each layer at the panel's scale (RGB565 then A8), with its depth for the turn (the
     board composes her picture for the move between layouts too); where her eyes are and how far a full turn
@@ -379,16 +405,10 @@ def bake_layers(name, preview, device="face"):
                 ex, ey, ea = entry
                 c[ey + margin:ey + margin + ea.shape[0], ex + margin:ex + margin + ea.shape[1]] = ea
                 return c
-            # Each seed's skin comes out of see-through a few levels off the calm one everywhere, so the state is
-            # kept only where it differs clearly (the blush), fading out where it differs a little
             fa, ca = on_panel(scaled[key]), on_panel(scaled["face"])
             if "nose" in scaled:
                 ca = np.asarray(Image.alpha_composite(Image.fromarray(ca), Image.fromarray(on_panel(scaled["nose"]))))
-            d = np.abs(fa[..., :3].astype(int) - ca[..., :3].astype(int)).max(axis=2)
-            m = np.clip((d - 8) / 16, 0, 1)
-            m = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2))) / 255
-            fa = fa.copy()
-            fa[..., 3] = (fa[..., 3] * m).astype(np.uint8)
+            fa = blush_over(fa, ca)
             ys, xs = np.nonzero(fa[..., 3] > 2)
             scaled[key] = (xs.min() - margin, ys.min() - margin, fa[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
 
