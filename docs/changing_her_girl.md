@@ -77,7 +77,7 @@ On the unit, hold the power button for a second, then tap Settings › Her › C
 venv\Scripts\python.exe tools/remote/xh.py harness-setup harness/settings/local.json --tz "NZST-12NZDT,M9.5.0,M4.1.0/3"
 ```
 
-(DeepSeek-chan's is `harness/settings/deepseek.json`. Xiaoman has no character of her own yet: with her face on, her agent runs one of the others.) The `--tz` value is New Zealand time; without it she reads the time as UTC (you can change it afterwards in Settings › Her › Time zone). This also replaces her engine settings with this computer's address on port 1919, so after it, check Settings › Her › Engine URL points at the computer running her engine.
+(DeepSeek-chan's is `harness/settings/deepseek.json`. Xiaoman's is `harness/settings/xiaoman.json`.) The `--tz` value is New Zealand time; without it she reads the time as UTC (you can change it afterwards in Settings › Her › Time zone). This also replaces her engine settings with this computer's address on port 1919, so after it, check Settings › Her › Engine URL points at the computer running her engine.
 
 ## What she wears
 

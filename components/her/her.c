@@ -1067,6 +1067,8 @@ extern const char claude_chan_start[] asm("_binary_claude_chan_md_start");
 extern const char claude_chan_end[] asm("_binary_claude_chan_md_end");
 extern const char deepseek_chan_start[] asm("_binary_deepseek_chan_md_start");
 extern const char deepseek_chan_end[] asm("_binary_deepseek_chan_md_end");
+extern const char xiaoman_start[] asm("_binary_xiaoman_md_start");
+extern const char xiaoman_end[] asm("_binary_xiaoman_md_end");
 
 static void write_builtin_characters(void) {
     const struct {
@@ -1074,6 +1076,7 @@ static void write_builtin_characters(void) {
     } builtin[] = {
         {"claude_chan.md", claude_chan_start, claude_chan_end},
         {"deepseek_chan.md", deepseek_chan_start, deepseek_chan_end},
+        {"xiaoman.md", xiaoman_start, xiaoman_end},
     };
     for (size_t i = 0; i < sizeof builtin / sizeof builtin[0]; i++) {
         struct stat st;

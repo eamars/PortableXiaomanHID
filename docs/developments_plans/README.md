@@ -22,7 +22,7 @@ How an ADR is written: in plain words. What we want, the owner's direction, what
 | [ADR-012](ADR-012-standby/README.md) | Her screen dark while nobody is with her, and how fast she answers in every state | Built | |
 | [ADR-013](ADR-013-wardrobe/README.md) | Her clothes and her makeup, changed by her | Built | |
 | [ADR-014](ADR-014-screen-fade/README.md) | Her screen fades in and out, and never shows white | Built | |
-| [ADR-015](ADR-015-tab5/README.md) | Her on the Tab5, a visual novel you type to | Open | Steps 4 to 10: her on the Tab5, with her sight by permission |
+| [ADR-015](ADR-015-tab5/README.md) | Her on the Tab5, a visual novel you type to | Built | |
 
 ## Parked
 
@@ -38,4 +38,4 @@ Ideas set aside, each with what brings it back. Pick one up as an ADR.
 | On a cloud engine: the TLS session kept between requests (each one pays a whole handshake, 1.4 s of her CPU: ADR-011), a larger TCP send buffer than 11.5 KB (it caps how fast a long conversation is sent), and her quiet time against the cache's 5 minutes (a summing up after 10 quiet minutes reads the whole conversation uncached). None can be measured on the local engine | The review of 2026-12-14 | She runs on a cloud engine day to day |
 | Her glides (gaze, irises, brows) ease by a share a tick, not by the time passed: when a tick is late they are slower on the unit than `animate.py` draws them | The review of 2026-12-14 | Her glides look slower on the unit than in a recording |
 | A whole strip as one transfer to the panel (`LCD_QSPI_MAX_TRANSFER_SIZE` 16384, not 4091): the write measured 156 ns a pixel against 164. Not kept: what the panel itself shows was not looked at | The review of 2026-12-14 | Someone can watch the panel while it is tried; the same on the Open Weapon Mount Computer |
-| Her voice and her hearing on the Tab5: its speaker and microphones | ADR-015 | ADR-015 is built |
+| Her voice and her hearing on the Tab5: its speaker and microphones | ADR-015 | The owner picks it (ADR-015 is built) |

@@ -1,6 +1,6 @@
 # ADR-015: Her on the Tab5, a visual novel you type to
 
-**Status: Open** (2026-12-24): approved by the owner, with DeepSeek-chan as the first girl. Step 1 is done; what was measured: [progress.md](progress.md).
+**Status: Built** (2026-12-24): all ten steps, approved by the owner, who uses it and closed it. What was measured, and what nobody has tried: [progress.md](progress.md).
 
 ## What we want
 
@@ -181,12 +181,12 @@ One at a time; each ends on the real device.
 2. **Room for two devices.** (Done.) The unit's project moves to `devices/face`, the shared parts to `components/`. Nothing about her changes: the unit is updated over Wi-Fi, and `check_board.py` and `bench_board.py` agree with before.
 3. **The Tab5 starts.** (Done.) From the loader: its screen, touch, keyboard, card and Wi-Fi, and the web interface answering `xh.py`. Loading the station and coming back both work.
 4. **She is on it.** (Done.) Her pack from the card, the picture behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
-5. **You talk to her.** (Works; the owner tries it.) The box, the input line in English, the history, her agent with her memory on the card, the keyboard's lights. **From here it is usable, and the owner tries it.**
-6. **Chinese,** and its light. (Works on the hardware keyboard; the owner tries it.)
+5. **You talk to her.** (Done.) The box, the input line in English, the history, her agent with her memory on the card, the keyboard's lights.
+6. **Chinese,** and its light. (Done, on the hardware keyboard.)
 7. **The rest of the screens:** choices (done), settings and Applications (done), standby (done).
-8. **Xiaoman is herself.** (Works; the owner reads and corrects her.) Her character, from who she is in the Asuna project.
-9. **The camera starts,** with the green light while it is on. (Works; its colours are to be seen in a lit room.)
-10. **Permissions, and she looks.** (Works; the owner tries it. "Her sight" below.)
+8. **Xiaoman is herself.** (Done.) Her character, from who she is in the Asuna project.
+9. **The camera starts,** with the green light while it is on. (Done.)
+10. **Permissions, and she looks.** (Done. "Her sight" below.)
 
 ## Her sight, with permission
 

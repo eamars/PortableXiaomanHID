@@ -5,4 +5,5 @@ idf_component_register(SRCS her.c questions.c rtt.c talk_web.c
                        PRIV_REQUIRES unit_base events face net harness esp_http_server nvs_flash esp_netif esp_event esp_timer
                                      esp_system freertos heap log
                        EMBED_TXTFILES chat_page.html
-                                      ../../harness/characters/claude_chan.md ../../harness/characters/deepseek_chan.md)
+                                      ../../harness/characters/claude_chan.md ../../harness/characters/deepseek_chan.md
+                                      ../../harness/characters/xiaoman.md)

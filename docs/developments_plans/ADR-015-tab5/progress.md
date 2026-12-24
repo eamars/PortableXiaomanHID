@@ -231,7 +231,6 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 - **No:** she pouted and spoke of something else. **No answer in a minute:** she was told, and said so. In neither case did she ask again before she was written to.
 - **Once:** she looked, and it was off again. **Always:** she looked without asking, also after a restart, and by herself when told only "guess what is in my hand".
 - **Her engine takes no pictures:** she is told she did not see it, and carries on. Written, not tried: both engines here take them.
-- **Left for when her character is approved:** Xiaoman's is not yet among those a new device comes with.
 
 ## Her pictures looked like old photographs (2026-12-24)
 
@@ -244,3 +243,9 @@ Two faults, one hiding the other:
 - **The price:** the chip has one matrix for colour correction and white balance, with values up to 4. In lamp light little is left for the correction, so strong colours are a bit paler than they are.
 
 What she sees is shown at the top right. Tried: while she thinks and answers, under the settings, with a question's answers in its place, gone at the next message and on a dark screen; its memory is given back.
+
+## Closed (2026-12-24)
+
+The owner uses the Tab5 and closed the ADR. Xiaoman's character now comes with the firmware of both devices, as Claude-chan's and DeepSeek-chan's do; checked on both, she can be chosen on each.
+
+**Closed without being tried by anyone:** the camera in daylight and on strong colours; the Wi-Fi turned off and Forget network on the Tab5 (they end the remote control); a cloud engine that refuses pictures.
