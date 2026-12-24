@@ -173,10 +173,15 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 
 ## Restarts while typing Chinese (2026-12-24)
 
-**Verdict: the hang and one failed check fixed, tried on the Tab5; a rarer failed check is still there.** The Tab5 restarted twice in the owner's hands. The record of the last restart, read by cable, showed the screen's task in the list of candidates, at number 854,242.
+**Verdict: found and fixed, tried on the Tab5.** The Tab5 restarted twice in the owner's hands. The record of the last restart, read by cable, showed the screen's task in the list of candidates, at number 854,242.
 
 - **The hang:** the engine never says that its list has ended; past the end it gives the first candidate again. `chua` (on the way to 穿, 床, 窗) and `eng` have one meaning each, a character the font lacks, so the next one was looked for without end, until the watchdog restarted the Tab5. Eight others (`shei`, `sen`, `dei`, ...) offered the same word again and again. The list now ends at the engine's own count (`pinyin.cpp`).
 - **`zanl`** (on the way to 暂留) failed a check in the engine: removing repeated words, it took a repeat of the first candidate for another word. In seven other lists it dropped a word that way (木板, 睡在, 枚举). Fixed in Google's source, marked there.
 - **On the computer:** 361 syllables and their beginnings, all 130,321 pairs, and a million random steps of typing, picking and deleting: no hang, no repeat, no word lost.
 - **On the Tab5:** `chua`, `chuang`, `eng`, `shei`, `sen`, `zanl` and `zanle` typed; the right words each time, and no restart.
-- **Still there, before and after the fix:** picking can fail another check of the engine (`match_dmi` in `choose`), which would restart the Tab5. `tunang`, then the fourth word twice, does it on the computer with nothing learned; about once in 40,000 random steps. Not one of 623,000 single picks after two syllables did.
+- **Picking a word** could fail another check of the engine (`match_dmi` in `choose`), for two reasons, both fixed in Google's source:
+  - **The letters left are read again after a pick,** at times as other syllables: `tunang` is tu nan g, and after 吐 it is nang. The list was still the one for nan g, so it was wrong even where nothing failed. Taking a pick back had the same fault.
+  - **A learned word was offered and then not found.** Whether any learned word starts with what is typed was asked of one of them only. All are asked now, so a learned word also takes part in the sentence: 库花, picked as two characters once, comes first the next time.
+  - **Found on the way:** a match in the learned words alone kept places in a table of 100 from being freed, and nothing checks its end. With the lookup fixed, a last letter typed and deleted 300 times ran over it for each of 8 learned words; it stays at 8 places now.
+- **On the computer, after these:** 780,000 random steps and 480,000 sequences made to find a failing pick: none fails (before, about one step in 40,000). With nothing learned, every list of two syllables is as it was.
+- **On the Tab5:** `tunang`, `xinang`, `anang` and `jinang` with the picks that failed, a word taught and picked, and a last letter typed and deleted 240 times: no restart, at most 15 ms of drawing at a time.
