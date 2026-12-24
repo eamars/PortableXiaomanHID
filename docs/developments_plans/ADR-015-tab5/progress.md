@@ -170,3 +170,13 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 - **"Screen off after"** is on the Screen page, 5 minutes by default, as on the unit.
 - **Found on the way: touches on her were never told to her on the Tab5,** though the plan has them. They are now, by the unit's own code (`her_touch.c`, shared): six places, two taps, a finger held and a stroke across, each in the right words. A touch on the scene beside her or on the line is not one on her.
 - **The unit** passes the same tests, and lying face down as before.
+
+## Restarts while typing Chinese (2026-12-24)
+
+**Verdict: the hang and one failed check fixed, tried on the Tab5; a rarer failed check is still there.** The Tab5 restarted twice in the owner's hands. The record of the last restart, read by cable, showed the screen's task in the list of candidates, at number 854,242.
+
+- **The hang:** the engine never says that its list has ended; past the end it gives the first candidate again. `chua` (on the way to 穿, 床, 窗) and `eng` have one meaning each, a character the font lacks, so the next one was looked for without end, until the watchdog restarted the Tab5. Eight others (`shei`, `sen`, `dei`, ...) offered the same word again and again. The list now ends at the engine's own count (`pinyin.cpp`).
+- **`zanl`** (on the way to 暂留) failed a check in the engine: removing repeated words, it took a repeat of the first candidate for another word. In seven other lists it dropped a word that way (木板, 睡在, 枚举). Fixed in Google's source, marked there.
+- **On the computer:** 361 syllables and their beginnings, all 130,321 pairs, and a million random steps of typing, picking and deleting: no hang, no repeat, no word lost.
+- **On the Tab5:** `chua`, `chuang`, `eng`, `shei`, `sen`, `zanl` and `zanle` typed; the right words each time, and no restart.
+- **Still there, before and after the fix:** picking can fail another check of the engine (`match_dmi` in `choose`), which would restart the Tab5. `tunang`, then the fourth word twice, does it on the computer with nothing learned; about once in 40,000 random steps. Not one of 623,000 single picks after two syllables did.
