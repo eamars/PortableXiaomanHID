@@ -22,6 +22,7 @@
 #include "power.h"
 #include "questions.h"
 #include "screen.h"
+#include "seen_view.h"
 #include "settings_view.h"
 #include "standby.h"
 #include "words.h"
@@ -347,6 +348,7 @@ static void box_tick(uint32_t now) {
     uint32_t which;
     chat_feed_poll();
     look_for_question();
+    seen_view_tick(lv_obj_is_hidden(choices_view_area()));
     const said_entry_t *e = current(&which);
     if (e == NULL) {
         return;
@@ -673,7 +675,7 @@ int talk_view_over(lv_area_t *out) {
         lv_obj_get_coords(settings_view_panel(), &out[n]);
         return n + 1;
     }
-    lv_obj_t *const over[TALK_OVER_MAX - 1] = {box.box, box.tag, typed.line, chinese_view_bar(), choices_view_area(), corner};
+    lv_obj_t *const over[TALK_OVER_MAX - 1] = {box.box, box.tag, typed.line, chinese_view_bar(), choices_view_area(), corner, seen_view_area()};
     for (int i = 0; i < TALK_OVER_MAX - 1; i++) {
         if (!lv_obj_is_hidden(over[i])) {
             lv_obj_get_coords(over[i], &out[n++]);
@@ -712,6 +714,7 @@ void talk_view_create(lv_obj_t *screen) {
     questions_set_fit_check(question_fits);
     chinese_view_create(talk, insert, language_changed);
     make_top(talk);
+    seen_view_create(talk);
     settings_view_create(screen, give_way);
     history_view_create(screen);
     language_changed();

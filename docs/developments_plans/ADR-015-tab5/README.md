@@ -200,6 +200,7 @@ One at a time; each ends on the real device.
 - **Only somebody at the Tab5 gives it:** the settings page in a browser shows it and cannot change it, and her question is not answered over the network. The remote control has a stand-in for a finger (`/press`), for tests, which can: it is as far as this goes while anyone on the network can also install a firmware.
 - **It replaces** the earlier direction that pictures need no permission in this project (ADR-002).
 - **The picture is sent small** (640 × 360, about 20 KB) and is not kept, on the card or in her conversation: it goes with each request of the turn she looks in, and what she remembers is her own words about it.
+- **You see what she sees:** the same picture, at the top right, from when she looks until you write to her again or the screen goes dark. It gives way to the answers of a question and to the settings.
 
 ## How the device shows it works
 

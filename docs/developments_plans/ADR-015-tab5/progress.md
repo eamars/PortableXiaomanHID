@@ -231,5 +231,16 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 - **No:** she pouted and spoke of something else. **No answer in a minute:** she was told, and said so. In neither case did she ask again before she was written to.
 - **Once:** she looked, and it was off again. **Always:** she looked without asking, also after a restart, and by herself when told only "guess what is in my hand".
 - **Her engine takes no pictures:** she is told she did not see it, and carries on. Written, not tried: both engines here take them.
-- **Left for the owner:** whether the picture is upright and not mirrored to her (hold up something written), and the violet cast in a lit room: she called a wall pink and purple.
 - **Left for when her character is approved:** Xiaoman's is not yet among those a new device comes with.
+
+## Her pictures looked like old photographs (2026-12-24)
+
+**Verdict: fixed, in a room lit by warm lamps; daylight is not tried.** Compared with the owner's own photo of the same ceiling and curtain: white is white, black is black. The photo also shows her picture is upright and not mirrored.
+
+Two faults, one hiding the other:
+
+- **Black was grey.** The sensor adds 65 of 1023 to every pixel, for the chip to take off again; below revision 3.0 the chip cannot. The darkest parts came out at 70 of 255 and violet. Now the sensor adds nothing (`board/camera.c`).
+- **There was no white balance.** The driver takes for white only what its calibration lamps gave, and only where it is bright: 500 pixels of this room, where it needs 1200. Then it goes by the nearest of those lamps, not by what it measured. Now white reaches to warmer and dimmer light, 790,000 pixels here, and the balance is by the white measured (`tools/camera/make_tuning.py`).
+- **The price:** the chip has one matrix for colour correction and white balance, with values up to 4. In lamp light little is left for the correction, so strong colours are a bit paler than they are.
+
+What she sees is shown at the top right. Tried: while she thinks and answers, under the settings, with a question's answers in its place, gone at the next message and on a dark screen; its memory is given back.

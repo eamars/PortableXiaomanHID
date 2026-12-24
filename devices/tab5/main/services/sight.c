@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "permission.h"
+#include "seen_view.h"
 
 static SemaphoreHandle_t one;       // a permission given once is for one picture, also when two are asked for at once
 
@@ -40,6 +41,7 @@ bool sight_see(const char *asking, void (*picture)(void *ctx, const uint8_t *jpe
     switch (sight_take(true, &jpeg, &size)) {
         case SIGHT_SEEN:
             picture(ctx, jpeg, size);
+            seen_view_show(jpeg, size);
             free(jpeg);
             snprintf(out, out_size, "You look: the picture is below.");
             return true;

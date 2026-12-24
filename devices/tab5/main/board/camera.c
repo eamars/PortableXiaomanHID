@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "bsp/esp-bsp.h"
+#include "driver/i2c_master.h"
 #include "driver/jpeg_encode.h"
 #include "esp_check.h"
 #include "esp_log.h"
@@ -21,10 +22,13 @@
 #include "shared_cfg.h"
 
 #define BUFFERS 2
-#define SETTLE 25          // pictures let go by while it finds the light and the white, at 30 a second
+#define SETTLE 30          // pictures let go by while it finds the light and the white, at 30 a second
 #define WAIT_MS 2000       // a camera that sends nothing for this long is not there
 #define QUALITY 85
 #define STACK 6144
+#define SENSOR 0x36        // its SC202CS, on the board's I2C bus
+#define SENSOR_HZ 400000
+#define BLACK_HIGH 0x3907  // what the sensor adds to every pixel, of 1023, in two registers
 
 static const char TAG[] = "camera";
 static StaticSemaphore_t memory;
@@ -81,6 +85,22 @@ static void halve(uint16_t *px, int w, int h) {
 }
 
 
+// Black is 0. The driver has the sensor add 65 of 1023 to every pixel for the chip to take off again, and below revision 3.0 the
+// chip cannot: blacks came out grey, and violet by the white balance. Once it streams, as starting writes the registers
+static esp_err_t black_is_black(void) {
+    i2c_master_dev_handle_t sensor;
+    const i2c_device_config_t cfg = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = SENSOR, .scl_speed_hz = SENSOR_HZ};
+    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bsp_i2c_get_handle(), &cfg, &sensor), TAG, "no way to its sensor");
+    esp_err_t ret = ESP_OK;
+    for (int i = 0; i < 2 && ret == ESP_OK; i++) {
+        const uint8_t set[] = {(BLACK_HIGH + i) >> 8, (BLACK_HIGH + i) & 0xff, 0};
+        ret = i2c_master_transmit(sensor, set, sizeof set, 100);
+    }
+    i2c_master_bus_rm_device(sensor);
+    return ret;
+}
+
+
 static esp_err_t take(int fd, bool small, uint8_t **jpeg, size_t *size, camera_took_t *took, int64_t began) {
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     struct v4l2_format format = {.type = type};
@@ -101,7 +121,7 @@ static esp_err_t take(int fd, bool small, uint8_t **jpeg, size_t *size, camera_t
         ESP_RETURN_ON_FALSE(pictures[i] && ioctl(fd, VIDIOC_QBUF, &b) == 0, ESP_FAIL, TAG, "picture %d not given", i);
     }
     ESP_RETURN_ON_FALSE(ioctl(fd, VIDIOC_STREAMON, &type) == 0, ESP_FAIL, TAG, "it does not start");
-    esp_err_t ret = ESP_OK;
+    esp_err_t ret = black_is_black();
     for (int n = 0; n <= SETTLE && ret == ESP_OK; n++) {
         struct v4l2_buffer b = {.type = type, .memory = V4L2_MEMORY_MMAP};
         if (ioctl(fd, VIDIOC_DQBUF, &b) != 0) {

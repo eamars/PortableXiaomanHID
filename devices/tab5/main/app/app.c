@@ -34,6 +34,7 @@
 #include "screen.h"
 #include "settings_tab5.h"
 #include "settings_view.h"
+#include "seen_view.h"
 #include "sight.h"
 #include "standby.h"
 #include "start_view.h"
@@ -52,6 +53,9 @@ static void on_frame(int64_t start_us) {
 
 static void dark(bool on) {
     panel_dark(on);
+    if (on) {
+        seen_view_end();
+    }
     if (!on) {
         panel_light(panel_brightness());
     }
