@@ -13,7 +13,7 @@ typedef struct {
     uint32_t start_ms, first_ms, take_ms;  // the camera switched on; its first picture; the one taken
 } camera_took_t;
 
-// Who shows that the camera is on: called before it is switched on and once it is off, from the task that asked for the
+// From the start-up, on the core that started the screen. Who shows that the camera is on: called before it is switched on and once it is off, from the task that asked for the
 // picture. False: it could not be shown, and no picture is taken
 void camera_start(bool (*shown)(bool on));
 

@@ -16,17 +16,29 @@
 #include "esp_video_ioctl.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "linux/videodev2.h"
+#include "shared_cfg.h"
 
 #define BUFFERS 2
 #define SETTLE 25          // pictures let go by while it finds the light and the white, at 30 a second
 #define WAIT_MS 2000       // a camera that sends nothing for this long is not there
 #define QUALITY 85
+#define STACK 6144
 
 static const char TAG[] = "camera";
 static StaticSemaphore_t memory;
 static SemaphoreHandle_t one;
 static bool (*show_on)(bool on);
+static int core;             // the one that started the screen
+
+typedef struct {
+    uint8_t *jpeg;
+    size_t size;
+    camera_took_t took;
+    esp_err_t ret;
+    TaskHandle_t asker;
+} job_t;
 
 
 static esp_err_t encode(uint8_t *picture, int w, int h, uint8_t **jpeg, size_t *size) {
@@ -95,38 +107,49 @@ static esp_err_t take(int fd, uint8_t **jpeg, size_t *size, camera_took_t *took,
 
 void camera_start(bool (*shown)(bool on)) {
     show_on = shown;
+    core = xPortGetCoreID();
     one = xSemaphoreCreateMutexStatic(&memory);
 }
 
 
-esp_err_t camera_take(uint8_t **jpeg, size_t *size, camera_took_t *took) {
-    *jpeg = NULL, *size = 0, *took = (camera_took_t) {0};
-    if (!one) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    xSemaphoreTake(one, portMAX_DELAY);
-    if (!show_on(true)) {
-        ESP_LOGE(TAG, "its light on the screen could not be shown: no picture");
-        show_on(false);
-        xSemaphoreGive(one);
-        return ESP_ERR_TIMEOUT;
-    }
+static void picture(void *arg) {
+    job_t *job = arg;
     const int64_t began = esp_timer_get_time();
-    esp_err_t ret = bsp_camera_start(NULL);
-    if (ret == ESP_OK) {
-        took->start_ms = (esp_timer_get_time() - began) / 1000;
+    job->ret = bsp_camera_start(NULL);
+    if (job->ret == ESP_OK) {
+        job->took.start_ms = (esp_timer_get_time() - began) / 1000;
         const int fd = open(BSP_CAMERA_DEVICE, O_RDONLY);
-        ret = fd >= 0 ? take(fd, jpeg, size, took, began) : ESP_ERR_NOT_FOUND;
+        job->ret = fd >= 0 ? take(fd, &job->jpeg, &job->size, &job->took, began) : ESP_ERR_NOT_FOUND;
         if (fd >= 0) {
             close(fd);
         }
         ESP_ERROR_CHECK_WITHOUT_ABORT(esp_video_deinit());
     }
     ESP_ERROR_CHECK_WITHOUT_ABORT(bsp_feature_enable(BSP_FEATURE_CAMERA, false));
+    job->took.take_ms = (esp_timer_get_time() - began) / 1000;
+    xTaskNotifyGive(job->asker);
+    vTaskDelete(NULL);
+}
+
+
+esp_err_t camera_take(uint8_t **jpeg, size_t *size, camera_took_t *took) {
+    job_t job = {.asker = xTaskGetCurrentTaskHandle(), .ret = ESP_ERR_NO_MEM};
+    if (!one) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(one, portMAX_DELAY);
+    if (!show_on(true)) {
+        ESP_LOGE(TAG, "its light on the screen could not be shown: no picture");
+        job.ret = ESP_ERR_TIMEOUT;
+    // The camera and the screen share one interrupt line, which takes a request only from the core that started the screen
+    } else if (xTaskCreatePinnedToCore(picture, "camera", STACK, &job, PRIO_REMOTE, NULL, core) == pdPASS) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    }
     show_on(false);
-    took->take_ms = (esp_timer_get_time() - began) / 1000;
-    ESP_LOGI(TAG, "%s: %d x %d, %u bytes, on after %lu ms, first picture %lu ms, done %lu ms", esp_err_to_name(ret), took->width,
-             took->height, (unsigned) *size, (unsigned long) took->start_ms, (unsigned long) took->first_ms, (unsigned long) took->take_ms);
+    const camera_took_t *t = &job.took;
+    ESP_LOGI(TAG, "%s: %d x %d, %u bytes, on after %lu ms, first picture %lu ms, done %lu ms", esp_err_to_name(job.ret), t->width,
+             t->height, (unsigned) job.size, (unsigned long) t->start_ms, (unsigned long) t->first_ms, (unsigned long) t->take_ms);
     xSemaphoreGive(one);
-    return ret;
+    *jpeg = job.jpeg, *size = job.size, *took = job.took;
+    return job.ret;
 }
