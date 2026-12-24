@@ -346,18 +346,34 @@ def halves(a, cx):
     return {"L": left, "R": right}
 
 
-def cut(src, layer, skin, grow=4, levels=14):
+def one_piece(off, core, gap=8):
+    """Where painted lips are, of what differs from her skin: the piece where it differs most, with what lies within `gap`
+    px of it. What is apart from it is not lips: the edge of a blush, her nose. A plain mouth is not one piece: its line fades
+    in the middle."""
+    if not core.any():
+        return core
+    strong = np.asarray(Image.fromarray(np.clip(off, 0, 255).astype(np.uint8)).filter(ImageFilter.BoxBlur(gap))) * core
+    y, x = np.unravel_index(strong.argmax(), strong.shape)
+    near = Image.fromarray((core * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(gap + 1))
+    ImageDraw.floodfill(near, (int(x), int(y)), 128)
+    return np.asarray(near) == 128
+
+
+def cut(src, layer, skin, grow=4, levels=14, painted=False):
     """A mouth from its seed: the seed's own pixels where they differ from her skin (its lines, lips, teeth, what is
     inside), within see-through's mouth grown by `grow` px, holes filled, with a soft edge. see-through redraws a
     mouth with a pale rim, and a closed one as pale lips, so the seed's own pixels are taken; and only what is not
     skin, since the skin round it is the seed's, a few levels off the skin the board draws under it, and would show
-    as a patch. `skin`: her calm skin, in the seed's place (the seeds are lined up with it)."""
+    as a patch. `skin`: her calm skin, in the seed's place (the seeds are lined up with it).
+    `painted`: its lips are made up, all one piece."""
     region = np.asarray(Image.fromarray(((layer[..., 3] > 128) * 255).astype(np.uint8))
                         .filter(ImageFilter.MaxFilter(2 * grow + 1))) > 0
     d = src[..., :3].astype(np.int16) - skin[..., :3].astype(np.int16)
     near = region & (skin[..., 3] > 128) & (np.abs(d).max(axis=2) < 40)
     shift = np.median(d[near], axis=0) if near.sum() >= 50 else np.zeros(3)
     off = np.abs(d - shift).max(axis=2) * region
+    if painted:
+        off = off * one_piece(off, off > levels)
     core = Image.fromarray(((off > levels) * 255).astype(np.uint8))
     # holes in it (a light lip, a tooth's shine) filled: what the border cannot reach without crossing it
     outside = Image.new("L", (core.width + 2, core.height + 2), 0)
@@ -657,7 +673,8 @@ def build_wardrobe(name, item, out=None):
         own_face = under_hair(load(work / "calm" / "face.png"), load(work / "calm" / "front hair.png"))
         for st in sorted(p.stem for p in (CHARACTERS / name / "wardrobe" / item / "seeds").glob("*.png")):
             sd = work / f"{WARDROBE}{item}+{st}"
-            keep(f"mouth_{st}", cut(np.asarray(Image.open(sd / "src_img.png").convert("RGBA")), load(sd / "mouth.png"), own_face))
+            keep(f"mouth_{st}", cut(np.asarray(Image.open(sd / "src_img.png").convert("RGBA")), load(sd / "mouth.png"), own_face,
+                                     painted=True))
     else:
         sys.exit(f"{item}: a {kind} is not built here")
     (out / "layers.json").write_text(json.dumps({"kind": kind, "layers": layers}, indent=1), encoding="utf-8")
