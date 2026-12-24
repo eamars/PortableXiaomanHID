@@ -15,6 +15,7 @@
 #define C_HINT lv_color_hex(0x77768c)
 #define C_CURSOR lv_color_hex(0x3f5fb5)
 #define C_WARNING lv_color_hex(0xc23b3b)
+#define C_CAMERA lv_color_hex(0x30d158)
 #define C_SIGN_OFF lv_color_hex(0xdedbea)
 #define C_ROW lv_color_hex(0x262b52)         // a row of the settings a finger or the arrows are on, and a button
 #define C_ROW_EDGE lv_color_hex(0x292c44)

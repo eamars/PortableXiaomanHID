@@ -56,6 +56,7 @@ bool screen_shot_band(lv_draw_buf_t *buf, int32_t y0) {
     disp->layer_head = &layer;
     lv_refr_set_disp_refreshing(disp);
     lv_obj_redraw(&layer, screen);
+    lv_obj_redraw(&layer, lv_display_get_layer_top(disp));
     layer.all_tasks_added = true;
 
     bool ok = true;

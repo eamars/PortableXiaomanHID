@@ -66,3 +66,10 @@ CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
 # Her files on the card have long names, and one that is being read is not taken away under its reader
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_FS_LOCK=16
+
+# The camera (board/camera.c), its light and its white found by themselves, with a tuning this chip can take
+# (tools/camera/make_tuning.py)
+CONFIG_CAMERA_SC202CS=y
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+CONFIG_CAMERA_SC202CS_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE=y
+CONFIG_CAMERA_SC202CS_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE_PATH="main/board/camera_tuning.json"

@@ -1,0 +1,132 @@
+#include "camera.h"
+
+#include <fcntl.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include "bsp/esp-bsp.h"
+#include "driver/jpeg_encode.h"
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_video_device.h"
+#include "esp_video_init.h"
+#include "esp_video_ioctl.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "linux/videodev2.h"
+
+#define BUFFERS 2
+#define SETTLE 25          // pictures let go by while it finds the light and the white, at 30 a second
+#define WAIT_MS 2000       // a camera that sends nothing for this long is not there
+#define QUALITY 85
+
+static const char TAG[] = "camera";
+static StaticSemaphore_t memory;
+static SemaphoreHandle_t one;
+static bool (*show_on)(bool on);
+
+
+static esp_err_t encode(uint8_t *picture, int w, int h, uint8_t **jpeg, size_t *size) {
+    jpeg_encoder_handle_t encoder;
+    const jpeg_encode_engine_cfg_t engine = {.timeout_ms = 500};
+    ESP_RETURN_ON_ERROR(jpeg_new_encoder_engine(&engine, &encoder), TAG, "no JPEG encoder");
+    const jpeg_encode_memory_alloc_cfg_t out = {.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER};
+    size_t room;
+    *jpeg = jpeg_alloc_encoder_mem((size_t) w * h, &out, &room);
+    const jpeg_encode_cfg_t cfg = {
+        .width = w, .height = h, .src_type = JPEG_ENCODE_IN_FORMAT_RGB565, .sub_sample = JPEG_DOWN_SAMPLING_YUV420,
+        .image_quality = QUALITY,
+    };
+    uint32_t made = 0;
+    esp_err_t ret = *jpeg ? jpeg_encoder_process(encoder, &cfg, picture, (uint32_t) w * h * 2, *jpeg, room, &made) : ESP_ERR_NO_MEM;
+    jpeg_del_encoder_engine(encoder);
+    if (ret != ESP_OK) {
+        free(*jpeg);
+        *jpeg = NULL;
+    }
+    *size = made;
+    return ret;
+}
+
+
+static esp_err_t take(int fd, uint8_t **jpeg, size_t *size, camera_took_t *took, int64_t began) {
+    int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    struct v4l2_format format = {.type = type};
+    ESP_RETURN_ON_FALSE(ioctl(fd, VIDIOC_G_FMT, &format) == 0, ESP_FAIL, TAG, "no format");
+    format.fmt.pix.pixelformat = V4L2_PIX_FMT_RGB565;
+    ESP_RETURN_ON_FALSE(ioctl(fd, VIDIOC_S_FMT, &format) == 0, ESP_FAIL, TAG, "it does not give RGB565");
+    took->width = format.fmt.pix.width, took->height = format.fmt.pix.height;
+    const struct timeval wait = {.tv_sec = WAIT_MS / 1000, .tv_usec = WAIT_MS % 1000 * 1000};
+    ESP_RETURN_ON_FALSE(ioctl(fd, VIDIOC_S_DQBUF_TIMEOUT, &wait) == 0, ESP_FAIL, TAG, "no time limit");
+
+    struct v4l2_requestbuffers req = {.count = BUFFERS, .type = type, .memory = V4L2_MEMORY_MMAP};
+    ESP_RETURN_ON_FALSE(ioctl(fd, VIDIOC_REQBUFS, &req) == 0, ESP_ERR_NO_MEM, TAG, "no room for its pictures");
+    uint8_t *pictures[BUFFERS];
+    for (int i = 0; i < BUFFERS; i++) {
+        struct v4l2_buffer b = {.type = type, .memory = V4L2_MEMORY_MMAP, .index = i};
+        ESP_RETURN_ON_FALSE(ioctl(fd, VIDIOC_QUERYBUF, &b) == 0, ESP_FAIL, TAG, "no picture %d", i);
+        pictures[i] = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, b.m.offset);
+        ESP_RETURN_ON_FALSE(pictures[i] && ioctl(fd, VIDIOC_QBUF, &b) == 0, ESP_FAIL, TAG, "picture %d not given", i);
+    }
+    ESP_RETURN_ON_FALSE(ioctl(fd, VIDIOC_STREAMON, &type) == 0, ESP_FAIL, TAG, "it does not start");
+    esp_err_t ret = ESP_OK;
+    for (int n = 0; n <= SETTLE && ret == ESP_OK; n++) {
+        struct v4l2_buffer b = {.type = type, .memory = V4L2_MEMORY_MMAP};
+        if (ioctl(fd, VIDIOC_DQBUF, &b) != 0) {
+            ESP_LOGE(TAG, "nothing came after %d pictures", n);
+            ret = ESP_ERR_TIMEOUT;
+            break;
+        }
+        if (n == 0) {
+            took->first_ms = (esp_timer_get_time() - began) / 1000;
+        }
+        if (n == SETTLE) {
+            ret = encode(pictures[b.index], took->width, took->height, jpeg, size);
+        }
+        ioctl(fd, VIDIOC_QBUF, &b);
+    }
+    ioctl(fd, VIDIOC_STREAMOFF, &type);
+    return ret;
+}
+
+
+void camera_start(bool (*shown)(bool on)) {
+    show_on = shown;
+    one = xSemaphoreCreateMutexStatic(&memory);
+}
+
+
+esp_err_t camera_take(uint8_t **jpeg, size_t *size, camera_took_t *took) {
+    *jpeg = NULL, *size = 0, *took = (camera_took_t) {0};
+    if (!one) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(one, portMAX_DELAY);
+    if (!show_on(true)) {
+        ESP_LOGE(TAG, "its light on the screen could not be shown: no picture");
+        show_on(false);
+        xSemaphoreGive(one);
+        return ESP_ERR_TIMEOUT;
+    }
+    const int64_t began = esp_timer_get_time();
+    esp_err_t ret = bsp_camera_start(NULL);
+    if (ret == ESP_OK) {
+        took->start_ms = (esp_timer_get_time() - began) / 1000;
+        const int fd = open(BSP_CAMERA_DEVICE, O_RDONLY);
+        ret = fd >= 0 ? take(fd, jpeg, size, took, began) : ESP_ERR_NOT_FOUND;
+        if (fd >= 0) {
+            close(fd);
+        }
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_video_deinit());
+    }
+    ESP_ERROR_CHECK_WITHOUT_ABORT(bsp_feature_enable(BSP_FEATURE_CAMERA, false));
+    show_on(false);
+    took->take_ms = (esp_timer_get_time() - began) / 1000;
+    ESP_LOGI(TAG, "%s: %d x %d, %u bytes, on after %lu ms, first picture %lu ms, done %lu ms", esp_err_to_name(ret), took->width,
+             took->height, (unsigned) *size, (unsigned long) took->start_ms, (unsigned long) took->first_ms, (unsigned long) took->take_ms);
+    xSemaphoreGive(one);
+    return ret;
+}

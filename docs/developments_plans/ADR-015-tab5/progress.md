@@ -199,3 +199,24 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
 - **Nobody else chooses:** no setting for clothes or place in either device's list; `/wear` and `/go` refuse while her own agent is on, and say why.
 - **Her own room:** asked "Can I see your room?", Claude-chan went to her bedroom and told of her books, telescope and daisies. The character changed to DeepSeek-chan, she stood in hers, with the porthole; she went to the beach when asked in Chinese, and changed back, Claude-chan was at the beach.
 - **On the unit** (it has no places): its settings no longer list clothes, and asked in the chat she put on her hoodie herself.
+
+## Xiaoman's character (2026-12-24)
+
+**Verdict: she answers as herself, on the computer and on the Tab5; the owner has not read her yet.**
+
+- **From where:** her persona in the Asuna project (`packages/personas/xiaoman/seeds/persona.md`), put into the form of the other girls' characters: light and direct, a wit that is never mean, tidy, fond of small puzzles, free to say no. Her looks are from her character sheet.
+- **Not her memory:** what happened in Asuna is not here, and she is told to say so. Asked about it, she did, and offered to listen and write it down.
+- **Six messages on the computer,** in Chinese and English: a shopping list sorted by shop, her age worked out from the date, a tired evening answered without a speech.
+- **On the Tab5:** asked to see her room, she went there. She was told 21:17 and said eleven o'clock: the model's slip, not the clock's.
+
+## The camera, and its green dot (2026-12-24)
+
+**Verdict: the camera works with ESP-IDF 6.1.1 on this Tab5, a chip below revision 3.0.** What M5Stack warned of did not happen, with the driver's version 2.6.0.
+
+- **One picture** (1280 x 720, JPEG, about 85 KB) takes 1.2 s from switched off to switched off again: 0.12 s to start, the first picture at 0.17 s, and a second for it to find the light and the white. More than thirty taken, up to twelve in a row: none failed, no memory lost, and she went on moving.
+- **Its light and white** are measured by a part of the driver that is off by default; without it the picture is nearly black and green.
+- **Its tuning did not fit this chip,** which has one matrix for colour correction and white balance together and refuses it whole when a value is over 4. The driver's tuning goes over it in a lamp's light and in daylight: the log said 6.03, and there was no white balance at all. `tools/camera/make_tuning.py` makes ours, each light's colour correction held back until it fits.
+- **Left: a violet cast,** strongest in the dark parts, seen in a dim room with a lamp and a screen in the picture. Perhaps the sensor's black level, which this chip cannot take away. To be judged in a lit room.
+- **The local model sees it:** a corner of a wall or ceiling, the edge of an object on the left, a bright light at the bottom right, a purple hue. 6.5 s at full size, 2.1 s at 640 x 360, with as much understood.
+- **The green dot** is in the screen's very corner, over every page: seen over her, the history and the settings. It stays 2.5 s at least, as a picture is too short to notice. A dark screen lights up first, and if the dot cannot be shown, no picture is taken.
+- **The remote control's `/screen`** left out what lies over all pages, the dot too; it shows it now.

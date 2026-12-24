@@ -1,8 +1,10 @@
 #include "remote.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "camera.h"
 #include "card.h"
 #include "chinese.h"
 #include "display_stats.h"
@@ -32,6 +34,7 @@ static const char HELP[] =
     "GET  /tasks?ms=2000             every task over a window: its share of both cores, priority, core, stack left\n"
     "GET  /log?from=N                the log from position N (header X-Log-Next: where the next read starts)\n"
     "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
+    "GET  /camera                    a picture from its camera (JPEG); it is on only for the second or two this takes\n"
     "POST /face                      the body is a girl's face (tools/face_bake/board/tab5/<name>.bin), which goes on the\n"
     "                                card and makes her the girl here; restarts\n"
     "GET  /locations                 where she is, and the places she can be in\n"
@@ -78,6 +81,21 @@ static esp_err_t stats_get(httpd_req_t *req) {
 }
 
 
+static esp_err_t camera_get(httpd_req_t *req) {
+    uint8_t *jpeg;
+    size_t size;
+    camera_took_t took;
+    const esp_err_t ret = camera_take(&jpeg, &size, &took);
+    if (ret != ESP_OK) {
+        return web_reply(req, "503 Service Unavailable", "text/plain", "no picture: the log says why\n");
+    }
+    httpd_resp_set_type(req, "image/jpeg");
+    const esp_err_t sent = httpd_resp_send(req, (const char *) jpeg, size);
+    free(jpeg);
+    return sent;
+}
+
+
 static void status_own(char *out, size_t size) {
     static const char *const CARD[] = {[CARD_NONE] = "none", [CARD_NOT_HERS] = "no xiaoman folder", [CARD_READY] = "ready"};
     char keys[192], her[320], lights[80], screen[320], place[80];
@@ -96,6 +114,7 @@ esp_err_t remote_start(void) {
         {.uri = "/type", .method = HTTP_POST, .handler = type_post},
         {.uri = "/applications", .method = HTTP_POST, .handler = applications_post},
         {.uri = "/stats", .method = HTTP_GET, .handler = stats_get},
+        {.uri = "/camera", .method = HTTP_GET, .handler = camera_get},
         {.uri = "/face", .method = HTTP_POST, .handler = girl_face_post},
         {.uri = "/locations", .method = HTTP_GET, .handler = locations_get},
         {.uri = "/go", .method = HTTP_POST, .handler = location_go_post},

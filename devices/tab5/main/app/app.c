@@ -2,6 +2,8 @@
 // screen, the power and the keyboard, the web interface, then the radio. Nothing waits on a part that may be missing:
 // without a card, a keyboard or a radio it starts all the same, and says what it lacks.
 
+#include "camera.h"
+#include "camera_dot.h"
 #include "card.h"
 #include "chinese.h"
 #include "crash_report.h"
@@ -117,6 +119,7 @@ void app_main(void) {
         screen_watch();
         location_start();
         panel_light(panel_brightness());
+        camera_start(camera_dot);
     } else {
         ESP_LOGE(TAG, "No screen: the panel or its touch did not start");
     }

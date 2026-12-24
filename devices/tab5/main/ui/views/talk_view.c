@@ -6,6 +6,7 @@
 
 #include "chat_feed.h"
 #include "chinese.h"
+#include "camera_dot.h"
 #include "chinese_view.h"
 #include "choices_view.h"
 #include "esp_timer.h"
@@ -667,13 +668,13 @@ static void make_top(lv_obj_t *screen) {
 
 
 int talk_view_over(lv_area_t *out) {
-    int n = 0;
+    int n = camera_dot_over(out) ? 1 : 0;
     if (settings_view_shown()) {
-        lv_obj_get_coords(settings_view_panel(), &out[0]);
-        return 1;
+        lv_obj_get_coords(settings_view_panel(), &out[n]);
+        return n + 1;
     }
-    lv_obj_t *const over[TALK_OVER_MAX] = {box.box, box.tag, typed.line, chinese_view_bar(), choices_view_area(), corner};
-    for (int i = 0; i < TALK_OVER_MAX; i++) {
+    lv_obj_t *const over[TALK_OVER_MAX - 1] = {box.box, box.tag, typed.line, chinese_view_bar(), choices_view_area(), corner};
+    for (int i = 0; i < TALK_OVER_MAX - 1; i++) {
         if (!lv_obj_is_hidden(over[i])) {
             lv_obj_get_coords(over[i], &out[n++]);
         }
