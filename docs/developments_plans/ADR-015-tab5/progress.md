@@ -185,3 +185,17 @@ Not tried: turning the Wi-Fi off, Forget network, and the page with the set-up c
   - **Found on the way:** a match in the learned words alone kept places in a table of 100 from being freed, and nothing checks its end. With the lookup fixed, a last letter typed and deleted 300 times ran over it for each of 8 learned words; it stays at 8 places now.
 - **On the computer, after these:** 780,000 random steps and 480,000 sequences made to find a failing pick: none fails (before, about one step in 40,000). With nothing learned, every list of two syllables is as it was.
 - **On the Tab5:** `tunang`, `xinang`, `anang` and `jinang` with the picks that failed, a word taught and picked, and a last letter typed and deleted 240 times: no restart, at most 15 ms of drawing at a time.
+
+## Locations, and what is hers alone to choose (2026-12-24)
+
+**Verdict: works on the Tab5 with her own agent.** Asked in the chat "Shall we go up to the school roof for some air? And maybe put on something warm", Claude-chan put on her sweater and went to the roof by herself, and said so.
+
+- **The pictures:** eleven shared places and three bedrooms, 41 pictures by the local Qwen. A place's other lights are edits of its one picture, about 42 s each, and the place itself does not move. The service draws sides of a multiple of 32, so 16 rows are added for it and cut off again; without them the picture came back stretched.
+- **Drawn again, because they could be mistaken:** the classroom's sunset (like its day), the cafe's (like its night), the server room at night (nearly black), a first bedroom (like the living room by day). A prompt that names who lives in a room draws her in it: the prompts describe the room only.
+- **Going there:** 0.14 s to read the picture from the card (1.8 MB), 0.35 s to black, 0.35 s up again.
+- **The fade:** about 22 steps a second. Through a second whole picture in the PSRAM it was 12. Now strips are darkened in the internal memory, in LVGL's own drawing buffer, which is free between two drawings, and go to the panel while the next is made. What LVGL draws itself (round corners, the time) it tints as much.
+- **Tried in the middle of a fade:** the history opened, the settings opened, going twice at once, the screen dark. Each ended in the right place, all lit.
+- **The light by the clock:** the time zone set to Japan's made it day within 20 s, and back.
+- **Nobody else chooses:** no setting for clothes or place in either device's list; `/wear` and `/go` refuse while her own agent is on, and say why.
+- **Her own room:** asked "Can I see your room?", Claude-chan went to her bedroom and told of her books, telescope and daisies. The character changed to DeepSeek-chan, she stood in hers, with the porthole; she went to the beach when asked in Chinese, and changed back, Claude-chan was at the beach.
+- **On the unit** (it has no places): its settings no longer list clothes, and asked in the chat she put on her hoodie herself.

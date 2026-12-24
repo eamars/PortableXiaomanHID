@@ -24,9 +24,8 @@ CSS = """
 *{box-sizing:border-box}
 body{margin:0;width:1280px;height:720px;overflow:hidden;position:relative;color:#f3f1f8;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;
  background:radial-gradient(900px 500px at 78% 12%,#ffcf9e 0,#f09a86 28%,#8f6a9c 58%,#39406f 100%)}
-.floor{position:absolute;inset:0;background:linear-gradient(#171b3500 45%,#171b35d0)}
 .her{position:absolute;left:-98px;top:20px}
-.top{position:absolute;top:0;right:0;height:72px;display:flex;align-items:center;gap:22px;font-size:22px;padding:0 26px}
+.top{position:absolute;top:10px;right:12px;height:52px;border-radius:26px;background:rgba(23,26,52,.6);display:flex;align-items:center;gap:22px;font-size:22px;padding:0 22px 0 34px}
 .box{position:absolute;left:410px;top:430px;width:846px;height:200px;border-radius:18px;background:#171a34;border:1px solid #ffffff33;
  padding:44px 90px 0 32px;font-size:30px;line-height:1.5}
 .name{position:absolute;left:436px;top:404px;height:52px;border-radius:12px;padding:0 26px;font-size:28px;display:flex;align-items:center;background:#3f5fb5}
@@ -70,7 +69,7 @@ HINT = "<div class=in><span class=mode>中</span><span class=hint><span class=cu
 
 
 def scene(face, body):
-    return f"<div class=floor></div><img class=her src={face}.png>{TOP}{body}"
+    return f"<div class=home></div><img class=her src={face}.png>{TOP}{body}"
 
 
 def box(who, text, you=False):
@@ -89,7 +88,7 @@ SCREENS = {
     "4_choices": scene("happy", box("DeepSeek-chan", "今晚想吃什么？我陪你。") +
                        '<div class="choice pick" style="top:112px">面条</div><div class=choice style="top:204px">火锅</div>'
                        '<div class=choice style="top:296px">还不饿</div>' + HINT),
-    "5_history": scene("smile", "<div class=dim></div>" + '<div class=top style="left:26px;right:auto;font-size:28px">'
+    "5_history": scene("smile", "<div class=dim></div>" + '<div class=top style="left:0;right:auto;background:none;font-size:28px">'
                        "<span style='font-size:34px'>‹</span><span>History</span></div><div class=hist>"
                        "<div class='who u'>You</div><div>今天好累。</div>"
                        "<div class=who>DeepSeek-chan</div><div>辛苦了。先坐一会儿，水在你左手边。</div>"
