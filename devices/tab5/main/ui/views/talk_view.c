@@ -42,6 +42,8 @@
 #define LINE_Y 646
 #define LINE_W 1232
 #define LINE_H 62
+#define TOP_W 238
+#define TOP_H 52
 #define LINE_RADIUS 14
 #define LINE_PAD 24
 #define TYPED_X 74                  // after the language's sign
@@ -108,7 +110,7 @@ static struct {
 } typed;
 
 static lv_obj_t *talk;              // all of this view
-static lv_obj_t *clock_text, *battery_text;
+static lv_obj_t *corner, *clock_text, *battery_text;
 
 
 static void set_text(lv_obj_t *label, const char *text) {
@@ -637,10 +639,19 @@ static void make_line(lv_obj_t *screen) {
 }
 
 
+// The time, the battery and the gear
 static void make_top(lv_obj_t *screen) {
-    lv_obj_t *gear = plain(screen);
-    lv_obj_set_size(gear, 88, 72);
-    lv_obj_align(gear, LV_ALIGN_TOP_RIGHT, 0, 0);
+    corner = plain(screen);
+    lv_obj_set_size(corner, TOP_W, TOP_H);
+    lv_obj_align(corner, LV_ALIGN_TOP_RIGHT, -12, 10);
+    lv_obj_set_clickable(corner, false);
+    lv_obj_set_style_radius(corner, TOP_H / 2, 0);
+    lv_obj_set_style_bg_color(corner, C_BOX, 0);        // read before any place, a bright window too
+    lv_obj_set_style_bg_opa(corner, LV_OPA_60, 0);
+    lv_obj_t *gear = plain(corner);
+    lv_obj_set_size(gear, 72, TOP_H);
+    lv_obj_set_ext_click_area(gear, 12);
+    lv_obj_align(gear, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_set_clickable(gear, true);
     lv_obj_add_event_cb(gear, open_settings, LV_EVENT_CLICKED, NULL);
     lv_obj_t *sign = lv_label_create(gear);
@@ -648,10 +659,10 @@ static void make_top(lv_obj_t *screen) {
     lv_obj_set_style_text_color(sign, C_TEXT, 0);
     lv_label_set_text(sign, LV_SYMBOL_SETTINGS);
     lv_obj_center(sign);
-    battery_text = text(screen, TEXT_22, C_TEXT);
-    lv_obj_align(battery_text, LV_ALIGN_TOP_RIGHT, -90, 20);
-    clock_text = text(screen, TEXT_22, C_TEXT);
-    lv_obj_align(clock_text, LV_ALIGN_TOP_RIGHT, -164, 20);
+    battery_text = text(corner, TEXT_22, C_TEXT);
+    lv_obj_align(battery_text, LV_ALIGN_RIGHT_MID, -72, 0);
+    clock_text = text(corner, TEXT_22, C_TEXT);
+    lv_obj_align(clock_text, LV_ALIGN_RIGHT_MID, -148, 0);
 }
 
 
@@ -661,7 +672,7 @@ int talk_view_over(lv_area_t *out) {
         lv_obj_get_coords(settings_view_panel(), &out[0]);
         return 1;
     }
-    lv_obj_t *const over[TALK_OVER_MAX] = {box.box, box.tag, typed.line, chinese_view_bar(), choices_view_area()};
+    lv_obj_t *const over[TALK_OVER_MAX] = {box.box, box.tag, typed.line, chinese_view_bar(), choices_view_area(), corner};
     for (int i = 0; i < TALK_OVER_MAX; i++) {
         if (!lv_obj_is_hidden(over[i])) {
             lv_obj_get_coords(over[i], &out[n++]);

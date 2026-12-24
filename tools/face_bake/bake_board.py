@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 import animation
-import make_scene
+import make_location
 import touch_map
 
 HERE = pathlib.Path(__file__).parent
@@ -34,8 +34,8 @@ LAYOUTS = {"face": {"panel": LANDSCAPE, "cx": 450, "cy": 446, "s": .94},     # t
            "talk": {"panel": LANDSCAPE, "cx": 352, "cy": 452, "s": .62},
            "portrait": {"panel": PORTRAIT, "cx": 450, "cy": 525, "s": .58}}
 # The Tab5 (ADR-015): her whole layer set, the same square for every girl, `set` px wide with its corner `at` this place,
-# on the part of the screen she is drawn on (`panel`, its left side). Over a scene: nothing black is baked behind her
-TAB5 = {"tab5": {"panel": (620, 720), "set": 700, "at": (-98, 20), "scene": True}}
+# on the part of the screen she is drawn on (`panel`, its left side). In a location: nothing black is baked behind her
+TAB5 = {"tab5": {"panel": (620, 720), "set": 700, "at": (-98, 20), "location": True}}
 DEVICES = {"face": LAYOUTS, "tab5": TAB5}
 FORMAT_RGB565, FORMAT_RGB565A8 = 0, 1
 
@@ -330,14 +330,14 @@ def bake_layers(name, preview, device="face"):
                 scaled[key] = e
 
         # What turns with her head behind her face (her back hair, her ears) as one opaque picture, on black over all
-        # she covers (over a scene: with its own soft edges, nothing black): at the panel's scale a turn moves these parts by under 2 px, so they move together, by the back
+        # she covers (in a location: with its own soft edges, nothing black): at the panel's scale a turn moves these parts by under 2 px, so they move together, by the back
         # hair's depth. Her body, which does not turn, is one picture over it (none of her ears lies on her body)
         back = [k_ for k_ in spec["order"] if k_ in BACK and k_ in scaled]
         body = [k_ for k_ in spec["order"] if k_ in BODY and k_ in scaled]
         x0 = min(scaled[k_][0] for k_ in back + body); y0 = min(scaled[k_][1] for k_ in back + body)
         x1 = max(scaled[k_][0] + scaled[k_][2].shape[1] for k_ in back + body)
         y1 = max(scaled[k_][1] + scaled[k_][2].shape[0] for k_ in back + body)
-        canvas = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0 if L.get("scene") else 255))
+        canvas = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0 if L.get("location") else 255))
         for k_ in back:
             bx, by, a = scaled.pop(k_)
             canvas.alpha_composite(Image.fromarray(a), (bx - x0, by - y0))
@@ -430,7 +430,7 @@ def bake_layers(name, preview, device="face"):
 
         sheet, drawn = None, []
         if preview:                                      # her calm face on the panel, as the board draws it
-            sheet = make_scene.part(size, name) if L.get("scene") else Image.new("RGBA", size, (0, 0, 0, 255))
+            sheet = make_location.part(size) if L.get("location") else Image.new("RGBA", size, (0, 0, 0, 255))
             sheet.alpha_composite(canvas, (max(back_at[0], 0), max(back_at[1], 0)),
                                   (max(-back_at[0], 0), max(-back_at[1], 0)))
         # In the layer set's order; her body (made from her body's layers and her rest) where her rest is, behind her face

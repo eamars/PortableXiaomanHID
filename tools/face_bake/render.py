@@ -12,7 +12,7 @@ ADR-013: None for her own outfit, nothing on her head, no makeup), wear_kind (th
 "makeup" or None), outfit_from, accessory_from and look_from (what she wore before it) and wear_new and wear_old (0 to 255: the new item's and the
 old one's opacity through it, `wear_opa`). Both return an RGB image of the panel, each
 colour as RGB565 expanded by shifts, as the unit's own screen grab gives it. On the Tab5's layout she is drawn over a
-scene (make_scene.py), on the unit's over black.
+location (make_location.py: SHOWN), on the unit's over black.
 """
 
 import json
@@ -23,7 +23,7 @@ import struct
 import numpy as np
 from PIL import Image
 
-import make_scene
+import make_location
 
 HERE = pathlib.Path(__file__).parent
 CHARACTERS = HERE / "characters"
@@ -131,11 +131,11 @@ def blend(fg, bg, a):
     return (r | (r >> 16)).astype(np.uint16)
 
 
-def panel(layout, name):
-    """A layout's size, and what is behind her on it: her scene as RGB565, or None for black."""
+def panel(layout):
+    """A layout's size, and what is behind her on it: a location as RGB565, or None for black."""
     import bake_board
     L = {k: v for d in bake_board.DEVICES.values() for k, v in d.items()}[layout]
-    return tuple(L["panel"]), make_scene.rgb565_part(L["panel"], name) if L.get("scene") else None
+    return tuple(L["panel"]), make_location.rgb565_part(L["panel"]) if L.get("location") else None
 
 
 class Board:
@@ -144,7 +144,7 @@ class Board:
         self.layout = layout
         meta = dict(l.split(" ", 1) for l in self.pack[f"{layout}/meta"]["text"].strip().split("\n"))
         self.turn = float(meta["turn"])
-        self.size, self.behind = panel(layout, self.pack["name"]["text"])
+        self.size, self.behind = panel(layout)
         dip = pack_animation(self.pack)["blink"]["dip"]
         self.dip_down, self.dip_in = dip.get("down", 0), dip.get("in", 0)
         lines = self.pack.get("wardrobe", {}).get("text", "").splitlines()
@@ -264,7 +264,7 @@ class Design:
         self.spec = json.loads((self.folder / "layers.json").read_text(encoding="utf-8"))
         place = bake_board.placements(name, self.spec)[layout]
         self.k, self.t, self.turn_px = place["k"], place["t"], self.spec["turn_px"]
-        self.size, self.behind = panel(layout, name)
+        self.size, self.behind = panel(layout)
         L = self.spec["layers"]
         pad = int(self.turn_px) + 4
         W, H = self.size                                 # the canvas covers her layers and the whole panel

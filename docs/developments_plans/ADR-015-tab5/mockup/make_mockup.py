@@ -5,7 +5,6 @@ usage (repo venv):  venv\\Scripts\\python.exe docs\\developments_plans\\ADR-015-
 import json
 import math
 import pathlib
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,7 +46,7 @@ body{margin:0;width:1280px;height:720px;overflow:hidden;position:relative;color:
 .hist{position:absolute;left:120px;right:120px;top:84px;bottom:0;font-size:26px;line-height:1.5}
 .hist div{margin-bottom:8px}.who{font-size:24px;margin-top:14px;color:#a9bdf5}.who.u{color:#ffb98a}
 .th{color:#a9a6c2;font-size:24px;border-left:3px solid #5d5b80;padding-left:16px}.tl{color:#8fd6cf;font-size:22px}.nt{color:#8a88a3;font-size:22px}
-.home{position:absolute;inset:0;background:url(scene.png)}
+.home{position:absolute;inset:0;background:url(location.png)}
 .set{position:absolute;left:560px;top:24px;width:696px;height:672px;border-radius:18px;background:#171a34;border:1px solid #ffffff33;overflow:hidden}
 .set .head{height:76px;display:flex;align-items:center;font-size:30px;padding:0 30px;gap:18px}.set .x{margin-left:auto;font-size:32px}
 .tabs{height:56px;display:flex;gap:8px;padding:0 22px;font-size:26px}
@@ -120,13 +119,13 @@ def row(label, value, more="›", at=False):
 
 SCREENS.update({
     "7_settings": settings("smile", tabs("Her") + "<div class=rows>" + row("Her agent", True) + row("Character", "DeepSeek-chan") +
-                           row("Outfit", "maid", at=True) + row("On her head", "none") + row("Makeup", "none") +
-                           row("Time zone", "New Zealand") + row("Engine URL", "http://192.168.1.10:1919/…") +
+                           row("Time zone", "New Zealand", at=True) + row("Engine URL", "http://192.168.1.10:1919/…") +
                            row("Engine key", "not set") + row("Engine model", "qwen38") + "</div>"),
-    "8_settings_choice": settings("hoodie", "<div class=head><span>‹</span><span>Outfit</span><span class=x>✕</span></div>"
-                                  "<div class=rows style='top:76px'><div class=about>What she wears, of her face's wardrobe</div>" +
-                                  "".join(f"<div class='r{' on' if o == 'hoodie' else ''}'>{o}</div>"
-                                          for o in ("maid", "sailor", "sweater", "hoodie", "claude_blouse")) + "</div>"),
+    "8_settings_choice": settings("smile", "<div class=head><span>‹</span><span>Time zone</span><span class=x>✕</span></div>"
+                                  "<div class=rows style='top:76px'><div class=about>The local time she reads</div>" +
+                                  "".join(f"<div class='r{' on' if o == 'New Zealand' else ''}'>{o}</div>"
+                                          for o in ("New Zealand", "Australia: Sydney, Melbourne", "Australia: Brisbane", "Japan, Korea",
+                                                    "China, Singapore, Perth")) + "</div>"),
     "9_settings_typed": settings("smile", "<div class=head><span>‹</span><span>Engine URL</span><span class=x>✕</span></div>"
                                  "<div class=rows style='top:76px'><div class=about>Where her engine answers, as Anthropic's Messages API: a "
                                  "computer at home (http://192.168.1.10:1919/v1/messages) or a service "
@@ -137,19 +136,13 @@ SCREENS.update({
 })
 
 
-def cut_out(name, expression, to, outfit=None):
+def cut_out(name, expression, to):
     """Her picture in one expression with nothing behind it: from her layers over white and over black"""
     folder = BAKE / "characters" / name / "layers"
     spec = json.loads((folder / "layers.json").read_text(encoding="utf-8"))
     # `compose` leaves out her body beyond the crop (`rest`), which the board draws: here it goes by its path instead
     rest = "../layers/rest"
     x, y, w, h = spec["layers"][rest] = spec["layers"]["rest"]
-    if outfit:
-        for part, place in json.loads((folder.parent / "wardrobe" / outfit / "layers.json").read_text(encoding="utf-8"))["layers"].items():
-            worn = f"../wardrobe/{outfit}/{part}"
-            spec["layers"][worn] = place
-            spec["order"] = [worn if p in (part, f"../layers/{part}") else p for p in spec["order"]]
-        x, y, w, h = spec["layers"][f"../wardrobe/{outfit}/rest"]
     size = spec["size"][0]
     spec["size"] = [size, max(size, y + h)]
     spec["order"] = [rest if part == "rest" else part for part in spec["order"]]
@@ -167,8 +160,7 @@ def main():
         t = pathlib.Path(t)
         for e in ("smile", "thinking", "happy"):
             cut_out(name, e, t / f"{e}.png")
-        cut_out(name, "smile", t / "hoodie.png", "hoodie")
-        shutil.copy(BAKE / "characters" / name / "scene.png", t)
+        Image.open(BAKE / "locations" / "living_room_night.webp").save(t / "location.png")
         for screen, body in SCREENS.items():
             if len(sys.argv) > 2 and not screen.startswith(tuple(sys.argv[2:])):
                 continue

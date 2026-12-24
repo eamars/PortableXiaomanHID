@@ -7,6 +7,7 @@
 #include "girl.h"
 #include "her.h"
 #include "loader.h"
+#include "location.h"
 #include "panel.h"
 #include "settings.h"
 #include "standby.h"
@@ -61,9 +62,12 @@ static const setting_t OWN[] = {
      SETTING_ACTION, true, NULL, NULL, reset_set, NULL},
 };
 
+static const setting_t HERS[] = {{.key = "location", .set = location_go}};
+
 void settings_tab5_start(void) {
     static const settings_device_t TAB5 = {
         .own = OWN, .own_count = sizeof OWN / sizeof OWN[0], .has_face = girl_there, .put_on_face = girl_change,
+        .hers = HERS, .hers_count = sizeof HERS / sizeof HERS[0],
     };
     settings_start(&TAB5);
 }

@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "esp_err.h"
+#include "esp_http_server.h"
 
 // Her settings, one description each (ADR-009), for the pages on the device and the page in a browser alike: what
 // each is called, which page it is on, what it takes, and how it is read and changed. Each stays stored where its
@@ -44,6 +45,9 @@ const setting_t *settings_find(const char *key);
 typedef struct {
     const setting_t *own;           // its own settings, after the shared ones
     size_t own_count;
+    // What is hers alone to change on this device beside her clothes (settings_hers): of each only its key and set
+    const setting_t *hers;
+    size_t hers_count;
     // Where the faces lie at hand and hers changes with her character: whether that character has one, and hers from now on.
     // NULL: her face is uploaded by itself
     bool (*has_face)(const char *character);
@@ -56,14 +60,18 @@ void settings_start(const settings_device_t *device);
 
 // The requests for them over the network, and the page in a browser; after web_start
 esp_err_t settings_web_start(void);
+// Whether a request may change what is hers alone: only while her own agent is off, for another agent that drives her.
+// False: it has been answered
+bool settings_web_hers(httpd_req_t *req);
 
 // Change a setting by its key (an action: do it), and wait for it to be made. False, with why in err, if it is
 // unknown, or the value is not one it takes
 bool settings_set(const char *key, const char *value, char *err, size_t err_size);
-// The same, saying who changes it, in words ("you": she herself; "the remote control"), for a setting whose change
-// she is told of (her wardrobe); settings_set is the owner on a settings page. While a setter runs, on the settings'
-// task, settings_changed_by says it ("" for the owner)
-bool settings_set_by(const char *key, const char *value, const char *by, char *err, size_t err_size);
+// What is hers alone to change (the owner's decision): "outfit", "accessory", "makeup", and what the device adds. On no
+// settings page, and no request for the settings reaches it; only the agent that drives her does. `by`: who that is, in
+// words ("you": her own agent), for what she is told. While a setter runs, on the settings' task, settings_changed_by
+// says it
+bool settings_hers(const char *key, const char *value, const char *by, char *err, size_t err_size);
 const char *settings_changed_by(void);
 
 // Put on an item of her wardrobe by her own choice: her dress tool

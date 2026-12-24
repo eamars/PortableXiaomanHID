@@ -133,6 +133,13 @@ typedef struct {
     bool (*dress)(const char *kind, const char *item, char *out, size_t out_size);
     // What she wears now, in words
     void (*worn)(char *out, size_t n);
+    // The places she can be in on the device's screen (ADR-015): lines "<name><TAB><what it is>". NULL, or no function:
+    // none, and no go tool
+    const char *(*places)(void);
+    // Takes her there: true with what to tell her in out, or false with why
+    bool (*go)(const char *place, char *out, size_t out_size);
+    // Where she is now, in words
+    void (*where)(char *out, size_t n);
 } hx_ui_t;
 
 // ---- the agent ----
@@ -152,6 +159,9 @@ typedef struct {
     char *wardrobe;       // her wardrobe's text, ours: the names below point into it
     const char *wear_kind[24], *wear_name[24];
     int n_wear;
+    char *places;         // her places' text, ours: the names below point into it
+    const char *place_name[24];
+    int n_places;
     bool silent;          // she chose to let this turn pass without a word (stay_silent)
     char declined[48];    // her engine declined her last request (its category): she is told at her next turn
     // Summing up (ADR-011)

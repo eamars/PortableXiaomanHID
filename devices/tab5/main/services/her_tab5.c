@@ -6,6 +6,7 @@
 
 #include "card.h"
 #include "her.h"
+#include "location.h"
 #include "power.h"
 #include "questions.h"
 #include "settings.h"
@@ -49,9 +50,15 @@ static bool dark(void) {
 }
 
 
+static bool go(const char *place, char *err, size_t err_size) {
+    return settings_hers("location", place, "you", err, err_size);
+}
+
+
 void her_tab5_start(void) {
     static const her_device_t TAB5 = {
         .storage = STORAGE, .mount = mount, .sensors = sensors, .dress = settings_dress, .say = say, .dark = dark, .earlier = true,
+        .places = location_places, .go = go, .where = location_words,
     };
     questions_start();
     her_start(&TAB5);

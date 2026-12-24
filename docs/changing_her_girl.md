@@ -79,9 +79,9 @@ venv\Scripts\python.exe tools/remote/xh.py harness-setup harness/settings/local.
 
 (DeepSeek-chan's is `harness/settings/deepseek.json`. Xiaoman has no character of her own yet: with her face on, her agent runs one of the others.) The `--tz` value is New Zealand time; without it she reads the time as UTC (you can change it afterwards in Settings › Her › Time zone). This also replaces her engine settings with this computer's address on port 1919, so after it, check Settings › Her › Engine URL points at the computer running her engine.
 
-## Changing what she wears
+## What she wears
 
-Her outfit, what she wears on her head and her makeup are settings, not a new face. They change at once, with no restart: Settings › Her › Outfit, On her head and Makeup, on the unit or in the browser page. Each girl's face brings her own wardrobe, so the choices change with the girl. Making a new outfit is in [AGENTS.md](../AGENTS.md) (her wardrobe, ADR-013).
+She decides it herself, and so where she is on the Tab5: there is no setting for either. Ask her in the chat; whether she does it is up to her. Each girl's face brings her own wardrobe. Making a new outfit, or a new place, is in [AGENTS.md](../AGENTS.md).
 
 ## If something goes wrong
 

@@ -21,11 +21,15 @@ It is an application the planning station's loader starts from the SD card, besi
 - The motion sensor does not fit a device held and typed on: on the Tab5 it stays off (2026-12-24).
 - DeepSeek-chan first. The local Qwen image service may make what pictures are needed, such as the background.
 - The scene behind her fits her: a maid at home or in a server room; no great effort there. Later perhaps a change of settings, as a real galgame has.
+- (Later on 2026-12-24) What is behind her is called her **location**. The locations are shared by all the girls, and there are several real ones, as in a galgame, each by day, at sunset and at night. They must be easy to tell apart, by their pictures and by their names.
+- (The same day) Each girl has a bedroom of her own, in a style that fits her personality and her background.
+- (The same day) Going from one place to another is shown as a galgame does, the picture going dark and coming back.
+- (The same day) What she wears and where she is are hers alone to choose, through her agent. The user has no setting for them.
 - The keyboard's two lights show her model's status and other information, by a colour code, as the planning station uses them.
 
 ## The screens
 
-Drawn at the Tab5's own 1280 × 720 from her real layers, by [mockup/make_mockup.py](mockup/make_mockup.py). The firmware matches them. The sunset is a placeholder (each girl has her own scene); the name on the box is the one of whoever answers.
+Drawn at the Tab5's own 1280 × 720 from her real layers, by [mockup/make_mockup.py](mockup/make_mockup.py). The firmware matches them. The name on the box is the one of whoever answers.
 
 | | |
 |---|---|
@@ -36,7 +40,7 @@ Drawn at the Tab5's own 1280 × 720 from her real layers, by [mockup/make_mockup
 | ![History](mockup/5_history.png) | ![Settings](mockup/7_settings.png) |
 | **History.** Both sides, her thinking, her tools, what happened to her. | **Settings,** in place of the box and the line; she stays in view. |
 | ![A choice](mockup/8_settings_choice.png) | ![Typed](mockup/9_settings_typed.png) |
-| **A choice.** What you pick is made at once, and shows on her. | **Typed on the keyboard.** Enter saves. |
+| **A choice.** What you pick is made at once. | **Typed on the keyboard.** Enter saves. |
 | ![The Tab5's own page](mockup/10_settings_tab5.png) | |
 | **The Tab5's own page,** with Applications. | |
 
@@ -136,7 +140,13 @@ xiaoman/her/                  her storage: what the unit has at /h
 ### Her picture
 
 - **One new layout, `tab5`,** in the bake, the renderer and the checks: her place and size as the mockup has them. The unit's packs do not change.
-- **A scene behind her:** `back` keeps its soft edge in the Tab5's pack, and the composer starts each frame from the scene under her instead of black.
+- **Her location behind her:** `back` keeps its soft edge in the Tab5's pack, and the composer starts each frame from the picture under her instead of black.
+- **Eleven places shared by the girls:** the living room, the kitchen, a classroom, the school's roof, a library, a cafe, a park, a shopping street, a beach, a shrine and a server room. **And her bedroom, each girl's own:** Claude-chan's is full of books, with a telescope and orange daisies; DeepSeek-chan's is like a room under the sea, with a porthole and a big plush whale; Xiaoman's is black and white with a line of green light, after her pictures alone, since she has no character yet.
+- **Three pictures of each:** by day, at sunset and at night (the server room has no window, so no sunset); the clock picks. A picture holds its place's words too, so the card alone says what there is.
+- **From one to another:** she and the place fade to black in 0.35 s, and the new place comes up in as long; the box, the line and the time stay lit, so reading and typing go on. The clock's light changes the same way, over 1.2 s each. With the screen dark, or under the history, she is simply there.
+- **The time, the battery and the gear** stand on a dark plate, to be read before a bright window.
+- **She goes there by herself,** with her `go` tool, as she dresses with `dress`: when the talk leads there, when she is asked and wants to, or when she feels like it. Where she is stays over a restart and a change of girl. She is told where she is, and in what light, when she looks at the device's status.
+- **Nobody else chooses:** no page and no settings request changes her clothes or her place. The network may while her own agent is off, for another agent that drives her (ADR-008).
 - **The box, the line and the choices are solid,** not glass: glass is drawn again whenever what is behind it moves, and she always moves.
 
 ### Her words and the history
@@ -167,7 +177,7 @@ One at a time; each ends on the real device.
 1. **The pinyin probe, on the computer.** (Done.) Google's engine built for Windows and given twenty everyday sentences as pinyin. Done when their words come among the first five; if they don't, another engine is found before anything is built on this one.
 2. **Room for two devices.** (Done.) The unit's project moves to `devices/face`, the shared parts to `components/`. Nothing about her changes: the unit is updated over Wi-Fi, and `check_board.py` and `bench_board.py` agree with before.
 3. **The Tab5 starts.** (Done.) From the loader: its screen, touch, keyboard, card and Wi-Fi, and the web interface answering `xh.py`. Loading the station and coming back both work.
-4. **She is on it.** (Done.) Her pack from the card, the scene behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
+4. **She is on it.** (Done.) Her pack from the card, the picture behind her, her expressions and blinks as in the mockup. Her frame time is measured here.
 5. **You talk to her.** (Works; the owner tries it.) The box, the input line in English, the history, her agent with her memory on the card, the keyboard's lights. **From here it is usable, and the owner tries it.**
 6. **Chinese,** and its light. (Works on the hardware keyboard; the owner tries it.)
 7. **The rest of the screens:** choices (done), settings and Applications (done), standby (done).
@@ -188,7 +198,6 @@ These come next, each as its own ADR, and are in the index's Parked table so the
 - **Her voice and her hearing:** the Tab5's speaker and microphones.
 - **Her sight:** the camera. The station's record says M5Stack's demo reports the camera failing at start with ESP-IDF 6 on chips below revision 3.0, so its first step is to try it on the owner's Tab5.
 - **A link between the unit and the Tab5,** or one memory for both.
-- **A change of settings,** as a real galgame has: she is in another place as the talk goes on. Each scene is its own file on the card, so nothing here stands in its way.
 
 ## Decided by the owner (2026-12-24)
 

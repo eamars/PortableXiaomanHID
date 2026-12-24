@@ -20,7 +20,6 @@
 #define TAG "Girl"
 
 #define FACES HER_FOLDER "/faces"
-#define SCENES HER_FOLDER "/scenes"
 #define NVS_SPACE "her"
 #define NVS_GIRL "girl"
 
@@ -30,7 +29,6 @@ static char name[FILE_NAME_LEN];
 static char girls[GIRLS_MAX][FILE_NAME_LEN];        // whose faces are on the card
 static int girls_n;
 static const char *problem = "";
-static lv_image_dsc_t scene;
 
 
 const char *girl_problem(void) {
@@ -40,11 +38,6 @@ const char *girl_problem(void) {
 const char *girl_name(void) {
     return name;
 }
-
-const lv_image_dsc_t *girl_scene(void) {
-    return scene.data != NULL ? &scene : NULL;
-}
-
 
 static bool there(const char *girl) {
     for (int i = 0; i < girls_n; i++) {
@@ -129,26 +122,6 @@ static bool choose(void) {
 }
 
 
-static void load_scene(void) {
-    char path[FILE_PATH_LEN];
-    size_t size;
-    snprintf(path, sizeof path, SCENES "/%s.bin", name);
-    uint8_t *data = card_read(path, &size);
-    if (data == NULL) {
-        return;                     // she stands before black
-    }
-    lv_image_header_t head;
-    memcpy(&head, data, sizeof head);
-    if (size < sizeof head || head.magic != LV_IMAGE_HEADER_MAGIC || head.cf != LV_COLOR_FORMAT_RGB565 ||
-        head.stride != head.w * 2 || size != sizeof head + (size_t) head.stride * head.h) {
-        ESP_LOGE(TAG, "%s is not a scene (tools/face_bake/make_scene.py)", path);
-        heap_caps_free(data);
-        return;
-    }
-    scene = (lv_image_dsc_t) {.header = head, .data_size = size - sizeof head, .data = data + sizeof head};
-}
-
-
 bool girl_load(void) {
     if (card_state() != CARD_READY) {
         return false;               // the screen says which (card_state)
@@ -170,7 +143,6 @@ bool girl_load(void) {
         problem = "Her face on the SD card can't be read. Upload it again: xh.py face <name>";
         return false;
     }
-    load_scene();
     return true;
 }
 
@@ -224,19 +196,4 @@ esp_err_t girl_face_post(httpd_req_t *req) {
     web_reply(req, "200 OK", "text/plain", "ok, restarting\n");
     firmware_restart_soon();
     return ESP_OK;
-}
-
-
-esp_err_t girl_scene_post(httpd_req_t *req) {
-    char path[FILE_PATH_LEN], girl[FILE_NAME_LEN];
-    if (!web_query(req, "name", girl, sizeof girl) || !file_name_ok(girl)) {
-        return web_reply(req, "400 Bad Request", "text/plain", "scene?name=<girl>\n");
-    }
-    if (file_receive(req, SCENES, path, sizeof path) != ESP_OK) {
-        return ESP_OK;
-    }
-    if (file_place(path, SCENES, girl) != ESP_OK) {
-        return web_reply(req, "500 Internal Server Error", "text/plain", "not written to the card\n");
-    }
-    return web_reply(req, "200 OK", "text/plain", "ok, shown at the next restart\n");
 }

@@ -19,6 +19,7 @@ HERE = pathlib.Path(__file__).parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "tools" / "remote"))
 import xh                                                    # noqa: E402
+import make_location                                         # noqa: E402
 from render import Board, difference, frame, pack_expressions  # noqa: E402
 
 SETTLE_MS, STEP_MS = 600, 20     # her glides settle in about 200 ms, her head in 400; a wink turns to a smile at 700
@@ -50,6 +51,9 @@ def main():
     board = Board(HERE / "board" / ("tab5" if tab5 else "") / f"{name}.bin", "tab5" if tab5 else "portrait")
     exprs = pack_expressions(board.pack)
     unit = xh.Unit(xh.default_host("tab5" if tab5 else "face"))
+    if tab5:                              # she stands where the Tab5 has her
+        at = unit.get_json("/locations")
+        board.behind = make_location.rgb565_part(board.size, f"{at['location']}_{at['light']}")
     rows = []
     unit.post("/clock?run=0&seed=1")      # stopped, from rest, her bangs straight however the unit lies
     try:

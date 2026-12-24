@@ -21,6 +21,7 @@
 #include "her_view.h"
 #include "keyboard.h"
 #include "lights.h"
+#include "location.h"
 #include "log_ring.h"
 #include "nvs_flash.h"
 #include "panel.h"
@@ -106,6 +107,7 @@ void app_main(void) {
     bool she_is_here = girl_load();
     if (she_is_here) {
         her_face_dress();
+        location_load();
     }
 
     lv_display_t *disp = NULL;
@@ -113,6 +115,7 @@ void app_main(void) {
         screen_start();
         screen_run_wait(build_views, &she_is_here, sizeof she_is_here, 5000);
         screen_watch();
+        location_start();
         panel_light(panel_brightness());
     } else {
         ESP_LOGE(TAG, "No screen: the panel or its touch did not start");

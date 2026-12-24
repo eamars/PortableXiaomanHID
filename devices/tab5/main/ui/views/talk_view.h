@@ -9,8 +9,8 @@
 // in, the time and the battery, and the way to the settings. Over her; on the screen's task
 void talk_view_create(lv_obj_t *screen);
 
-// What of it lies over her now: rectangles of the screen that hold it, corners and all. Returns how many
-#define TALK_OVER_MAX 5
+// What of it lies over her and the place now: rectangles of the screen that hold it, corners and all. Returns how many
+#define TALK_OVER_MAX 6
 int talk_view_over(lv_area_t *out);
 
 // Whether her words are still appearing in the box. For any task

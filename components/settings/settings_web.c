@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "her.h"
 #include "her_face.h"
 #include "hx.h"
 #include "settings.h"
@@ -10,9 +11,20 @@
 #define TAG "Settings"
 
 
+bool settings_web_hers(httpd_req_t *req) {
+    if (her_on()) {
+        web_reply(req, "409 Conflict", "text/plain", "hers alone to change: ask her. (For another agent to drive her, turn hers off: "
+                  "POST /her?on=0)\n");
+    }
+    return !her_on();
+}
+
 // Put on an item of her wardrobe (item=<name>), or take off her accessory or makeup (item=none&kind=accessory|makeup)
 static esp_err_t wear_post(httpd_req_t *req) {
-    static const char *const KEYS[WEAR_KINDS] = {"wardrobe.outfit", "wardrobe.accessory", "wardrobe.makeup"};
+    static const char *const KEYS[WEAR_KINDS] = {"outfit", "accessory", "makeup"};
+    if (!settings_web_hers(req)) {
+        return ESP_OK;
+    }
     web_seen("the remote control dressed her");      // something to show: the screen lights (ADR-012)
     char item[32], kind_name[16], err[96], list[512];
     if (!web_query(req, "item", item, sizeof(item))) {
@@ -36,7 +48,7 @@ static esp_err_t wear_post(httpd_req_t *req) {
             }
         }
     }
-    if (!settings_set_by(KEYS[kind], item, "the remote control", err, sizeof err)) {
+    if (!settings_hers(KEYS[kind], item, "the remote control", err, sizeof err)) {
         return web_reply(req, "400 Bad Request", "text/plain", err);
     }
     return web_reply(req, "200 OK", "text/plain", "ok\n");
@@ -110,7 +122,8 @@ static esp_err_t settings_post(httpd_req_t *req) {
 
 
 static const char HELP[] =
-    "POST /wear?item=<name>          put one on, fading from what she wore; item=none&kind=accessory|makeup: none\n"
+    "POST /wear?item=<name>          put one on, fading from what she wore; item=none&kind=accessory|makeup: none. Only while\n"
+    "                                her own agent is off (/her?on=0): what she wears is hers alone to change\n"
     "GET  /settings                  a page of her settings, the same as on the device (ADR-009)\n"
     "GET  /settings/list             every setting as JSON: key, page, label, about, kind, careful (ask: its\n"
     "                                question, %s the new value), value, choices\n"

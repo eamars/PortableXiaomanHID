@@ -32,7 +32,7 @@ typedef struct {
 } face_layers_state_t;
 
 // The picture under her, which the frame starts from (RGB565, its rows row_px long, at least as large as the frame and
-// kept by the caller): for a layout baked with nothing behind her. NULL, as at start: black. Before face_layers_open
+// kept by the caller): for a layout baked with nothing behind her. NULL, as at start: black. Before face_layers_open; or with her open, all of her composed anew after it (her_face_show)
 void face_layers_behind(const uint16_t *picture, int32_t row_px);
 
 // A second core composes half of each larger area from now on: a task there, of this priority. For a device whose other

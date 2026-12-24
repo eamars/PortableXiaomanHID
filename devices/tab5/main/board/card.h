@@ -20,3 +20,5 @@ card_state_t card_state(void);
 // A whole file in PSRAM, kept by the caller; NULL if it is not there, cannot be read or there is no room. At start, while
 // nothing else uses the card: one that stops answering is brought up again
 void *card_read(const char *path, size_t *size);
+// The same later, while others use the card: tried once
+void *card_read_once(const char *path, size_t *size);

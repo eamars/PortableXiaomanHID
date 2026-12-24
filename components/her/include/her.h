@@ -20,6 +20,11 @@ typedef struct {
     // Put on an item of her wardrobe ("none": take that kind off), by her own choice. False, with why in err
     bool (*dress)(const char *kind, const char *item, char *err, size_t err_size);
     // The rest may be NULL
+    // The places she can be in on the screen, lines "<name><TAB><what it is>"; takes her to one, by her own choice (false,
+    // with why in err); where she is now, in words. All three, or none
+    const char *(*places)(void);
+    bool (*go)(const char *place, char *err, size_t err_size);
+    void (*where)(char *out, size_t size);
     // Her words, whole, at the end of a turn; from_chat: what she answers was typed in the chat page. NULL: the screen
     // shows them from the chat, as they come
     void (*say)(const char *words, bool from_chat);

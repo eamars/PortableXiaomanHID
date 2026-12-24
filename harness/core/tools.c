@@ -33,7 +33,7 @@ static const char DEFAULT_FACES[] =
 
 static const char OTHER_TOOLS_JSON[] =
     "{\"name\":\"device\",\"description\":\"The device you live on. op time: the local date and time. "
-    "op status: your mood and face, what you wear, the conversation's size, memory and storage in use. op sensors: how the device "
+    "op status: your mood and face, what you wear, where you are, the conversation's size, memory and storage in use. op sensors: how the device "
     "is held and what has happened to it (its motion sensor), and its power (battery, charging, USB).\",\"input_schema\":{\"type\":\"object\","
     "\"properties\":{\"op\":{\"type\":\"string\",\"enum\":[\"time\",\"status\",\"sensors\"]}},\"required\":[\"op\"]}},"
     "{\"name\":\"memory\",\"description\":\"Your memory: files under /memories that stay when the conversation is "
@@ -111,8 +111,8 @@ static bool dress_tool(agent_t *ag, buf_t *t) {
     buf_t d = {0};
     buf_puts(&d, "What you wear on the device's screen: put on one outfit, one accessory in your hair and one look of "
                  "makeup of yours, or take off the accessory or makeup (none). Give only what you change; a change "
-                 "fades in over a second and is kept until you or someone else changes it. Whether and when to change "
-                 "is yours. What you wear now: device status.");
+                 "fades in over a second and is kept until you change again. Only you can change what you wear: nobody "
+                 "can do it for you. Someone may ask; whether you do is yours. What you wear now: device status.");
     static const char *const TITLE[3] = {" Outfits:", " Accessories:", " Makeup:"};
     for (int k = 0; k < 3; k++) {
         int shown = 0;
@@ -138,6 +138,43 @@ static bool dress_tool(agent_t *ag, buf_t *t) {
         buf_puts(t, "]}");
     }
     buf_puts(t, "}}}");
+    return !t->oom;
+}
+
+// The go tool, from her places' lines "name\twords": nothing where there are none
+static bool go_tool(agent_t *ag, buf_t *t) {
+    const char *given = ag->ui.places && ag->ui.go ? ag->ui.places() : NULL;
+    if (!given || !*given) return true;
+    const size_t len = strlen(given);
+    ag->places = hx_alloc(len + 1);
+    if (!ag->places) return false;
+    memcpy(ag->places, given, len + 1);
+    buf_t d = {0};
+    buf_puts(&d, "Go to another place: it is what is seen behind you on the device's screen, and where you are while you "
+                 "talk. Go when the talk leads there, when you are asked and want to, or when you feel like it; then you are "
+                 "there until you go again. Only you can do it: nobody can move you. The light there follows the clock (day, "
+                 "sunset, night). Where you are now: device status. Places:");
+    for (char *line = ag->places; line && *line && ag->n_places < 24;) {
+        char *end = strchr(line, '\n');
+        if (end) *end = '\0';
+        char *what = strchr(line, '\t');
+        if (what) {
+            *what++ = '\0';
+            buf_printf(&d, "%s %s: %s", ag->n_places ? ";" : "", line, what);
+            ag->place_name[ag->n_places++] = line;
+        }
+        line = end ? end + 1 : NULL;
+    }
+    buf_puts(&d, ".");
+    buf_puts(t, ",{\"name\":\"go\",\"description\":");
+    buf_json_str(t, d.p ? d.p : "", d.n);
+    buf_free(&d);
+    buf_puts(t, ",\"input_schema\":{\"type\":\"object\",\"properties\":{\"place\":{\"type\":\"string\",\"enum\":[");
+    for (int i = 0; i < ag->n_places; i++) {
+        if (i) buf_puts(t, ",");
+        buf_json_str(t, ag->place_name[i], strlen(ag->place_name[i]));
+    }
+    buf_puts(t, "]}},\"required\":[\"place\"]}}");
     return !t->oom;
 }
 
@@ -190,7 +227,7 @@ char *tools_build(agent_t *ag) {
     buf_puts(&t, "]}}}},");
     buf_puts(&t, OTHER_TOOLS_JSON);
     if (ag->ui.ask) buf_puts(&t, ASK_TOOL_JSON);
-    if (!dress_tool(ag, &t)) t.oom = true;
+    if (!dress_tool(ag, &t) || !go_tool(ag, &t)) t.oom = true;
     buf_puts(&t, "]");
     if (t.oom) {
         buf_free(&t);
@@ -247,6 +284,17 @@ static bool dress(agent_t *ag, const jv_t *in, buf_t *out) {
     return ok;
 }
 
+static bool go(agent_t *ag, const jv_t *in, buf_t *out) {
+    if (!ag->n_places) return buf_puts(out, "There is nowhere to go on this device."), false;
+    const char *place = jstr(jget(in, "place"), NULL);
+    if (!place || !one_of(place, ag->place_name, ag->n_places))
+        return buf_printf(out, "No place \"%s\". Give one of the places.", place ? place : ""), false;
+    char said[200];
+    const bool ok = ag->ui.go(place, said, sizeof said);
+    buf_printf(out, ok ? "%s" : "You are still where you were: %s.", said);
+    return ok;
+}
+
 static bool device(agent_t *ag, const jv_t *in, buf_t *out) {
     const char *op = jstr(jget(in, "op"), "");
     if (!strcmp(op, "time")) {
@@ -264,6 +312,11 @@ static bool device(agent_t *ag, const jv_t *in, buf_t *out) {
             char now[200];
             ag->ui.worn(now, sizeof now);
             buf_printf(out, " You wear %s.", now);
+        }
+        if (ag->ui.where && ag->n_places) {
+            char now[200];
+            ag->ui.where(now, sizeof now);
+            buf_printf(out, " %s", now);
         }
         return true;
     }
@@ -313,8 +366,9 @@ bool tool_run(agent_t *ag, const char *name, const jv_t *in, buf_t *out) {
     if (!strcmp(name, "feel")) return feel_record(in, out);
     if (!strcmp(name, "ask")) return ask(ag, in, out);
     if (!strcmp(name, "dress")) return dress(ag, in, out);
+    if (!strcmp(name, "go")) return go(ag, in, out);
     if (!strcmp(name, "stay_silent")) return ag->silent = true, buf_puts(out, "You let it pass."), true;
-    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall, feel, %s%sstay_silent.", name,
-               ag->ui.ask ? "ask, " : "", ag->n_wear ? "dress, " : "");
+    buf_printf(out, "There is no tool \"%s\". Your tools: face, device, memory, recall, feel, %s%s%sstay_silent.", name,
+               ag->ui.ask ? "ask, " : "", ag->n_wear ? "dress, " : "", ag->n_places ? "go, " : "");
     return false;
 }

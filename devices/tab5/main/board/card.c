@@ -137,3 +137,8 @@ void *card_read(const char *path, size_t *size) {
     }
     return NULL;
 }
+
+void *card_read_once(const char *path, size_t *size) {
+    bool failed;
+    return read_whole(path, size, &failed);
+}

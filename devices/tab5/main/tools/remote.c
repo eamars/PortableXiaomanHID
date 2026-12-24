@@ -15,6 +15,7 @@
 #include "lights.h"
 #include "panel.h"
 #include "loader.h"
+#include "location.h"
 #include "radio.h"
 #include "settings.h"
 #include "standby.h"
@@ -33,7 +34,11 @@ static const char HELP[] =
     "GET  /screen                    what the screen shows, as LVGL draws it (BMP)\n"
     "POST /face                      the body is a girl's face (tools/face_bake/board/tab5/<name>.bin), which goes on the\n"
     "                                card and makes her the girl here; restarts\n"
-    "POST /scene?name=<girl>         the body is the picture behind her (board/tab5/scenes/<name>.bin), on the card\n"
+    "GET  /locations                 where she is, and the places she can be in\n"
+    "POST /go?to=<place>             she goes there. Only while her own agent is off (/her?on=0): where she is is hers alone\n"
+    "                                to choose\n"
+    "POST /location?name=kitchen_day the body is a place's picture by day, at sunset or at night\n"
+    "                                (board/tab5/locations/<name>.bin), on the card\n"
     "POST /font?name=text_30         the body is one of its fonts (tools/fonts/tab5/<name>.bin), on the card\n"
     "POST /pinyin                    the body is the dictionary of its Chinese typing (google/dict_pinyin.dat), on the card\n"
     "POST /press?x=&y=[&to_x=&to_y=][&ms=80]  a finger on the screen (a press, a hold, a swipe)\n"
@@ -75,13 +80,14 @@ static esp_err_t stats_get(httpd_req_t *req) {
 
 static void status_own(char *out, size_t size) {
     static const char *const CARD[] = {[CARD_NONE] = "none", [CARD_NOT_HERS] = "no xiaoman folder", [CARD_READY] = "ready"};
-    char keys[192], her[320], lights[80], screen[320];
+    char keys[192], her[320], lights[80], screen[320], place[80];
+    location_status(place, sizeof place);
     lights_status(lights, sizeof lights);
     keyboard_status(keys, sizeof keys);
     standby_describe(screen, sizeof screen);
     const bool here = her_face_status(her, sizeof her);
-    snprintf(out, size, "\"card\":\"%s\",\"radio\":\"%s\",\"keyboard\":%s,\"lights\":%s,\"screen\":%s,\"her\":{\"face\":%s,\"girl\":\"%s\"%s%s}", CARD[card_state()],
-             radio_state(), keys, lights, screen, here ? "true" : "false", girl_name(), here ? "," : "", here ? her : "");
+    snprintf(out, size, "\"card\":\"%s\",\"radio\":\"%s\",\"keyboard\":%s,\"lights\":%s,\"screen\":%s,%s,\"her\":{\"face\":%s,\"girl\":\"%s\"%s%s}", CARD[card_state()],
+             radio_state(), keys, lights, screen, place, here ? "true" : "false", girl_name(), here ? "," : "", here ? her : "");
 }
 
 
@@ -91,7 +97,9 @@ esp_err_t remote_start(void) {
         {.uri = "/applications", .method = HTTP_POST, .handler = applications_post},
         {.uri = "/stats", .method = HTTP_GET, .handler = stats_get},
         {.uri = "/face", .method = HTTP_POST, .handler = girl_face_post},
-        {.uri = "/scene", .method = HTTP_POST, .handler = girl_scene_post},
+        {.uri = "/locations", .method = HTTP_GET, .handler = locations_get},
+        {.uri = "/go", .method = HTTP_POST, .handler = location_go_post},
+        {.uri = "/location", .method = HTTP_POST, .handler = location_post},
         {.uri = "/font", .method = HTTP_POST, .handler = font_post},
         {.uri = "/pinyin", .method = HTTP_POST, .handler = chinese_post},
     };

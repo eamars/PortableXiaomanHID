@@ -333,12 +333,23 @@ static const char *ui_wardrobe(void) {
     return text;
 }
 
+// What she did, in the chat, a name of it as words ("living_room")
+static void did(const char *what, const char *name) {
+    char words[48];
+    snprintf(words, sizeof words, "%s", name);
+    for (char *c = words; *c; c++) {
+        *c = *c == '_' ? ' ' : *c;
+    }
+    chat_line("[%s %s]", what, words);
+}
+
 static bool ui_dress(const char *kind, const char *item, char *out, size_t n) {
     char err[96];
     if (!dev->dress(kind, item, err, sizeof err)) {
         snprintf(out, n, "%s", err);
         return false;
     }
+    did(strcmp(item, "none") == 0 ? "took off her" : "put on:", strcmp(item, "none") == 0 ? kind : item);
     snprintf(out, n, strcmp(item, "none") == 0 ? "your %s taken off" : "%s on", strcmp(item, "none") == 0 ? kind : item);
     return true;
 }
@@ -347,12 +358,34 @@ static void ui_worn(char *out, size_t n) {
     her_face_worn_words(out, n);
 }
 
+// Where she is (ADR-015), on a device with places
+static const char *ui_places(void) {
+    return dev->places != NULL ? dev->places() : NULL;
+}
+
+static bool ui_go(const char *place, char *out, size_t n) {
+    char err[96];
+    if (!dev->go(place, err, sizeof err)) {
+        snprintf(out, n, "%s", err);
+        return false;
+    }
+    did("went to the", place);
+    dev->where(out, n);
+    return true;
+}
+
+static void ui_where(char *out, size_t n) {
+    dev->where(out, n);
+}
+
 static void ui_sensors(char *out, size_t n) {
     dev->sensors(out, n);
 }
 
 static void ui_tool(const char *name, const char *input) {
-    chat_line("[%s %.200s%s]", name, input, strlen(input) > 200 ? "..." : "");
+    if (strcmp(name, "dress") != 0 && strcmp(name, "go") != 0) {        // those say what came of it
+        chat_line("[%s %.200s%s]", name, input, strlen(input) > 200 ? "..." : "");
+    }
     if (!strcmp(name, "feel")) {
         show_mood();   // a feeling she recorded moves her mood now
     }
@@ -940,7 +973,7 @@ static void open_her(void) {
     char data[PATH_LEN];
     read_settings(data, sizeof data);
     const hx_ui_t ui = {ui_text,    ui_thinking, ui_face,  ui_tool, ui_note, ui_stats, ui_sensors, ui_faces, ui_ask,
-                        ui_retract, ui_wardrobe, ui_dress, ui_worn};
+                        ui_retract, ui_wardrobe, ui_dress, ui_worn, ui_places, ui_go, ui_where};
     char err[300];
     ready = agent_open(&ag, settings_path, data, ui, err, sizeof(err));
     trouble = !ready;

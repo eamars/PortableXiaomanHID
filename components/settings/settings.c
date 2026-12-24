@@ -22,6 +22,7 @@
 static const settings_device_t *device;
 static const setting_t *all;        // the shared ones, then the device's own
 static size_t all_n;
+static const char *changing_by = "";    // the change being made's `by`, while its setter runs (the settings' task only)
 
 // ------------------------------------------------------------------------------------------------ choices
 int settings_names(const char *const *first, size_t stride, size_t n, char *out, size_t size) {
@@ -264,43 +265,15 @@ bool settings_restart(const char *value, char *err, size_t err_size) {
     return true;
 }
 
-// What she wears (ADR-013): an outfit, what she wears on her head and her makeup, of her face's wardrobe. Put on by
-// this task: it copies them out of flash
-static int outfit_choices(char *out, size_t size) { return her_face_wardrobe_items(WEAR_OUTFIT, out, size); }
-static int accessory_choices(char *out, size_t size) { return her_face_wardrobe_items(WEAR_ACCESSORY, out, size); }
-static int makeup_choices(char *out, size_t size) { return her_face_wardrobe_items(WEAR_MAKEUP, out, size); }
+// ------------------------------------------------------------------------------------------------ hers alone
+// What she wears (ADR-013). Made by this task: it copies them out of flash
+static bool outfit_set(const char *v, char *err, size_t n) { return her_face_wear(WEAR_OUTFIT, v, changing_by, err, n); }
+static bool accessory_set(const char *v, char *err, size_t n) { return her_face_wear(WEAR_ACCESSORY, v, changing_by, err, n); }
+static bool makeup_set(const char *v, char *err, size_t n) { return her_face_wear(WEAR_MAKEUP, v, changing_by, err, n); }
 
-static void outfit_get(char *out, size_t size) {
-    if (!her_face_worn(WEAR_OUTFIT, out, size)) {
-        snprintf(out, size, "Her own clothes (her face has no wardrobe)");
-    }
-}
-
-static void worn_or_none(wear_kind_t kind, char *out, size_t size) {
-    if (!her_face_worn(kind, out, size) || !out[0]) {
-        snprintf(out, size, "none");
-    }
-}
-
-static void accessory_get(char *out, size_t size) { worn_or_none(WEAR_ACCESSORY, out, size); }
-static void makeup_get(char *out, size_t size) { worn_or_none(WEAR_MAKEUP, out, size); }
-
-static bool wear_set(wear_kind_t kind, const char *v, char *err, size_t n) {
-    char list[512];
-    const int count = her_face_wardrobe_items(kind, list, sizeof list);
-    const char *o = list;
-    for (int i = 0; i < count; i++, o += strlen(o) + 1) {
-        if (!strcmp(o, v)) {
-            return her_face_wear(kind, v, settings_changed_by(), err, n);
-        }
-    }
-    snprintf(err, n, count ? "not one of hers" : "her face has no wardrobe");
-    return false;
-}
-
-static bool outfit_set(const char *v, char *err, size_t n) { return wear_set(WEAR_OUTFIT, v, err, n); }
-static bool accessory_set(const char *v, char *err, size_t n) { return wear_set(WEAR_ACCESSORY, v, err, n); }
-static bool makeup_set(const char *v, char *err, size_t n) { return wear_set(WEAR_MAKEUP, v, err, n); }
+static const setting_t HERS[] = {
+    {.key = "outfit", .set = outfit_set}, {.key = "accessory", .set = accessory_set}, {.key = "makeup", .set = makeup_set},
+};
 
 // ------------------------------------------------------------------------------------------------ the table
 static const setting_t SHARED[] = {
@@ -308,12 +281,6 @@ static const setting_t SHARED[] = {
      "answers them, for another agent to drive her", SETTING_SWITCH, false, NULL, agent_get, agent_set, NULL},
     {"her.character", "Her", "Character", "Whose character she runs (her face is uploaded with her)", SETTING_CHOICE,
      true, character_choices, character_get, character_set, NULL},
-    {"wardrobe.outfit", "Her", "Outfit", "What she wears, of her face's wardrobe", SETTING_CHOICE, false,
-     outfit_choices, outfit_get, outfit_set, NULL},
-    {"wardrobe.accessory", "Her", "On her head", "What she wears in her hair, of her face's wardrobe", SETTING_CHOICE,
-     false, accessory_choices, accessory_get, accessory_set, NULL},
-    {"wardrobe.makeup", "Her", "Makeup", "Her makeup, of her face's wardrobe", SETTING_CHOICE, false, makeup_choices,
-     makeup_get, makeup_set, NULL},
     {"her.face", "Her", "Face", "Whose face the unit wears (uploaded with xh.py face)", SETTING_STATUS, false, NULL,
      face_get, NULL, NULL},
     {"her.tz", "Her", "Time zone", "The local time she reads", SETTING_CHOICE, false, zone_choices, zone_get,
@@ -407,8 +374,6 @@ static void release(change_t *c) {
     }
 }
 
-static const char *changing_by = "";    // the change being made's `by`, while its setter runs (this task only)
-
 const char *settings_changed_by(void) {
     return changing_by;
 }
@@ -443,9 +408,8 @@ void settings_start(const settings_device_t *this_device) {
                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 
-static bool queue_change(const char *key, const char *value, const char *by, bool wait, settings_done_t done, char *err,
-                         size_t err_size) {
-    const setting_t *s = settings_find(key);
+static bool queue_change(const setting_t *s, const char *key, const char *value, const char *by, bool wait,
+                         settings_done_t done, char *err, size_t err_size) {
     if (s == NULL || s->set == NULL) {
         snprintf(err, err_size, s ? "%s is read only" : "no setting %s", key);
         return false;
@@ -485,22 +449,33 @@ static bool queue_change(const char *key, const char *value, const char *by, boo
 }
 
 bool settings_set(const char *key, const char *value, char *err, size_t err_size) {
-    return queue_change(key, value, NULL, true, NULL, err, err_size);
+    return queue_change(settings_find(key), key, value, NULL, true, NULL, err, err_size);
 }
 
-bool settings_set_by(const char *key, const char *value, const char *by, char *err, size_t err_size) {
-    return queue_change(key, value, by, true, NULL, err, err_size);
+static const setting_t *find_hers(const setting_t *of, size_t n, const char *key) {
+    for (size_t i = 0; i < n; i++) {
+        if (!strcmp(of[i].key, key)) {
+            return &of[i];
+        }
+    }
+    return NULL;
+}
+
+bool settings_hers(const char *key, const char *value, const char *by, char *err, size_t err_size) {
+    const setting_t *s = find_hers(HERS, sizeof HERS / sizeof HERS[0], key);
+    if (s == NULL) {
+        s = find_hers(device->hers, device->hers_count, key);
+    }
+    return queue_change(s, key, value, by, true, NULL, err, err_size);
 }
 
 bool settings_dress(const char *kind, const char *item, char *err, size_t err_size) {
-    char key[24];
-    snprintf(key, sizeof key, "wardrobe.%s", kind);
-    return settings_set_by(key, item, "you", err, err_size);
+    return settings_hers(kind, item, "you", err, err_size);
 }
 
 void settings_change(const char *key, const char *value, settings_done_t done) {
     char err[96];
-    if (!queue_change(key, value, NULL, false, done, err, sizeof err)) {
+    if (!queue_change(settings_find(key), key, value, NULL, false, done, err, sizeof err)) {
         ESP_LOGW("Settings", "%s not changed: %s", key, err);
         if (done != NULL) {
             done(false, err);

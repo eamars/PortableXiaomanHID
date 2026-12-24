@@ -984,18 +984,17 @@ static const char *words_of(const char *name) {
 
 // A change in her feed (ADR-013), said as hers when she made it (quiet: she knows), else as who made it
 static void say_change(wear_kind_t kind, const char *item, const char *before, const char *by) {
-    const bool self = by != NULL && strcmp(by, "you") == 0;
-    const char *who = by != NULL && by[0] ? by : "someone on your settings page";
+    const bool self = strcmp(by, "you") == 0;
     const bool off = strcmp(item, "none") == 0;
     char what[160];
     if (kind == WEAR_OUTFIT) {
-        snprintf(what, sizeof what, self ? "you changed into %s%s" : "%s changed you into %s", self ? words_of(item) : who,
+        snprintf(what, sizeof what, self ? "you changed into %s%s" : "%s changed you into %s", self ? words_of(item) : by,
                  self ? "" : words_of(item));
     } else if (!off) {
-        snprintf(what, sizeof what, self ? "you put on %s%s" : "%s put %s on you", self ? words_of(item) : who,
+        snprintf(what, sizeof what, self ? "you put on %s%s" : "%s put %s on you", self ? words_of(item) : by,
                  self ? "" : words_of(item));
     } else {
-        snprintf(what, sizeof what, self ? "you took off %s%s" : "%s took %s off you", self ? words_of(before) : who,
+        snprintf(what, sizeof what, self ? "you took off %s%s" : "%s took %s off you", self ? words_of(before) : by,
                  self ? "" : words_of(before));
     }
     if (self) {
@@ -1061,11 +1060,6 @@ void her_face_worn_words(char *out, size_t size) {
     const char *acc = wr.chosen[WEAR_ACCESSORY], *look = wr.chosen[WEAR_MAKEUP];
     snprintf(out, size, "%s; %s; %s", words_of(wr.chosen[WEAR_OUTFIT]), acc[0] ? words_of(acc) : "nothing in your hair",
              look[0] ? words_of(look) : "no makeup");
-}
-
-bool her_face_worn(wear_kind_t kind, char *out, size_t size) {
-    snprintf(out, size, "%s", wr.chosen[kind]);
-    return wr.n > 0;
 }
 
 int her_face_wardrobe_items(wear_kind_t kind, char *out, size_t size) {

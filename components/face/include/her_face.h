@@ -80,8 +80,8 @@ typedef enum { WEAR_OUTFIT, WEAR_ACCESSORY, WEAR_MAKEUP, WEAR_KINDS } wear_kind_
 void her_face_dress(void);
 
 // Put on an outfit, accessory or look of makeup of hers by name ("none": no accessory, no makeup), fading from what she
-// wore. False, with the reason in err, for an item she does not have. It may read flash: on the settings' task (her
-// `wardrobe.*`). `by`: who changes it, in words ("you": she herself; NULL or "": the owner on a settings page), for the
+// wore. False, with the reason in err, for an item she does not have. It may read flash: on the settings' task
+// (settings_hers). `by`: who changes it, in words ("you": she herself), for the
 // event she is told (her own change goes in her feed quietly)
 bool her_face_wear(wear_kind_t kind, const char *item, const char *by, char *err, size_t err_size);
 
@@ -91,10 +91,7 @@ size_t her_face_wardrobe_text(char *out, size_t size);
 void her_face_worn_words(char *out, size_t size);
 size_t her_face_wardrobe(char *buf, size_t size);
 
-// What she was last told to wear of a kind ("" for none); false for a face without a wardrobe
-bool her_face_worn(wear_kind_t kind, char *out, size_t size);
-
-// Her items of a kind (but for outfits with "none" first) as a setting's choices: NUL-separated, ending with ""
+// Her items of a kind (but for outfits with "none" first): NUL-separated names, ending with ""
 int her_face_wardrobe_items(wear_kind_t kind, char *out, size_t size);
 
 #endif  // HER_FACE_H
